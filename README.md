@@ -61,6 +61,10 @@ Node 20 or later.
 1. Bump `version` in `packages/desktop/package.json` and write `releases/<version>.md` (see `releases/_README.md`). Merge.
 2. Tag `v<version>` on `main` and push the tag. The Desktop release workflow builds, signs and notarizes the Mac app, builds the Linux app, publishes both as a release in this repo, and sends the release email (the send to everyone waits for approval).
 
+## Free, open source, and how we keep the lights on
+
+The app is free, and its core is open source. To keep the project going, some extras will cost a small fee later, mostly features that run on our servers, like the phone connection and Slack beyond a basic level. Companies will get paid plans with team features and support. The code in this repo stays open under its license either way.
+
 ## Contributing
 
 Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to file a good issue or pull request; contributors sign a [CLA](CLA.md) once. Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) says.
