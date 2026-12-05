@@ -25,7 +25,15 @@ Don't report a vulnerability in a public issue. See [SECURITY.md](SECURITY.md).
 
 ## Pull requests
 
-We're not accepting pull requests yet, while we set up a contributor agreement. Open an issue instead; a good write-up is the most useful contribution right now. This section will change when pull requests open.
+Pull requests are welcome.
+
+1. **Open an issue first** for anything bigger than a small fix, so we can agree on the approach before you write it. Small fixes (typos, an obvious bug) can go straight to a pull request.
+2. **Keep it to one change.** A focused pull request gets reviewed sooner. Leave unrelated refactors and formatting out.
+3. **Add or update tests** for what you change, and run `npm test` (and `npm run typecheck` where a package has it). CI runs the same checks, and they must pass.
+4. **Describe what changed and why,** and how you checked it. Screenshots help for anything visual.
+5. **Sign the CLA.** On your first pull request, the CLA Assistant bot asks you to sign the [Contributor License Agreement](CLA.md) with Six One Inc. It takes one click, and you keep your copyright. We can't merge until it's signed.
+
+Workflows on pull requests from new contributors run once a maintainer approves them, so CI may wait a little. We may ask for changes, or close a pull request that doesn't fit the project; it's nothing personal.
 
 ## Forks and the license
 

@@ -63,7 +63,7 @@ Node 20 or later.
 
 ## Contributing
 
-Issues are welcome: bugs, ideas and questions. Pull requests aren't open yet. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to file a good issue, and [SECURITY.md](SECURITY.md) for reporting a vulnerability privately.
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to file a good issue or pull request; contributors sign a [CLA](CLA.md) once. Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) says.
 
 ## License
 
