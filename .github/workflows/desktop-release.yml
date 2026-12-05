@@ -83,7 +83,10 @@ jobs:
             echo "::error::Missing release notes: write $file (see releases/_README.md)"
             exit 1
           fi
-          awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' "$file" > notes.md
+          # A notice in the front matter (something every reader must do) leads the notes.
+          notice=$(awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { exit } fm && /^notice:/ { sub(/^notice:[ \t]*/, ""); print }' "$file")
+          if [ -n "$notice" ]; then printf '**Action needed:** %s\n\n' "$notice" > notes.md; else : > notes.md; fi
+          awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' "$file" >> notes.md
           cat >> notes.md <<NOTES
 
           Read it on [theagentoffice.app/releases](https://theagentoffice.app/releases#$version).

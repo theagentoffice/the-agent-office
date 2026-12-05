@@ -68,6 +68,7 @@ Start from what changed since the last tag: `git log --oneline v<last>..origin/m
 - **Group** under `**New**`, `**Improved**` and `**Fixed**` when there's more than one item, and skip empty groups. A single change can be one bullet with no label.
 - **Keep it short.** The modal shows only the first 1,500 characters of the published notes, and the "Read it on" link and install lines count toward that. Aim for about 8 bullets at most and link the page for the rest.
 - **Markdown the modal understands:** `**Label**` on its own line, `- ` bullets, `` `code` ``, `**bold**` and `[links](https://…)`. Tables, images, nested lists and raw HTML won't show properly in the modal.
+- **A notice** for something every reader must do, like downloading the app again: `notice: …` in the front matter. It leads the email in a highlighted box, the releases page and the GitHub notes. Leave it out for a normal release.
 - **An image or GIF of the headline change** is optional: `image: /releases/<version>.gif` and `image-alt: …` in the front matter. The file goes in the website's repo, not this one (see `releases/_README.md`), and must be deployed before the tag.
 - `version` must match the file name and look like `x.y.z`. `date` is the release day as `YYYY-MM-DD`. Files starting with `_` (like `_README.md`) are skipped.
 

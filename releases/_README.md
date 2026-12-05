@@ -23,6 +23,16 @@ title: Signed and notarized
 - A new user-facing feature? Its line on the website's feature list is updated in the website's repo.
 - Files starting with `_`, like this one, are skipped.
 
+## A notice
+
+When every reader must do something, such as download the app again, add one front matter line:
+
+```md
+notice: Download this version from [theagentoffice.app](https://theagentoffice.app) and replace the app you have.
+```
+
+It shows as "Action needed" in a highlighted box at the top of the release email (with a Download button and as the inbox preview), on the releases page, and as the first line of the GitHub release notes. Inline `code`, **bold** and [links](https://…) work. Leave it out for a normal release.
+
 ## An image or GIF
 
 Add two front matter lines to show a picture under the title, on the releases page and in the
