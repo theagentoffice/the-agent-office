@@ -9,10 +9,10 @@ import { linuxFeed, linuxInstall, replaceAppImage, startAfterExit } from './linu
 describe('where the Linux updater downloads from', () => {
   it("is the folder of the release's latest-linux.yml", () => {
     const assets = new Map([
-      ['The-Agent-Office-linux-x64.AppImage', { url: 'https://github.com/theagentoffice/releases/releases/download/v0.8.0/The-Agent-Office-linux-x64.AppImage' }],
-      ['latest-linux.yml', { url: 'https://github.com/theagentoffice/releases/releases/download/v0.8.0/latest-linux.yml' }],
+      ['The-Agent-Office-linux-x64.AppImage', { url: 'https://github.com/theagentoffice/the-agent-office/releases/download/v0.8.0/The-Agent-Office-linux-x64.AppImage' }],
+      ['latest-linux.yml', { url: 'https://github.com/theagentoffice/the-agent-office/releases/download/v0.8.0/latest-linux.yml' }],
     ]);
-    assert.equal(linuxFeed(assets), 'https://github.com/theagentoffice/releases/releases/download/v0.8.0/');
+    assert.equal(linuxFeed(assets), 'https://github.com/theagentoffice/the-agent-office/releases/download/v0.8.0/');
   });
 
   it("is a local feed's folder when AO_UPDATE_FEED serves one", () => {

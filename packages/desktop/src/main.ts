@@ -34,7 +34,8 @@ const LOG_DIR = join(STATE_DIR, 'logs');
 const LOG_FILE = join(LOG_DIR, 'desktop.log');
 const READY_LINE = /listening on (http:\/\/127\.0\.0\.1:\d+)/;
 const QUIT_GRACE_MS = 10_000;
-const UPDATE_FEED = process.env.AO_UPDATE_FEED || 'https://api.github.com/repos/theagentoffice/releases/releases/latest';
+/** Where this version looks for updates. Releases also still go to theagentoffice/releases, which older apps check. */
+const UPDATE_FEED = process.env.AO_UPDATE_FEED || 'https://api.github.com/repos/theagentoffice/the-agent-office/releases/latest';
 const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000;
 const UPDATE_ASSET = 'The-Agent-Office-mac-arm64.zip';
 /** The temp folders updates are put together in. */
