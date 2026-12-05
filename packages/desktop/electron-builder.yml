@@ -1,0 +1,58 @@
+appId: com.agentoffice.desktop
+productName: The Agent Office
+directories:
+  app: app
+  output: release
+asar: false
+npmRebuild: false
+# The AppImage's static runtime (no libfuse2) and its AppRun, which passes
+# --no-sandbox only where unprivileged user namespaces are blocked, as on
+# Ubuntu 24.04. The legacy toolset's AppRun never does, so a direct run of the
+# AppImage there dies before a window opens.
+toolsets:
+  appimage: 1.0.3
+protocols:
+  - name: The Agent Office
+    schemes:
+      - agent-office
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  artifactName: The-Agent-Office-mac-arm64.${ext}
+  target:
+    - dir
+    - zip
+    - dmg
+  # Signed with the Developer ID Application certificate from CSC_LINK (CI) or
+  # the keychain (local). Notarized and stapled when APPLE_API_KEY,
+  # APPLE_API_KEY_ID and APPLE_API_ISSUER are set; skipped otherwise.
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: The Agent Office uses the microphone for voice input when you hold the dictation key. Speech is transcribed on this Mac and audio never leaves it.
+  # Signs as electron-builder would, but keeps the last release's signed
+  # framework and modules when they haven't changed (src/reuse.ts).
+  sign: ./scripts/sign.mjs
+dmg:
+  title: The Agent Office
+linux:
+  category: Development
+  icon: build/icon.png
+  artifactName: The-Agent-Office-linux-x64.${ext}
+  executableName: the-agent-office
+  maintainer: The Agent Office <hello@theagentoffice.app>
+  synopsis: Your coding agents get a desk.
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+  # Linux only, so the Mac app gets no app-update.yml. With it, the build
+  # writes latest-linux.yml, listing both files, which electron-updater reads
+  # (installLinuxUpdate in src/main.ts). The release job uploads it; nothing
+  # publishes from here.
+  publish:
+    provider: github
+    owner: theagentoffice
+    repo: releases

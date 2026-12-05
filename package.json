@@ -1,0 +1,44 @@
+{
+  "name": "agent-office",
+  "private": true,
+  "version": "0.17.0",
+  "description": "One coding agent per Jira or 8090 ticket, shown as workers in a 3D voxel office.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "packages/server",
+    "packages/ui",
+    "packages/desktop",
+    "packages/extension"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,ui -c cyan,magenta \"npm:dev:server\" \"npm:dev:ui\"",
+    "dev:server": "npm run dev --workspace @agent-office/server",
+    "dev:ui": "npm run dev --workspace @agent-office/ui",
+    "build": "npm run build --workspace @agent-office/ui && npm run build --workspace @agent-office/server",
+    "start": "npm run start --workspace @agent-office/server",
+    "sandbox": "node packages/server/scripts/sandbox.mjs",
+    "desktop": "npm run start --workspace @agent-office/desktop",
+    "desktop:dist": "npm run dist --workspace @agent-office/desktop",
+    "desktop:dist:linux": "npm run dist:linux --workspace @agent-office/desktop",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "test:e2e": "npm run build && npm run test:e2e --workspaces --if-present",
+    "spike": "npm run spike --workspace @agent-office/server",
+    "demo:agent": "npm run demo:agent --workspace @agent-office/server",
+    "probe:permission": "npm run probe:permission --workspace @agent-office/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.3"
+  },
+  "allowScripts": {
+    "better-sqlite3": true,
+    "electron": true,
+    "esbuild": true,
+    "fsevents": true
+  },
+  "license": "SEE LICENSE IN LICENSE"
+}

@@ -1,0 +1,613 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>The Agent Office</title>
+    <!-- Relative and served by the app itself, so the app makes no requests it
+         does not control, and the video's copy of this page finds its own. -->
+    <link rel="icon" href="logo.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/src/styles.css" />
+    <!-- The Manga room's black and white, and the Classic view's IDE colours
+         (state/colour.ts), marked here before the first paint. main.ts only runs
+         after that paint, which would show the startup card in the wrong colours. -->
+    <script>
+      try {
+        if (localStorage.getItem('agent-office.view') === 'classic' && localStorage.getItem('agent-office.classic') === 'ide') document.documentElement.dataset.classic = 'ide';
+        else if (localStorage.getItem('agent-office.room') === 'mono') document.documentElement.dataset.colour = 'mono';
+      } catch {}
+    </script>
+  </head>
+  <body>
+    <div id="app">
+      <div class="startup" id="startup" role="status" aria-live="polite">
+        <div class="startup-card">
+          <div class="startup-brand">
+            <img class="startup-logo" src="logo.svg" alt="" />
+            <div class="startup-title">The Agent Office</div>
+          </div>
+          <div class="startup-status" id="startupStatus">Starting the office…</div>
+          <div class="startup-track" aria-hidden="true"><i id="startupBar"></i></div>
+          <span class="sr" id="startupPercent">0%</span>
+        </div>
+      </div>
+      <!-- The isometric office. The canvas is appended here by the scene;
+           speech bubbles are DOM, positioned over it each frame so they stay
+           crisp and keyboard reachable. -->
+      <div id="stage" aria-label="Office floor"></div>
+      <div id="bubbles" aria-live="polite"></div>
+      <!-- Without this the room carries on bustling after the server dies,
+           which reads as a healthy office where every click silently fails. -->
+      <div id="offline" role="status" hidden>
+        <b>Server offline</b>
+        <span>The office is frozen — what you see is the last thing the server said. Waiting to reconnect…</span>
+      </div>
+      <div id="cards" class="cards" hidden aria-label="Workers"></div>
+      <!-- Where Home (ui/home.ts) shows in the Classic view while no chat is open. -->
+      <section id="classicEmpty" class="classic-empty" hidden aria-label="Home">
+        <div class="panel-resize" id="homeResize" role="separator" aria-orientation="vertical" aria-label="Resize Home" title="Drag to resize, double-click to reset" tabindex="0"></div>
+        <div class="classic-empty-body" id="classicEmptyBody"></div>
+      </section>
+      <div class="viewbar">
+        <div class="views" id="views" role="radiogroup" aria-label="View"></div>
+        <div class="turn" role="group" aria-label="Turn the view" data-tip-align="end">
+          <!-- ⟲ and ⟳, drawn: the display font has neither, and the fallback's are tiny. -->
+          <button class="btn small" id="turnLeft" type="button" aria-label="Turn the view left" title="Turn left">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+          </button>
+          <button class="btn small" id="turnRight" type="button" aria-label="Turn the view right" title="Turn right">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+        </div>
+      </div>
+      <section class="guide" id="guide" hidden aria-label="Office manager" aria-live="polite"></section>
+      <button class="btn small phone-btn" id="phoneBtn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg>
+        <span class="phone-dot off" id="phoneDot"></span>
+      </button>
+      <!-- Stepping away (ui/stepping-away.ts): shown in the desktop app, which keeps the Mac awake. -->
+      <button class="btn small stepping-btn" id="steppingBtn" type="button" hidden></button>
+      <button class="btn small music-toggle" id="musicToggle" type="button" aria-label="Toggle music" title="Toggle music"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg></button>
+      <div class="zoom" data-tip-align="left">
+        <button class="btn small" id="zin" aria-label="Zoom in" title="Zoom in">+</button>
+        <!-- The turn buttons share this one's row. -->
+        <button class="btn small" id="zout" aria-label="Zoom out" title="Zoom out" data-tip-align="up-left">&minus;</button>
+      </div>
+
+      <header class="hud">
+        <div class="brand">
+          <img class="brand-logo" src="logo.svg" alt="" width="22" height="22" />
+          <h1>The Agent Office</h1>
+        </div>
+        <div class="stats">
+          <!-- Spaces (ui/spaces.ts): the space on screen, its list under it. -->
+          <nav class="spaces" id="spaces" aria-label="Spaces"></nav>
+          <button class="chip xp" id="rankChip" type="button" title="Progress, ranks and leaderboard">
+            <span id="sBadge" class="badge-slot"></span>
+            <b id="sLevel">Lv 1</b>
+            <span id="sRank" class="rank-name">Private</span>
+            <span class="bar"><i id="sBar"></i></span>
+            <span id="sXp" class="sub">0 xp</span>
+          </button>
+          <button class="btn home-btn" id="openHome" type="button" aria-label="Home" title="Home">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9v11a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9"/></svg>
+          </button>
+          <button class="btn primary" id="openTickets" type="button">Hire</button>
+          <button class="btn" id="openWorkers" type="button">Workers</button>
+          <button class="btn messages-btn" id="openMessages" type="button" aria-label="Messages" title="Messages">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+            <span class="unread-dot" id="unreadDot" hidden></span>
+          </button>
+          <button class="btn avatar-btn" id="openSettings" type="button" aria-label="Settings" title="Settings"></button>
+        </div>
+      </header>
+
+      <!-- The Classic view's title bar: only the left pane's toggle, beside the macOS window buttons (see styles.css). -->
+      <div class="titlebar"><button class="titlebar-toggle" id="sideToggle" type="button"></button></div>
+
+      <section class="panel" id="ticketPanel" hidden aria-label="Hire">
+        <div class="panel-resize right side-resize" id="ticketResize" role="separator" aria-orientation="vertical" aria-label="Resize hiring" title="Drag to resize, double-click to reset" tabindex="0"></div>
+        <div class="ph">
+          <div class="row">
+            <h2>Hire</h2>
+            <button class="close" id="closeTickets" type="button" aria-label="Close hiring"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          </div>
+          <div class="sub-line">
+            <span class="sub" id="ticketSub"></span>
+            <button class="icon-btn" id="refreshTickets" type="button" title="Poll for new tickets now" aria-label="Poll for new tickets now">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+            </button>
+          </div>
+          <div class="hire-runner" id="hireRunner"></div>
+        </div>
+        <div class="pb" id="ticketList">
+          <!-- Below the ask card, not in the header: search and Filter narrow
+               the tickets, and nothing in the ask card. -->
+          <div class="tickets-head" id="ticketsHead">
+            <h3 class="tickets-title">Tickets</h3>
+            <div class="search-line">
+              <input class="ask-path ticket-search" id="ticketSearch" type="search" placeholder="Search by key, title, type or status" aria-label="Search tickets" autocomplete="off" />
+              <details class="filter-menu" id="ticketFilter">
+                <summary class="filter-btn" title="Filter tickets">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></svg>
+                  <span>Filter</span>
+                  <span class="filter-count" id="filterCount" hidden></span>
+                </summary>
+                <div class="filter-pop" id="sourceFilter"></div>
+              </details>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="ideasPanel" hidden aria-label="Ideas">
+        <div class="panel-resize right" id="ideasResize" role="separator" aria-orientation="vertical" aria-label="Resize ideas" title="Drag to resize, double-click to reset" tabindex="0"></div>
+        <div class="ph">
+          <div class="row">
+            <h2>Ideas</h2>
+            <button class="close" id="closeIdeas" type="button" aria-label="Close ideas"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          </div>
+          <span class="sub" id="ideasSub"></span>
+        </div>
+        <div class="pb" id="ideasList"></div>
+      </section>
+
+      <!-- Home (ui/home.ts) beside the room or the cards. Classic shows it in #classicEmpty instead. -->
+      <section class="panel" id="homePanel" hidden aria-label="Home">
+        <div class="ph">
+          <div class="row">
+            <h2>Home</h2>
+            <button class="close" id="closeHome" type="button" aria-label="Close home"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          </div>
+        </div>
+        <div class="pb" id="homeBody"></div>
+      </section>
+
+      <section class="panel" id="workersPanel" hidden aria-label="Workers">
+        <div class="panel-resize right side-resize" id="workersResize" role="separator" aria-orientation="vertical" aria-label="Resize workers" title="Drag to resize, double-click to reset" tabindex="0"></div>
+        <div class="ph">
+          <div class="row">
+            <h2>Workers</h2>
+            <button class="close" id="closeWorkers" type="button" aria-label="Close workers"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          </div>
+          <span class="sub" id="workersSub"></span>
+          <div class="tabs source-tabs" role="tablist" aria-label="Worker lists">
+            <button class="tab" role="tab" id="workersHere" aria-selected="true" type="button">Here</button>
+            <button class="tab" role="tab" id="workersPrevious" aria-selected="false" type="button">Previous</button>
+          </div>
+          <div class="search-line">
+            <input class="ask-path ticket-search" id="workersSearch" type="search" placeholder="Search by name, ticket or status" aria-label="Search workers" autocomplete="off" />
+            <select class="dropdown" id="workersSort" aria-label="Sort workers" title="Sort workers, here and on your phone"></select>
+          </div>
+        </div>
+        <div class="pb" id="workersList"></div>
+      </section>
+
+      <section class="panel" id="messagesPanel" hidden aria-label="Messages">
+        <div class="panel-resize right side-resize" id="messagesResize" role="separator" aria-orientation="vertical" aria-label="Resize messages" title="Drag to resize, double-click to reset" tabindex="0"></div>
+        <div class="ph">
+          <div class="row">
+            <h2>Messages</h2>
+            <button class="close" id="closeMessages" type="button" aria-label="Close messages"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          </div>
+          <span class="sub" id="messagesSub"></span>
+        </div>
+        <div class="pb" id="messagesList"></div>
+      </section>
+
+      <section class="panel" id="settingsPanel" hidden aria-label="Settings">
+        <div class="ph">
+          <div class="row">
+            <h2>Settings</h2>
+            <button class="close" id="closeSettings" type="button" aria-label="Close settings"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          </div>
+          <span class="sub" id="settingsSub"></span>
+        </div>
+        <div class="settings-main">
+          <div class="tabs settings-nav" id="settingsNav" role="tablist" aria-label="Settings sections" aria-orientation="vertical">
+            <button class="tab" role="tab" id="sGeneral" aria-selected="true" type="button">General</button>
+            <button class="tab" role="tab" id="sInstructions" aria-selected="false" type="button">Instructions</button>
+            <button class="tab" role="tab" id="sLibrary" aria-selected="false" type="button">Toolkit</button>
+            <button class="tab" role="tab" id="sWorkspace" aria-selected="false" type="button">Agents</button>
+            <button class="tab" role="tab" id="sConnectors" aria-selected="false" type="button">Connectors</button>
+            <button class="tab" role="tab" id="sRepos" aria-selected="false" type="button">Repos</button>
+            <button class="tab" role="tab" id="sLogins" aria-selected="false" type="button">Saved logins</button>
+            <button class="tab" role="tab" id="sMemory" aria-selected="false" type="button">Memory</button>
+            <button class="tab" role="tab" id="sShortcuts" aria-selected="false" type="button">Shortcuts</button>
+            <button class="tab" role="tab" id="sPerks" aria-selected="false" type="button">Perks</button>
+            <button class="tab" role="tab" id="sProfile" aria-selected="false" type="button">Profile</button>
+          </div>
+          <div class="settings-pane">
+            <div class="pb" id="settingsBody"></div>
+            <!-- The Memory tab. It keeps its own list, so it is not redrawn with the other tabs. -->
+            <div class="pb" id="memoryView" hidden aria-label="Memory">
+              <div class="memory-tools">
+                <select class="dropdown memory-repo" id="memoryRepo" aria-label="Repository"></select>
+                <div class="search-line">
+                  <input class="ask-path ticket-search" id="memorySearch" type="search" placeholder="Search lessons" aria-label="Search memories" autocomplete="off" />
+                  <button class="btn small primary" id="memoryAdd" type="button">Add</button>
+                  <button class="btn small" id="memoryExport" type="button" title="Download these memories as Markdown">Export</button>
+                </div>
+                <!-- What memory is, in plain words. Dismissed once, it stays a "What's this?" link. -->
+                <div class="memory-about" id="memoryAbout" role="note" aria-label="About memory" tabindex="-1">
+                  <p>Workers keep notes on what they learn in this repo, like your conventions, tricky spots and feedback from reviews. When a new worker starts a task, it gets the notes that matter, so it doesn't repeat old mistakes. You can add, fix or delete any note here.</p>
+                  <button class="btn small ghost" id="memoryAboutHide" type="button">Got it</button>
+                </div>
+                <div class="memory-sub-line">
+                  <span class="sub" id="memorySub"></span>
+                  <button class="link-button memory-about-show" id="memoryAboutShow" type="button" hidden>What's this?</button>
+                </div>
+                <span class="msg-line sub" id="memoryStatus" role="status" aria-live="polite"></span>
+              </div>
+              <div class="memory-list" id="memoryList" aria-busy="false"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="agentPanel" hidden aria-label="Worker">
+        <div class="panel-resize" id="agentResize" role="separator" aria-orientation="vertical" aria-label="Resize chat" title="Drag to resize, double-click to reset" tabindex="0"></div>
+        <div class="ph">
+          <div class="row">
+            <div class="agent-title">
+              <h2 id="aName">Worker</h2>
+              <!-- Grey while idle, amber while reading memory, green while saving.
+                   The label says which, so it is never down to colour alone. -->
+              <button class="brain" id="aBrain" type="button" data-memory="idle" aria-label="Memory idle" title="Memory idle" hidden>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
+              </button>
+              <span class="sr" id="aBrainStatus" role="status" aria-live="polite"></span>
+              <!-- What this worker drew on: Toolkit items, lessons read and saved. -->
+              <span class="usage-wrap">
+                <button class="brain usage-btn" id="aUsage" type="button" aria-expanded="false" aria-controls="aUsagePop" aria-label="What this worker used" hidden>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 9V6a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v3"/><path d="M3 14h18"/><path d="M10 14v2h4v-2"/></svg>
+                  <span class="usage-count" id="aUsageCount" hidden></span>
+                </button>
+                <div class="usage-pop" id="aUsagePop" role="group" aria-label="What this worker used" hidden></div>
+              </span>
+              <!-- Model and effort, set off from the name and memory by a divider. -->
+              <div class="sub-line agent-setup">
+                <span class="sub" id="aSetup"></span>
+                <span class="sub" id="aContext" tabindex="0" hidden></span>
+                <button class="rename-btn tune-btn" id="aSetupBtn" type="button" aria-expanded="false" aria-controls="aSetupControls"></button>
+              </div>
+            </div>
+            <div class="row">
+              <span class="pill" id="aPill">Working</span>
+              <button class="close" id="closeAgent" type="button" aria-label="Close worker"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+            </div>
+          </div>
+          <span class="sub" id="aTicket"></span>
+          <div id="aSetupControls" hidden></div>
+          <div class="agent-place" id="aPlace"></div>
+          <!-- The mock had Chat and Terminal tabs here. There is only one view
+               now, so the row is what you can do to the worker instead. -->
+          <div class="tabs">
+            <button class="btn small primary icon-only" id="openIde" type="button" aria-label="Open in IDE" title="Open in IDE"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></button>
+            <button class="btn small" id="viewDiff" type="button" aria-expanded="false" aria-controls="diffPanel" aria-label="View diff"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M5 10h14"/><path d="M5 21h14"/></svg></button>
+            <button class="btn small icon-only" id="viewFiles" type="button" aria-expanded="false" aria-controls="diffPanel" aria-label="Files" title="Files"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></button>
+            <!-- Desktop only: preview.ts shows it where the app can embed the worker's page. -->
+            <button class="btn small icon-only" id="viewPreview" type="button" aria-expanded="false" aria-controls="previewPanel" aria-label="Preview" title="Preview" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></button>
+            <!-- An anchor, so middle click and copy link still work. -->
+            <a class="btn small icon-only" id="openTicket" target="_blank" rel="noreferrer" aria-label="Open ticket" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2"/><path d="M13 17v2"/><path d="M13 11v2"/></svg></a>
+            <button class="btn small icon-only" id="newChat" type="button" aria-label="New chat" title="New chat"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><line x1="12" y1="7" x2="12" y2="13"/><line x1="9" y1="10" x2="15" y2="10"/></svg></button>
+            <button class="btn small icon-only" id="chatHistory" type="button" aria-expanded="false" aria-label="History" title="History"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></button>
+            <button class="btn small danger icon-only" id="fireAgent" type="button" aria-label="Fire" title="Fire" data-tip-align="end"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="18" y1="8" x2="23" y2="13"/><line x1="23" y1="8" x2="18" y2="13"/></svg></button>
+            <button class="btn small primary" id="rehireAgent" type="button" hidden title="Bring this worker back with their name, look, setup and chats">
+              Rehire
+            </button>
+          </div>
+        </div>
+        <div class="pb" id="agentBody"></div>
+        <div class="pr-watch-bar" id="prWatchBar" hidden></div>
+        <div class="readout-bar" id="readoutBar" hidden></div>
+        <div class="queue-bar" id="queueBar" aria-label="Waiting to send" hidden></div>
+        <div class="pf" id="agentFoot">
+          <button class="new-msgs" id="newMsgs" type="button" hidden><svg class="text-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>New messages</button>
+          <div class="slash-menu" id="slashMenu" role="listbox" aria-label="Commands and skills" hidden></div>
+          <div class="at-menu" id="atMenu" role="listbox" aria-label="Workers to mention" hidden></div>
+          <div class="at-menu" id="hashMenu" role="listbox" aria-label="Slack channels to post in" hidden></div>
+          <div class="attach-list diff-chips" id="diffChipList" hidden></div>
+          <div class="attach-list diff-chips" id="elementChipList" hidden></div>
+          <div class="attach-list" id="attachList" hidden></div>
+          <input type="file" id="attachInput" multiple hidden />
+          <button class="btn attach" id="attachBtn" type="button" aria-label="Attach files" title="Attach files, or paste or drop them here"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></button>
+          <label class="sr" for="chatInput">Message</label>
+          <textarea id="chatInput" rows="1" placeholder="Message worker" autocomplete="off"></textarea>
+          <button class="btn primary" id="sendBtn" type="button">Send</button>
+          <div class="pf-meta">
+            <p class="ai-disclaimer">AI can make mistakes. Check important info before relying on it.</p>
+            <div class="pf-nav">
+              <button class="btn small" id="prevWorker" type="button" aria-label="Previous worker" title="Previous worker"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg></button>
+              <button class="btn small" id="nextWorker" type="button" aria-label="Next worker" title="Next worker"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Read only: what the open worker changed, to pick lines from and ask it about. -->
+      <section class="panel" id="diffPanel" hidden aria-labelledby="diffTitle">
+        <div class="ph">
+          <div class="row">
+            <h2 id="diffTitle">Changes</h2>
+            <div class="diff-tools">
+              <button class="btn small" id="fileToDiff" type="button" hidden>View diff</button>
+              <div class="diff-style" id="diffStyle" role="group" aria-label="Diff layout">
+                <button class="btn small" id="diffUnified" type="button" aria-pressed="true">Unified</button>
+                <button class="btn small" id="diffSplit" type="button" aria-pressed="false">Split</button>
+              </div>
+              <button class="close" id="closeDiff" type="button" aria-label="Close diff"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+            </div>
+          </div>
+          <span class="sub" id="diffSub"></span>
+        </div>
+        <div class="diff-stale" id="diffStale" role="status" hidden>
+          <span>New changes since this was loaded.</span>
+          <button class="btn small" id="diffRefresh" type="button">Refresh</button>
+        </div>
+        <div class="diff-body">
+          <div class="diff-side" id="diffSide">
+            <ul class="diff-files" id="diffFiles" aria-label="Changed files"></ul>
+            <div class="diff-tree" id="diffTree" hidden></div>
+            <div class="panel-resize right" id="diffSideResize" role="separator" aria-orientation="vertical" aria-label="Resize file list" title="Drag to resize, double-click to reset" tabindex="0"></div>
+          </div>
+          <div class="diff-view" id="diffView"></div>
+        </div>
+      </section>
+
+      <!-- The worker's app, run from its folder, to point at elements and ask about them. Desktop only. -->
+      <section class="panel" id="previewPanel" hidden aria-labelledby="previewTitle">
+        <div class="ph">
+          <div class="row">
+            <h2 id="previewTitle">Preview</h2>
+            <div class="diff-tools">
+              <select class="dropdown preview-app" id="previewApp" aria-label="App to run" hidden></select>
+              <input class="preview-port" id="previewPort" type="text" inputmode="numeric" spellcheck="false" autocomplete="off" aria-label="Port" title="Port" hidden>
+              <select class="dropdown preview-app" id="previewBackend" aria-label="Backend app" title="Backend app" hidden></select>
+              <button class="btn small icon-only" id="previewRun" type="button" aria-label="Start preview" title="Start preview"><svg class="btn-icon run-start" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg><svg class="btn-icon run-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+              <button class="btn small icon-only" id="previewPick" type="button" aria-pressed="false" title="Select element" disabled aria-label="Select element"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/><path d="M13 13l6 6"/></svg></button>
+              <button class="btn small icon-only" id="previewNetwork" type="button" aria-pressed="false" title="Network calls" disabled aria-label="Network calls"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></button>
+              <button class="btn small icon-only" id="previewConsole" type="button" aria-pressed="false" title="Console" disabled aria-label="Console"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></button>
+              <button class="btn small icon-only" id="previewLogins" type="button" aria-label="Saved logins" title="Saved logins"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2"/><path d="M16 7l3 3"/><path d="M19 4l2 2"/></svg></button>
+              <button class="btn small icon-only" id="previewShot" type="button" aria-label="Screenshot" title="Screenshot" disabled><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg></button>
+              <button class="btn small icon-only" id="previewRecord" type="button" aria-pressed="false" aria-label="Record" title="Record" disabled><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle class="rec-dot" cx="12" cy="12" r="4"/></svg></button>
+              <button class="btn small icon-only" id="previewPopOut" type="button" aria-label="Open in new window" title="Open in new window" disabled><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg></button>
+              <!-- In a pop-out (issue #697), in Open in new window's place. -->
+              <button class="btn small icon-only" id="previewPopIn" type="button" aria-label="Bring back" title="Bring back" hidden><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="11 7 11 13 17 13"/><line x1="11" y1="13" x2="21" y2="3"/></svg></button>
+              <button class="btn small primary" id="previewSend" type="button" hidden>Send</button>
+              <button class="close" id="closePreview" type="button" aria-label="Close preview"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+            </div>
+          </div>
+          <div class="preview-address">
+            <button class="btn small icon-only" id="previewBack" type="button" aria-label="Back" title="Back" disabled><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg></button>
+            <button class="btn small icon-only" id="previewForward" type="button" aria-label="Forward" title="Forward" disabled><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg></button>
+            <button class="btn small icon-only" id="previewReload" type="button" aria-label="Reload" title="Reload" disabled><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg></button>
+            <input class="preview-url" id="previewUrl" type="text" spellcheck="false" autocomplete="off" aria-label="Address" placeholder="Type an address">
+          </div>
+          <div class="preview-backend" id="previewBackendLine" hidden></div>
+          <p class="preview-banner" id="previewBanner" role="status" hidden>Backend stopped. Calls to it will fail.</p>
+          <p class="preview-banner" id="previewPortNote" role="status" hidden></p>
+          <div class="preview-banner preview-login" id="previewLogin" role="status" hidden></div>
+          <!-- In a pop-out, the pins and calls waiting in the office's chat box. -->
+          <div class="attach-list diff-chips preview-waiting" id="previewWaiting" aria-label="Waiting to be sent" hidden></div>
+        </div>
+        <div class="preview-body" id="previewBody">
+          <div class="preview-tabs" id="previewTabs" role="tablist" aria-label="Tabs" hidden></div>
+          <div class="preview-driving" id="previewDriving" role="status" hidden></div>
+          <div class="diff-note" id="previewNote"><p></p></div>
+          <div class="preview-pages" id="previewPages" hidden></div>
+          <!-- Under the page; in a pop-out, a panel to drag taller, with Network and Console stacked. -->
+          <div class="preview-dock" id="previewDock">
+            <div class="preview-dock-grip" id="previewDockGrip" role="separator" aria-orientation="horizontal" aria-label="Resize Network and Console" title="Drag to resize, double-click to reset" tabindex="0" hidden></div>
+            <ul class="preview-calls" id="previewCalls" aria-label="Network calls" hidden></ul>
+            <ul class="preview-calls preview-console" id="previewConsoleList" aria-label="Console" hidden></ul>
+          </div>
+        </div>
+      </section>
+
+      <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+      <dialog class="ranks" id="ranksDialog" aria-labelledby="ranksTitle">
+        <div class="ph">
+          <div class="row">
+            <h2 id="ranksTitle">Progress</h2>
+            <button class="close" id="closeRanks" type="button" aria-label="Close ranks"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          </div>
+          <div class="tabs rank-tabs" role="tablist" aria-label="Player stats">
+            <button class="tab" id="showProgress" role="tab" aria-selected="true" type="button">Progress</button>
+            <button class="tab" id="showRanks" role="tab" aria-selected="false" type="button">Ranks</button>
+            <button class="tab" id="showLeaderboard" role="tab" aria-selected="false" type="button">Leaderboard</button>
+          </div>
+          <span class="sub" id="ranksSub"></span>
+        </div>
+        <section class="rank-screen" id="progressScreen">
+          <div class="progress-summary" id="progressSummary"></div>
+        </section>
+        <section class="rank-screen" id="ranksScreen" hidden>
+          <ol class="pb rank-list" id="ranksList"></ol>
+        </section>
+        <section class="rank-screen leaderboard-screen" id="leaderboardScreen" hidden>
+          <div class="leaderboard-filters" role="group" aria-label="Leaderboard period">
+            <button class="btn small selected" id="leaderboardAll" type="button">All time</button>
+            <button class="btn small" id="leaderboardWeek" type="button">This week</button>
+          </div>
+          <div class="leaderboard-state" id="leaderboardState" role="status"></div>
+          <ol class="pb leaderboard-list" id="leaderboardList"></ol>
+          <div class="leaderboard-me" id="leaderboardMe"></div>
+        </section>
+      </dialog>
+
+      <dialog class="arcade" id="arcadeDialog" aria-labelledby="arcadeTitle">
+        <div class="ph">
+          <div class="row">
+            <h2 id="arcadeTitle">Bug Blaster</h2>
+            <button class="close" id="closeArcade" type="button" aria-label="Close Bug Blaster"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          </div>
+          <span class="sub" id="arcadeHint"></span>
+        </div>
+        <canvas class="arcade-screen" id="arcadeScreen" tabindex="0" aria-label="Bug Blaster game screen"></canvas>
+      </dialog>
+
+      <dialog class="terms" id="termsDialog" aria-labelledby="termsTitle">
+        <div class="ph">
+          <div class="row">
+            <h2 id="termsTitle">Terms of Service</h2>
+            <button class="close" id="closeTerms" type="button" aria-label="Close Terms of Service"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          </div>
+        </div>
+        <div class="terms-body">
+          <h3 id="termsUseHeading">Terms of Use</h3>
+          <p>Use The Agent Office lawfully and only with accounts, repositories, tickets, and services you are authorized to access. You are responsible for your account, the instructions you give workers, and reviewing agent-generated work before using or shipping it.</p>
+          <p>Workers use the coding-agent accounts and third-party services you connect. Their availability, limits, and terms may apply separately. We may change or discontinue features, and may suspend access when needed to protect the service or its users.</p>
+
+          <h3 id="termsPrivacyHeading">Privacy</h3>
+          <p>The Agent Office records product usage on your account:</p>
+          <ul>
+            <li>event names, setup choices, counts, and timestamps</li>
+            <li>usage is sent about once an hour</li>
+          </ul>
+          <p>It does not record message text, ticket titles, or repository paths. Sign-in is handled by Supabase, and connected services handle their own data under their own policies.</p>
+          <p>We may update these terms as the product changes. Continued use after an update means you accept the updated terms.</p>
+        </div>
+      </dialog>
+
+      <div class="levelup" id="levelUp" role="dialog" aria-modal="true" aria-labelledby="levelUpRank" hidden>
+        <div class="levelup-confetti" id="levelUpConfetti" aria-hidden="true"></div>
+        <div class="levelup-card">
+          <span class="levelup-kicker">Promoted!</span>
+          <div class="levelup-badge" id="levelUpBadge"></div>
+          <h2 id="levelUpRank"></h2>
+          <span class="levelup-level" id="levelUpLevel"></span>
+          <button class="btn primary" id="levelUpOk" type="button">Carry on</button>
+        </div>
+      </div>
+
+      <div class="sign-in" id="signIn" role="dialog" aria-modal="true" aria-labelledby="signInTitle" hidden>
+        <div class="sign-in-card ticket">
+          <div class="sign-in-head">
+            <img class="sign-in-logo" src="logo.svg" alt="" />
+            <h2 id="signInTitle">Sign in to The Agent Office</h2>
+          </div>
+          <div class="sign-in-crew" aria-hidden="true">
+            <canvas id="signInCrew"></canvas>
+            <svg class="sign-in-plane" id="signInPlane" viewBox="0 0 24 24">
+              <path d="M2 11 22 3l-7 18-4-8z" fill="#fbf3e6" stroke="#2a1c12" stroke-width="1.6" stroke-linejoin="round" />
+              <path d="M22 3 11 13" fill="none" stroke="#2a1c12" stroke-width="1.6" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <form id="signInEmail" class="sign-in-form">
+            <label class="m" for="signInEmailInput">We'll email you a code. No password needed.</label>
+            <input class="sign-in-input" id="signInEmailInput" type="email" autocomplete="email" placeholder="you@company.com" required />
+            <button class="btn primary" type="submit">Email me a code</button>
+          </form>
+          <div class="sign-in-google-row" id="signInGoogleRow">
+            <span class="sign-in-divider m">or</span>
+            <button class="btn sign-in-apple" id="signInApple" type="button"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M16.37 12.67c-.03-2.77 2.26-4.1 2.36-4.17-1.29-1.88-3.29-2.14-4-2.17-1.7-.17-3.33 1-4.19 1-.87 0-2.2-.98-3.62-.95-1.86.03-3.58 1.08-4.54 2.75-1.94 3.36-.5 8.33 1.39 11.06.92 1.33 2.02 2.83 3.46 2.78 1.39-.06 1.91-.9 3.59-.9 1.67 0 2.15.9 3.61.87 1.49-.03 2.44-1.36 3.35-2.7 1.06-1.54 1.49-3.04 1.51-3.12-.03-.01-2.89-1.11-2.92-4.41zM13.62 4.53c.77-.93 1.29-2.22 1.14-3.51-1.11.05-2.45.74-3.24 1.67-.71.82-1.34 2.14-1.17 3.4 1.24.1 2.5-.63 3.27-1.56z"/></svg>Continue with Apple</button>
+            <button class="btn ghost sign-in-google" id="signInGoogle" type="button"><svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continue with Google</button>
+            <button class="btn ghost small sign-in-cancel" id="signInOAuthCancel" type="button" hidden>Cancel</button>
+          </div>
+          <form id="signInCode" class="sign-in-form" hidden>
+            <label class="m" id="signInSentTo" for="signInCodeInput"></label>
+            <span class="m sign-in-code-help">Didn’t get it? Check your spam folder, or ask IT to allow theagentoffice.app.</span>
+            <input class="sign-in-input code" id="signInCodeInput" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" placeholder="Code" required />
+            <button class="btn primary" type="submit">Sign in</button>
+            <div class="row">
+              <button class="btn ghost small" id="signInBack" type="button">Use another email</button>
+              <button class="btn ghost small" id="signInResend" type="button">Send a new code</button>
+            </div>
+          </form>
+          <form id="signInUsername" class="sign-in-form" hidden>
+            <label class="m" for="signInUsernameInput">Choose your public username</label>
+            <span class="m sign-in-code-help">It appears on the leaderboard. Use 3–20 letters, numbers, or underscores.</span>
+            <input class="sign-in-input" id="signInUsernameInput" type="text" autocomplete="username" minlength="3" maxlength="20" pattern="[A-Za-z0-9_]+" placeholder="Username" required />
+            <button class="btn primary" type="submit">Continue</button>
+          </form>
+          <form id="signInReferral" class="sign-in-form" hidden>
+            <label class="m" for="signInReferralSource">How did you hear about us?</label>
+            <span class="m sign-in-code-help">Your answer helps us understand what brings people to The Agent Office.</span>
+            <select class="sign-in-input" id="signInReferralSource" required>
+              <option value="">Choose one…</option>
+              <option value="friend_colleague">From a friend / colleague</option>
+              <option value="social_media">Social Media</option>
+              <option value="news_article">News Article</option>
+              <option value="google">Google</option>
+              <option value="claude">Claude</option>
+              <option value="chatgpt">Chat GPT</option>
+              <option value="other">Other</option>
+            </select>
+            <label class="m" id="signInReferralOtherLabel" for="signInReferralOther" hidden>Where did you hear about us?</label>
+            <input class="sign-in-input" id="signInReferralOther" type="text" maxlength="200" placeholder="Tell us where" hidden />
+            <button class="btn primary" type="submit">Finish setup · +50 XP</button>
+          </form>
+          <span class="msg-line m" id="signInStatus" role="status" aria-live="polite"></span>
+          <p class="m sign-in-legal">By signing in, you agree to our <button class="link-button" id="signInTerms" type="button">Terms of Use</button> and acknowledge our <button class="link-button" id="signInPrivacy" type="button">Privacy Policy</button>.</p>
+        </div>
+      </div>
+
+      <div class="quit-confirm" id="quitConfirm" role="dialog" aria-modal="true" aria-labelledby="quitConfirmTitle" hidden>
+        <div class="quit-confirm-card ticket">
+          <span class="quit-confirm-kicker">Hold up</span>
+          <h2 id="quitConfirmTitle">Agents are still working</h2>
+          <p class="t" id="quitConfirmDetail"></p>
+          <div class="row quit-confirm-actions">
+            <button class="btn ghost" id="quitKeep" type="button">Keep working</button>
+            <button class="btn danger filled" id="quitNow" type="button">Quit and stop agents</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="update-confirm" id="updateConfirm" role="dialog" aria-modal="true" aria-labelledby="updateConfirmTitle" hidden>
+        <div class="update-confirm-card ticket">
+          <span class="update-confirm-kicker">New release</span>
+          <h2 id="updateConfirmTitle"></h2>
+          <p class="t" id="updateConfirmDetail"></p>
+          <div class="update-confirm-notes" id="updateConfirmNotes"></div>
+          <a class="update-confirm-link" id="updateConfirmLink" target="_blank" rel="noreferrer"></a>
+          <div class="row update-confirm-actions">
+            <button class="btn ghost" id="updateLater" type="button">Later</button>
+            <button class="btn primary" id="updateNow" type="button"></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Full view of one inbox message -->
+      <dialog class="message-dialog" id="messageDialog" aria-labelledby="messageDialogTitle">
+        <div class="ph">
+          <div class="row">
+            <div class="message-dialog-head">
+              <h2 id="messageDialogTitle"></h2>
+              <span class="sub" id="messageDialogMeta"></span>
+            </div>
+            <button class="close" id="messageDialogClose" type="button" aria-label="Close message"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          </div>
+        </div>
+        <div class="message-dialog-body" id="messageDialogBody"></div>
+      </dialog>
+
+      <!-- Share dialog for agents and skills -->
+      <dialog class="share-dialog" id="shareDialog" aria-labelledby="shareTitle">
+        <div class="ph">
+          <div class="row">
+            <h2 id="shareTitle">Share</h2>
+            <button class="close" id="shareCancel" type="button" aria-label="Cancel"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+          </div>
+          <form id="shareForm" class="share-form">
+            <div class="share-preview" id="sharePreview"></div>
+            <div class="share-secrets-warning" id="shareSecretsWarning" hidden></div>
+            <label class="share-label" for="shareRecipient">
+              <b>Share with</b>
+              <span class="m">Enter their username</span>
+            </label>
+            <input class="ask-input" id="shareRecipient" type="text" placeholder="username" autocomplete="off" required />
+            <span class="msg-line" id="shareStatus" role="status" aria-live="polite"></span>
+            <div class="share-actions">
+              <button class="btn primary" type="submit">Share</button>
+            </div>
+          </form>
+        </div>
+      </dialog>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

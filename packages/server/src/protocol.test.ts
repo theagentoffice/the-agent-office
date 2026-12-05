@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { newestFirst, sortWorkers, type Agent, type WorkersSort } from './protocol.js';
+
+describe('newest ticket first', () => {
+  const keyed = (keys: string[]) => keys.map((key) => ({ key }));
+
+  it('lists the highest ticket number first, comparing numbers rather than text', () => {
+    assert.deepEqual(newestFirst(keyed(['jira:WO-9', 'jira:WO-100', 'jira:WO-10'])).map((t) => t.key), ['jira:WO-100', 'jira:WO-10', 'jira:WO-9']);
+  });
+
+  it('reads the number at the end of a GitHub key, and orders equal numbers by key', () => {
+    assert.deepEqual(newestFirst(keyed(['github:acme/app#9', 'github:acme/app#12', 'jira:B-5', 'jira:A-5'])).map((t) => t.key), ['github:acme/app#12', 'github:acme/app#9', 'jira:A-5', 'jira:B-5']);
+  });
+});
+
+describe('the Workers order', () => {
+  const worker = (id: string, createdAt: string, patch: Partial<Pick<Agent, 'builtInPam' | 'status' | 'pendingPermission' | 'pendingQuestion'>> = {}) => ({
+    id,
+    createdAt,
+    builtInPam: false,
+    status: 'working' as Agent['status'],
+    pendingPermission: null,
+    pendingQuestion: null,
+    ...patch,
+  });
+  const office = [
+    worker('newer', '2026-11-03T00:00:00Z'),
+    worker('pam', '2026-11-05T00:00:00Z', { builtInPam: true }),
+    worker('older', '2026-11-01T00:00:00Z'),
+    worker('waiting', '2026-11-04T00:00:00Z', { status: 'needs_you' }),
+    worker('asking', '2026-11-02T00:00:00Z', { pendingQuestion: {} as Agent['pendingQuestion'] }),
+  ];
+  const order = (sort: WorkersSort) => sortWorkers(office, sort).map((w) => w.id);
+
+  it('pins Pam first and lists the rest oldest hire first', () => {
+    assert.deepEqual(order('oldest'), ['pam', 'older', 'asking', 'newer', 'waiting']);
+  });
+
+  it('lists the newest hire first, Pam still first', () => {
+    assert.deepEqual(order('newest'), ['pam', 'waiting', 'newer', 'asking', 'older']);
+  });
+
+  it('puts those waiting on you, by status or a question, first, oldest first in each group', () => {
+    assert.deepEqual(order('needs_you'), ['pam', 'asking', 'waiting', 'older', 'newer']);
+  });
+
+  it('leaves the list it was given alone', () => {
+    sortWorkers(office, 'newest');
+    assert.equal(office[0]!.id, 'newer');
+  });
+});

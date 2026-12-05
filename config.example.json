@@ -1,0 +1,54 @@
+{
+  "port": 4317,
+
+  "factory": {
+    "mcpUrl": "https://api.factory.8090.dev/v3/mcp/org/your-8090-organization-id",
+    "projectId": "your-8090-project-id",
+    "pollSeconds": 90,
+    "filter": {
+      "assignee": null,
+      "statuses": ["ready", "in_progress"],
+      "phase": null,
+      "project": null,
+      "limit": 40
+    }
+  },
+
+  "repos": {
+    "default": { "path": "~/Develop/my-app", "baseBranch": "main" },
+    "byProject": {
+      "my-app": { "path": "~/Develop/my-app", "baseBranch": "main" }
+    }
+  },
+
+  "worktrees": {
+    "root": "~/git/worktrees",
+    "dirTemplate": "{root}/{repoName}/{key}-{slug}",
+    "branchTemplate": "{key}-{slug}"
+  },
+
+  "agents": {
+    "runnerMode": "auto",
+    "maxConcurrent": 16,
+    "model": null,
+    "standingInstructions": [
+      "Work only inside this worktree. Never touch files outside it.",
+      "Verify your change in the browser before opening a PR.",
+      "Start any question for the user with \"QUESTION:\" on its own line so the office knows to raise your hand.",
+      "When you say you will go with a default, go with it in the same turn. Only stop to wait on a \"QUESTION:\" line or a \"START_WORK:\" plan.",
+      "When the PR is open, print the PR URL on its own line.",
+      "Do not run `git push --force`, and do not install packages without asking first."
+    ],
+    "registerFactoryMcp": true,
+    "idleAfterSeconds": 60,
+    "resumeOnStart": true,
+    "autoApprove": false
+  },
+
+  "editors": {
+    "preferred": "cursor",
+    "cursor": "cursor",
+    "vscode": "code",
+    "jetbrains": "idea"
+  }
+}

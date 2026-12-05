@@ -1,0 +1,104 @@
+name: CI
+
+# Typechecks and tests the packages a PR touches (every package on a push to main, or when a
+# shared file changes; see scripts/ci/changed-packages.mjs).
+# The `ci` job sums them up: it is the one check `main` requires.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: pick packages
+    runs-on: ubuntu-latest
+    outputs:
+      packages: ${{ steps.pick.outputs.packages }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # History and trees for the diff, without every file's contents.
+          fetch-depth: 0
+          filter: blob:none
+      - id: pick
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci/changed-packages.mjs $BASE $HEAD
+
+  repo:
+    name: repo checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test scripts/ci/*.test.mjs
+
+  package:
+    name: ${{ matrix.package }}
+    needs: changes
+    if: needs.changes.outputs.packages != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.changes.outputs.packages) }}
+    env:
+      DIR: packages/${{ matrix.package }}
+      # Tests don't start Electron, and onnxruntime's CUDA download is ~400 MB.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install
+        run: |
+          npm ci
+          # npm ci leaves better-sqlite3 without its native binding.
+          (cd node_modules/better-sqlite3 && npm run install)
+      - name: Install Chromium
+        # The preview preload's tests drive a real page.
+        if: matrix.package == 'desktop'
+        working-directory: ${{ env.DIR }}
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Lint
+        working-directory: ${{ env.DIR }}
+        run: npm run lint --if-present
+      - name: Typecheck
+        working-directory: ${{ env.DIR }}
+        run: npm run typecheck
+      - name: Test
+        working-directory: ${{ env.DIR }}
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee "$RUNNER_TEMP/test.log"
+      - name: Name the failing tests on the check
+        if: failure()
+        run: grep -E '^\s*(not ok |✖ |× |FAIL )' "$RUNNER_TEMP/test.log" | head -20 | sed 's/^ */::error title=${{ matrix.package }} test::/' || true
+
+  ci:
+    name: ci
+    if: always()
+    needs: [changes, repo, package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every check passed or was skipped
+        run: |
+          results="${{ join(needs.*.result, ' ') }}"
+          echo "Results: $results"
+          case " $results " in *" failure "*|*" cancelled "*) exit 1 ;; esac

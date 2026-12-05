@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApMV5JvVWWGdEnqlt/aQ5cKlh+jnk6txYPrrR3/qOH2RK/eQaiIbWvuXXTkHOt+2MbNMk9K9hMEnAL5aGRqkamuKjQ2rXZl776isPr/f9x1+EHFlk0xMxTKTPoodoCZupM9B6rscNEPv945VPk9F7g4P1uweBtgGGyeLX76YcNi9TID4HWY0RXynOsLNFSqyTg3Hejay6KiKEr3NtuGyQBTkC3EdgRktro8XTgFjzVO9l1YPkmoPWq3hQk9YbF2Y8oJlG5mqG4uArvzwQUE5aXMCH06CSwUjpw45nMQdp64IT2MOOCYL0W0JcLj1givPFcMKiigrCDHZhcyR7tq0xywIDAQAB",
+  "name": "The Agent Office Reporter",
+  "short_name": "Reporter",
+  "version": "0.1.3",
+  "description": "Report an issue in a web app, a bug or a change, with the steps that led to it, as a link an Agent Office worker can work from.",
+  "minimum_chrome_version": "116",
+  "icons": { "16": "logo.png", "48": "logo.png", "128": "logo.png" },
+  "action": { "default_popup": "popup.html", "default_title": "Report an issue", "default_icon": "logo.png" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["storage", "scripting", "tabs", "webNavigation", "debugger", "activeTab"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"]
+}

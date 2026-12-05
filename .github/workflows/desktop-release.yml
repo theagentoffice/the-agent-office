@@ -1,0 +1,344 @@
+name: Desktop release
+
+on:
+  push:
+    tags: ['v*']
+  # Builds and checks the Linux app from any branch, and publishes nothing.
+  workflow_dispatch:
+
+# Secrets live in the `release` environment, which only main and v* tags can use, so pull
+# requests and forks never reach them.
+#
+# The Your day timelapse is built from video/, which is still in the private repo, so each
+# build checks it out: PRIVATE_VIDEO_REPO names that repo and PRIVATE_VIDEO_TOKEN is a
+# read-only token for it (secrets, so neither shows in the public logs). A release must
+# include it.
+env:
+  AGENT_OFFICE_REQUIRE_VIDEO: 1
+
+jobs:
+  build-mac:
+    # Publishes straight from the Mac runner, so the build never round-trips through a workflow artifact.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out video/ from the private repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.PRIVATE_VIDEO_REPO }}
+          token: ${{ secrets.PRIVATE_VIDEO_TOKEN }}
+          path: .private
+          sparse-checkout: video
+          persist-credentials: false
+      - run: mv .private/video video && rm -rf .private
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # The timelapse's stage is built from video/, which isn't a workspace. It needs neither Puppeteer's Chrome nor ffmpeg here.
+      - run: npm ci --prefix video --ignore-scripts
+      - name: Check tag matches app version
+        run: |
+          version=$(node -p "require('./packages/desktop/package.json').version")
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match packages/desktop/package.json version $version"
+            exit 1
+          fi
+      - name: Build, sign and notarize
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          # Electron and the dependencies, if unchanged, keep the last release's signed copies, so updates skip them.
+          AO_REUSE_SIGNED_FROM: https://github.com/theagentoffice/releases/releases/latest/download
+        run: |
+          key="$RUNNER_TEMP/notarize-key.p8"
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$key"
+          APPLE_API_KEY="$key" npm run desktop:dist
+          rm -f "$key"
+      # Never publish a build that macOS would block, or one signed by anyone else.
+      - name: Verify signature and notarization
+        working-directory: packages/desktop/release
+        run: |
+          app="mac-arm64/The Agent Office.app"
+          codesign --verify --deep --strict "$app"
+          codesign -dv "$app" 2>&1 | grep -q '^TeamIdentifier=K8ZYRS6BAP$'
+          spctl --assess --type execute -vv "$app"
+          xcrun stapler validate "$app"
+      # The notes are releases/<version>.md, the same file as theagentoffice.app/releases, without its front matter.
+      - name: Write release notes
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          file="releases/$version.md"
+          if [ ! -f "$file" ]; then
+            echo "::error::Missing release notes: write $file (see releases/_README.md)"
+            exit 1
+          fi
+          awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' "$file" > notes.md
+          cat >> notes.md <<NOTES
+
+          Read it on [theagentoffice.app/releases](https://theagentoffice.app/releases#$version).
+
+          ### Install on a Mac (Apple Silicon)
+
+          Download [The-Agent-Office-mac-arm64.dmg](https://theagentoffice.app/download/mac.dmg), open it and drag The Agent Office to Applications. Installed apps update themselves.
+
+          ### Install on Linux (x64)
+
+          Download the [AppImage](https://theagentoffice.app/download/linux.AppImage) for any distro, make it executable and run it, or the [.deb](https://theagentoffice.app/download/linux.deb) for Ubuntu and Debian and install it with \`sudo apt install ./The-Agent-Office-linux-x64.deb\`. Both update themselves; the .deb asks for your password when it does.
+          NOTES
+      - name: Create GitHub App token
+        id: release-app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          owner: theagentoffice
+          repositories: releases
+      - name: Ensure the releases repo has a README
+        env:
+          GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
+        run: |
+          if ! gh api repos/theagentoffice/releases/contents/README.md >/dev/null 2>&1; then
+            content=$(printf '%s\n' '# The Agent Office releases' '' 'Downloadable desktop app releases for The Agent Office.' | base64 | tr -d '\n')
+            gh api --method PUT repos/theagentoffice/releases/contents/README.md \
+              -f message='Add releases README' \
+              -f content="$content"
+          fi
+      - name: Publish to the releases repo
+        env:
+          GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
+        # The full zip, plus the manifest and component zips the updater uses to download only what changed.
+        working-directory: packages/desktop/release
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            The-Agent-Office-mac-arm64.zip \
+            The-Agent-Office-mac-arm64.dmg \
+            The-Agent-Office-mac-arm64.manifest.json \
+            framework-*.zip modules-*.zip app-*.zip \
+            --repo theagentoffice/releases --title "The Agent Office $GITHUB_REF_NAME" --notes-file "$GITHUB_WORKSPACE/notes.md" --latest
+
+  build-linux:
+    # Beside the Mac build, and adds its files to the release the Mac job
+    # creates. The Mac release never waits on it, and a failure here leaves
+    # the Mac release as it is. Publishes straight from the runner, like the Mac job.
+    runs-on: ubuntu-24.04
+    environment: release
+    env:
+      # onnxruntime-node's install script would download CUDA libraries the app never loads.
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      # The build, two installs and the update checks' repacks outgrow the
+      # runner's free space; its Android SDK, .NET, Haskell and cached Docker
+      # images make room, and the update checks work on its second disk.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker image prune -af >/dev/null
+          sudo mkdir -p /mnt/ao && sudo chown "$USER" /mnt/ao
+          df -h / /mnt
+      - uses: actions/checkout@v4
+      - name: Check out video/ from the private repo
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ secrets.PRIVATE_VIDEO_REPO }}
+          token: ${{ secrets.PRIVATE_VIDEO_TOKEN }}
+          path: .private
+          sparse-checkout: video
+          persist-credentials: false
+      - run: mv .private/video video && rm -rf .private
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm ci --prefix video --ignore-scripts
+      - name: Check tag matches app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(node -p "require('./packages/desktop/package.json').version")
+          if [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match packages/desktop/package.json version $version"
+            exit 1
+          fi
+      - name: Build the AppImage and .deb
+        run: npm run desktop:dist:linux
+      # Never publish a build missing a Linux native part, carrying another platform's, or one the updater can't read.
+      - name: Check the Linux build
+        working-directory: packages/desktop/release
+        run: |
+          ls -l The-Agent-Office-linux-x64.AppImage The-Agent-Office-linux-x64.deb latest-linux.yml
+          grep -q 'url: The-Agent-Office-linux-x64.AppImage' latest-linux.yml
+          grep -q 'url: The-Agent-Office-linux-x64.deb' latest-linux.yml
+          dpkg-deb -c The-Agent-Office-linux-x64.deb | grep -q 'resources/package-type$'
+          modules=linux-unpacked/resources/app/node_modules
+          for native in better-sqlite3/build/Release/better_sqlite3.node onnxruntime-node/bin/napi-v6/linux/x64/onnxruntime_binding.node sqlite-vec-linux-x64/vec0.so; do
+            file -L "$modules/$native" | tee /dev/stderr | grep -q 'ELF 64-bit LSB.*x86-64'
+          done
+          test ! -e "$modules/onnxruntime-node/bin/napi-v6/darwin"
+          test -f "$modules/electron-updater/package.json"
+      # The AppImage and the .deb start the way a person starts them, on a
+      # runner that blocks unprivileged user namespaces as desktop Ubuntu 24.04
+      # does (the runner image may not), and open a microphone through
+      # PulseAudio: a null source, as nothing is plugged in (Chromium lists no
+      # sink monitors as microphones).
+      - name: Smoke test the staged app, the AppImage and the .deb on a virtual screen
+        timeout-minutes: 30
+        env:
+          RELEASE: packages/desktop/release
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb fuse3 pulseaudio
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          pulseaudio --start --exit-idle-time=-1
+          # Anonymous, as the smoke gives the app a HOME without PulseAudio's cookie.
+          pactl load-module module-native-protocol-unix auth-anonymous=1 socket=/tmp/pulse.sock
+          export PULSE_SERVER=unix:/tmp/pulse.sock
+          pactl load-module module-null-source source_name=mic
+          pactl set-default-source mic
+          smoke() { xvfb-run -a node packages/desktop/scripts/qa-smoke.mjs "$@"; }
+          smoke
+          smoke --executable "$PWD/$RELEASE/The-Agent-Office-linux-x64.AppImage" --mic
+          sudo apt-get install -y "$PWD/$RELEASE/The-Agent-Office-linux-x64.deb"
+          smoke --executable "/opt/The Agent Office/the-agent-office" --mic
+      # The AppImage updates itself from a local feed to this build repacked
+      # as 99.0.0, then starts again as it: the download, the swap and the
+      # relaunch past the single-instance lock.
+      - name: Update the AppImage on a virtual screen
+        timeout-minutes: 30
+        working-directory: packages/desktop
+        run: |
+          work=/mnt/ao/appimage-update
+          mkdir -p "$work/old" "$work/feed"
+          cp release/The-Agent-Office-linux-x64.AppImage "$work/old/"
+          # linux-unpacked isn't uploaded, so it is repacked in place, and put back after.
+          unpacked=release/linux-unpacked/resources/app/package.json
+          cp "$unpacked" "$work/unpacked-package.json"
+          cp app/package.json "$work/app-package.json"
+          bump='for (const f of process.argv.slice(1)) { const p = JSON.parse(fs.readFileSync(f, "utf8")); p.version = "99.0.0"; fs.writeFileSync(f, JSON.stringify(p)); }'
+          node -e "$bump" "$unpacked" app/package.json
+          TMPDIR="$work" npx electron-builder --linux AppImage --x64 --prepackaged release/linux-unpacked --publish never "-c.directories.output=$work/feed"
+          cp "$work/unpacked-package.json" "$unpacked"
+          cp "$work/app-package.json" app/package.json
+          df -h / /mnt
+          printf '%s' '{"tag_name":"v99.0.0","html_url":"https://github.com/theagentoffice/releases","body":"","assets":[{"name":"latest-linux.yml","browser_download_url":"http://127.0.0.1:8123/latest-linux.yml","size":0}]}' > "$work/feed/latest"
+          (cd "$work/feed" && python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          xvfb-run -a node scripts/qa-smoke.mjs --executable "$work/old/The-Agent-Office-linux-x64.AppImage" --update-to 99.0.0 --feed http://127.0.0.1:8123/latest
+          cmp "$work/old/The-Agent-Office-linux-x64.AppImage" "$work/feed/The-Agent-Office-linux-x64.AppImage"
+          rm -rf "$work"
+      # The installed .deb updates through dpkg behind the admin password
+      # prompt. With no one here to type a password, pkexec stands in: first
+      # refusing, as a person cancelling the prompt does (the office must stay
+      # open on this version), then handing the command to sudo.
+      - name: Update the .deb on a virtual screen
+        timeout-minutes: 30
+        working-directory: packages/desktop
+        run: |
+          work=/mnt/ao/deb-update
+          mkdir -p "$work/feed" "$work/cancel" "$work/approve"
+          unpacked=release/linux-unpacked/resources/app/package.json
+          cp "$unpacked" "$work/unpacked-package.json"
+          cp app/package.json "$work/app-package.json"
+          bump='for (const f of process.argv.slice(1)) { const p = JSON.parse(fs.readFileSync(f, "utf8")); p.version = "99.0.0"; fs.writeFileSync(f, JSON.stringify(p)); }'
+          node -e "$bump" "$unpacked" app/package.json
+          TMPDIR="$work" npx electron-builder --linux deb --x64 --prepackaged release/linux-unpacked --publish never "-c.directories.output=$work/feed"
+          cp "$work/unpacked-package.json" "$unpacked"
+          cp "$work/app-package.json" app/package.json
+          df -h / /mnt
+          printf '%s' '{"tag_name":"v99.0.0","html_url":"https://github.com/theagentoffice/releases","body":"","assets":[{"name":"latest-linux.yml","browser_download_url":"http://127.0.0.1:8124/latest-linux.yml","size":0}]}' > "$work/feed/latest"
+          (cd "$work/feed" && python3 -m http.server 8124 --bind 127.0.0.1 >/dev/null 2>&1 &)
+          printf '#!/bin/sh\nexit 126\n' > "$work/cancel/pkexec"
+          printf '#!/bin/sh\n[ "$1" = --disable-internal-agent ] && shift\nexec sudo "$@"\n' > "$work/approve/pkexec"
+          chmod +x "$work/cancel/pkexec" "$work/approve/pkexec"
+          deb="/opt/The Agent Office/the-agent-office"
+          PATH="$work/cancel:$PATH" xvfb-run -a node scripts/qa-smoke.mjs --executable "$deb" --update-to 99.0.0 --feed http://127.0.0.1:8124/latest --update-fails
+          PATH="$work/approve:$PATH" xvfb-run -a node scripts/qa-smoke.mjs --executable "$deb" --update-to 99.0.0 --feed http://127.0.0.1:8124/latest
+          grep -q '"version":"99.0.0"' "/opt/The Agent Office/resources/app/package.json"
+          rm -rf "$work"
+      # The second distro: the AppImage on Fedora, run by a user rather than
+      # root, mounted through FUSE as on a desktop (the container gets the
+      # FUSE device and the right to mount it).
+      - name: Smoke test the AppImage on Fedora
+        timeout-minutes: 30
+        run: |
+          docker run --rm --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined -v "$PWD:/w:ro" fedora:42 bash -euc '
+            dnf install -y -q nodejs which xorg-x11-server-Xvfb xorg-x11-xauth util-linux procps-ng fuse3 \
+              gtk3 nss alsa-lib libXScrnSaver libxkbcommon mesa-libgbm at-spi2-atk cups-libs libdrm
+            useradd -m person
+            su person -c "cd /w && xvfb-run -a node packages/desktop/scripts/qa-smoke.mjs --executable /w/packages/desktop/release/The-Agent-Office-linux-x64.AppImage"
+          '
+      # The Mac job creates the release once it is signed and notarized; wait for it, up to an hour.
+      - name: Wait for the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 60); do
+            if gh release view "$GITHUB_REF_NAME" --repo theagentoffice/releases >/dev/null 2>&1; then exit 0; fi
+            sleep 60
+          done
+          echo "::error::The Mac job never created release $GITHUB_REF_NAME"
+          exit 1
+      # Made after the wait, as the token lasts an hour.
+      - name: Create GitHub App token
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: release-app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          owner: theagentoffice
+          repositories: releases
+      - name: Add the Linux files to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
+        # latest-linux.yml is what the Linux updater reads (installLinuxUpdate in packages/desktop/src/main.ts).
+        working-directory: packages/desktop/release
+        run: |
+          gh release upload "$GITHUB_REF_NAME" \
+            The-Agent-Office-linux-x64.AppImage \
+            The-Agent-Office-linux-x64.deb \
+            latest-linux.yml \
+            --repo theagentoffice/releases
+
+  # Release email (#592). These run after the release is published, so a failed
+  # email never takes the release down. The test goes to the internal list in
+  # RELEASE_EMAIL_TEST_TO; the send to every user waits for approval on the
+  # release-email environment (Settings > Environments, with required reviewers).
+  release-email-test:
+    needs: build-mac
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/scripts
+            releases
+      - name: Send the test email
+        env:
+          RELEASE_EMAIL_SECRET: ${{ secrets.RELEASE_EMAIL_SECRET }}
+        run: .github/scripts/release-email.sh test
+
+  release-email:
+    needs: release-email-test
+    runs-on: ubuntu-latest
+    environment: release-email
+    # One send at a time, so a re-run never overlaps a run still emailing.
+    concurrency: release-email
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            .github/scripts
+            releases
+      - name: Email every user
+        env:
+          RELEASE_EMAIL_SECRET: ${{ secrets.RELEASE_EMAIL_SECRET }}
+        run: .github/scripts/release-email.sh send

@@ -1,0 +1,8 @@
+{
+  "name": "seeded-shop",
+  "private": true,
+  "description": "A shop with a seeded checkout bug, for the bug reporter's end-to-end test and replay_steps.",
+  "scripts": {
+    "dev": "node server.mjs"
+  }
+}

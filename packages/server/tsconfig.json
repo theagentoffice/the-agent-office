@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "removeComments": true,
+    "rootDir": "src",
+    "types": ["node"],
+    "moduleResolution": "bundler"
+  },
+  "include": ["src/**/*.ts"]
+}

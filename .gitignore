@@ -1,0 +1,32 @@
+node_modules/
+dist/
+# Office Memory's embedding model, downloaded by packages/server/scripts/fetch-model.mjs.
+packages/server/models/
+*.tsbuildinfo
+
+# Secrets and local config. The 8090 token lives here; never commit it.
+.env
+.env.*
+!.env.example
+config.json
+
+# Local runtime state (db, worktrees, logs) lives in ~/.agent-office, but
+# guard against a stray local copy.
+.agent-office/
+*.db
+*.db-journal
+*.sqlite
+
+
+.DS_Store
+*.log
+
+.vercel/
+
+packages/desktop/app/
+packages/desktop/release/
+/press-videos/
+
+# The private video/ folder, checked out by the release workflow for the Your day timelapse.
+/video/
+/.private/

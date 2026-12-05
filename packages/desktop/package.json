@@ -1,0 +1,26 @@
+{
+  "name": "@agent-office/desktop",
+  "private": true,
+  "version": "0.17.0",
+  "description": "The Agent Office as a desktop app for macOS and Linux.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --experimental-test-module-mocks --import tsx --test \"src/**/*.test.ts\"",
+    "stage": "npm run build --prefix ../.. && npm run build && node scripts/stage.mjs",
+    "start": "npm run stage && electron app",
+    "dist": "npm run stage && electron-builder --mac --publish never && node scripts/components.mjs",
+    "dist:linux": "npm run stage && electron-builder --linux --publish never"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.7",
+    "electron": "42.11.11",
+    "electron-builder": "^26.0.0",
+    "playwright": "^1.64.0",
+    "typescript": "^5.7.3"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
+}
