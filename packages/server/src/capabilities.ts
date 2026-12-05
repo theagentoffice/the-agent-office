@@ -89,6 +89,8 @@ export const CAPABILITIES: readonly Capability[] = [
   { id: 'pam-settings', label: 'Ask Pam to change settings', synonyms: ['pam settings', 'change a setting', 'what is new', "what's new"], description: 'Ask Pam to change a setting the office saves, manage spaces, or say what is new in recent releases.', kind: 'feature', since: '0.17.0' },
   { id: 'pam-feedback', label: 'Feedback from Pam', synonyms: ['submit feedback', 'file an issue', 'pam feedback'], description: "When Pam can't help, she offers to turn it into a feedback issue you post on GitHub from your own account.", kind: 'feature', since: '0.17.0' },
   { id: 'preview-saved-login', label: 'Workers sign in with saved logins', synonyms: ['worker sign in', 'saved login tool', 'two-step login', 'email first login'], description: 'Workers sign in to a site in Preview with its saved login, including two-step sign-ins, and never see the password.', kind: 'feature', since: '0.17.0' },
+  { id: 'stepping-away', label: 'Stepping away', synonyms: ['keep awake', 'keep the mac awake', 'stay awake', 'stepping away', 'prevent sleep', 'caffeinate'], description: 'A switch beside the phone button, and on the phone\'s Me tab, that keeps the Mac awake while you\'re away, with a timer; the screen may still sleep.', kind: 'feature', since: '0.18.0' },
+  { id: 'classic-left-pane', label: 'Classic left pane', synonyms: ['left pane', 'hire tab', 'workers tab', 'hide left pane', 'three pane', 'resize pane'], description: 'In Classic, Hire and Workers are tabs of a left pane you can resize, or hide with the title bar toggle or by dragging it in.', kind: 'feature', since: '0.18.0' },
 ];
 
 /** Below zero when release `a` is older than `b`, comparing each part as a number: 0.10.0 is newer than 0.9.0. */
