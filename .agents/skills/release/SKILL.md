@@ -5,15 +5,12 @@ description: Cut a desktop release of The Agent Office. Bump the version, write 
 
 # Cut a desktop release
 
-Releases are cut from this repo. A `v*` tag runs `.github/workflows/desktop-release.yml`, which builds, signs and notarizes the Mac app, builds the Linux app, and publishes both to every repo in its `RELEASE_REPOS`:
-
-- **theagentoffice/the-agent-office** (this repo). Apps newer than 0.17.0 check it for updates (`UPDATE_FEED` in `packages/desktop/src/main.ts`).
-- **theagentoffice/releases**. Older apps still check it, so it gets every release until it's retired. `AO_REUSE_SIGNED_FROM` also reads from it, because it has every past release.
+Releases are cut from this repo. A `v*` tag runs `.github/workflows/desktop-release.yml`, which builds, signs and notarizes the Mac app, builds the Linux app, and publishes both as a release in this repo. Installed apps check this repo's latest release for updates (`UPDATE_FEED` in `packages/desktop/src/main.ts`).
 
 One file holds a release's notes, `releases/<version>.md`, and three places show it:
 
 1. **theagentoffice.app/releases**, one section per version at `/releases#<version>`. The website is built from its own repo, which gets this repo's `releases/` folder through its hourly App sync.
-2. **The GitHub releases.** The *Write release notes* step strips the front matter, then adds a link to `/releases#<version>` and the install lines.
+2. **The GitHub release.** The *Write release notes* step strips the front matter, then adds a link to `/releases#<version>` and the install lines.
 3. **The update modal** in installed apps (`packages/ui/src/ui/update.ts`). The app reads the GitHub release body (cut at 1,500 characters in `packages/desktop/src/main.ts`) and shows its group labels and bullets. It leaves out the "Read it on …" line and the install section, and adds its own "See what's new in <version>" link.
 
 So write the notes once, in the version-bump PR, and all three stay in step.
@@ -108,33 +105,28 @@ git tag -a "v$version" origin/main -m "The Agent Office $version"
 git push origin "v$version"
 ```
 
-## 5. Watch the build and check the releases
+## 5. Watch the build and check the release
 
 It takes about 5–15 minutes for the Mac release, most of it notarization. The Linux job adds its files after, and runs longer.
 
 ```bash
 gh run watch "$(gh run list --repo theagentoffice/the-agent-office --workflow desktop-release.yml --limit 1 --json databaseId --jq '.[0].databaseId')" --repo theagentoffice/the-agent-office
-for repo in theagentoffice/the-agent-office theagentoffice/releases; do gh release view "v$version" --repo "$repo"; done
+gh release view "v$version" --repo theagentoffice/the-agent-office
 ```
 
-Each release should list `The-Agent-Office-mac-arm64.zip` and `.dmg`, and, once the Linux job finishes, the AppImage, `.deb` and `latest-linux.yml`. Its notes should be your bullets followed by the "Read it on theagentoffice.app/releases" link and the install section. The send to every user waits for approval on the `release-email` environment; check the test email first.
+The release should list `The-Agent-Office-mac-arm64.zip` and `.dmg`, and, once the Linux job finishes, the AppImage, `.deb` and `latest-linux.yml`. Its notes should be your bullets followed by the "Read it on theagentoffice.app/releases" link and the install section. The send to every user waits for approval on the `release-email` environment; check the test email first.
 
 ## When it fails
 
 - **"Missing release notes: write releases/<version>.md":** the notes file isn't on `main`. Add it in a PR, choose a new higher version, and tag that.
 - **"Tag vX does not match … version":** fix the version on `main`, choose a new higher version, and tag that.
-- **Published to one repo but not the other:** the publish loop stops at the first failure. Re-run the failed job; `gh release create` fails on a repo that already has the release, so finish the missing one by hand with the same files and notes rather than re-running a job that already published.
-- **Notes need fixing after a release:** edit `releases/<version>.md` in a PR (that fixes the site after the next sync). For GitHub and the modal, ask the user first, because it changes public pages. Then, for each repo in `RELEASE_REPOS`:
+- **Notes need fixing after a release:** edit `releases/<version>.md` in a PR (that fixes the site after the next sync). For GitHub and the modal, ask the user first, because it changes a public page. Then:
 
   ```bash
   awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' releases/$version.md > /tmp/notes.md
   # add the "Read it on" and install lines from desktop-release.yml, then:
-  gh release edit "v$version" --repo <repo> --notes-file /tmp/notes.md
+  gh release edit "v$version" --repo theagentoffice/the-agent-office --notes-file /tmp/notes.md
   ```
-
-## Retiring theagentoffice/releases
-
-Once few enough people run 0.17.0 or older, remove it from `RELEASE_REPOS`, point `AO_REUSE_SIGNED_FROM` at this repo, and archive it (don't delete it, so old download links keep working).
 
 ## If you change how notes are shown
 
