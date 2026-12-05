@@ -9,10 +9,6 @@
   <a href="https://theagentoffice.app">Website</a> · <a href="https://theagentoffice.app/download/mac.dmg">Download for Mac</a> · <a href="https://theagentoffice.app/releases">What's new</a>
 </p>
 
-<p align="center">
-  <img src=".github/assets/office.png" width="800" alt="The office: workers at desks, each on a ticket, with status bubbles like Working, PR ready and Needs you">
-</p>
-
 You're the manager; your agents do the work. Pull in your tickets, put a worker on each one, and watch them work side by side. Each worker is a coding agent you already use, at its own desk, in its own git worktree, on its own branch. When one needs you, a hand goes up.
 
 ## Features
