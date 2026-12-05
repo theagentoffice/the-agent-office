@@ -13,8 +13,13 @@ on:
 # build checks it out: PRIVATE_VIDEO_REPO names that repo and PRIVATE_VIDEO_TOKEN is a
 # read-only token for it (secrets, so neither shows in the public logs). A release must
 # include it.
+#
+# Each release goes to two repos: theagentoffice/releases, which apps up to 0.17.0 check
+# for updates, then this one, which newer apps check. Drop theagentoffice/releases from
+# RELEASE_REPOS once few enough people run 0.17.0 or older.
 env:
   AGENT_OFFICE_REQUIRE_VIDEO: 1
+  RELEASE_REPOS: theagentoffice/releases theagentoffice/the-agent-office
 
 jobs:
   build-mac:
@@ -55,6 +60,7 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           # Electron and the dependencies, if unchanged, keep the last release's signed copies, so updates skip them.
+          # Both repos hold the same files; this one has every past release, so it stays the source until it's retired.
           AO_REUSE_SIGNED_FROM: https://github.com/theagentoffice/releases/releases/latest/download
         run: |
           key="$RUNNER_TEMP/notarize-key.p8"
@@ -99,7 +105,7 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_KEY }}
           owner: theagentoffice
-          repositories: releases
+          repositories: the-agent-office,releases
       - name: Ensure the releases repo has a README
         env:
           GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
@@ -110,18 +116,20 @@ jobs:
               -f message='Add releases README' \
               -f content="$content"
           fi
-      - name: Publish to the releases repo
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ steps.release-app-token.outputs.token }}
         # The full zip, plus the manifest and component zips the updater uses to download only what changed.
         working-directory: packages/desktop/release
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            The-Agent-Office-mac-arm64.zip \
-            The-Agent-Office-mac-arm64.dmg \
-            The-Agent-Office-mac-arm64.manifest.json \
-            framework-*.zip modules-*.zip app-*.zip \
-            --repo theagentoffice/releases --title "The Agent Office $GITHUB_REF_NAME" --notes-file "$GITHUB_WORKSPACE/notes.md" --latest
+          for repo in $RELEASE_REPOS; do
+            gh release create "$GITHUB_REF_NAME" \
+              The-Agent-Office-mac-arm64.zip \
+              The-Agent-Office-mac-arm64.dmg \
+              The-Agent-Office-mac-arm64.manifest.json \
+              framework-*.zip modules-*.zip app-*.zip \
+              --repo "$repo" --title "The Agent Office $GITHUB_REF_NAME" --notes-file "$GITHUB_WORKSPACE/notes.md" --latest
+          done
 
   build-linux:
     # Beside the Mac build, and adds its files to the release the Mac job
@@ -226,7 +234,7 @@ jobs:
           cp "$work/unpacked-package.json" "$unpacked"
           cp "$work/app-package.json" app/package.json
           df -h / /mnt
-          printf '%s' '{"tag_name":"v99.0.0","html_url":"https://github.com/theagentoffice/releases","body":"","assets":[{"name":"latest-linux.yml","browser_download_url":"http://127.0.0.1:8123/latest-linux.yml","size":0}]}' > "$work/feed/latest"
+          printf '%s' '{"tag_name":"v99.0.0","html_url":"https://github.com/theagentoffice/the-agent-office","body":"","assets":[{"name":"latest-linux.yml","browser_download_url":"http://127.0.0.1:8123/latest-linux.yml","size":0}]}' > "$work/feed/latest"
           (cd "$work/feed" && python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 &)
           xvfb-run -a node scripts/qa-smoke.mjs --executable "$work/old/The-Agent-Office-linux-x64.AppImage" --update-to 99.0.0 --feed http://127.0.0.1:8123/latest
           cmp "$work/old/The-Agent-Office-linux-x64.AppImage" "$work/feed/The-Agent-Office-linux-x64.AppImage"
@@ -250,7 +258,7 @@ jobs:
           cp "$work/unpacked-package.json" "$unpacked"
           cp "$work/app-package.json" app/package.json
           df -h / /mnt
-          printf '%s' '{"tag_name":"v99.0.0","html_url":"https://github.com/theagentoffice/releases","body":"","assets":[{"name":"latest-linux.yml","browser_download_url":"http://127.0.0.1:8124/latest-linux.yml","size":0}]}' > "$work/feed/latest"
+          printf '%s' '{"tag_name":"v99.0.0","html_url":"https://github.com/theagentoffice/the-agent-office","body":"","assets":[{"name":"latest-linux.yml","browser_download_url":"http://127.0.0.1:8124/latest-linux.yml","size":0}]}' > "$work/feed/latest"
           (cd "$work/feed" && python3 -m http.server 8124 --bind 127.0.0.1 >/dev/null 2>&1 &)
           printf '#!/bin/sh\nexit 126\n' > "$work/cancel/pkexec"
           printf '#!/bin/sh\n[ "$1" = --disable-internal-agent ] && shift\nexec sudo "$@"\n' > "$work/approve/pkexec"
@@ -272,17 +280,21 @@ jobs:
             useradd -m person
             su person -c "cd /w && xvfb-run -a node packages/desktop/scripts/qa-smoke.mjs --executable /w/packages/desktop/release/The-Agent-Office-linux-x64.AppImage"
           '
-      # The Mac job creates the release once it is signed and notarized; wait for it, up to an hour.
+      # The Mac job creates the releases once it is signed and notarized; wait for them, up to an hour.
       - name: Wait for the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in $(seq 1 60); do
-            if gh release view "$GITHUB_REF_NAME" --repo theagentoffice/releases >/dev/null 2>&1; then exit 0; fi
+            missing=0
+            for repo in $RELEASE_REPOS; do
+              gh release view "$GITHUB_REF_NAME" --repo "$repo" >/dev/null 2>&1 || missing=1
+            done
+            if [ "$missing" = 0 ]; then exit 0; fi
             sleep 60
           done
-          echo "::error::The Mac job never created release $GITHUB_REF_NAME"
+          echo "::error::The Mac job never created release $GITHUB_REF_NAME in every repo in RELEASE_REPOS"
           exit 1
       # Made after the wait, as the token lasts an hour.
       - name: Create GitHub App token
@@ -293,7 +305,7 @@ jobs:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_KEY }}
           owner: theagentoffice
-          repositories: releases
+          repositories: the-agent-office,releases
       - name: Add the Linux files to the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
@@ -301,11 +313,13 @@ jobs:
         # latest-linux.yml is what the Linux updater reads (installLinuxUpdate in packages/desktop/src/main.ts).
         working-directory: packages/desktop/release
         run: |
-          gh release upload "$GITHUB_REF_NAME" \
-            The-Agent-Office-linux-x64.AppImage \
-            The-Agent-Office-linux-x64.deb \
-            latest-linux.yml \
-            --repo theagentoffice/releases
+          for repo in $RELEASE_REPOS; do
+            gh release upload "$GITHUB_REF_NAME" \
+              The-Agent-Office-linux-x64.AppImage \
+              The-Agent-Office-linux-x64.deb \
+              latest-linux.yml \
+              --repo "$repo"
+          done
 
   # Release email (#592). These run after the release is published, so a failed
   # email never takes the release down. The test goes to the internal list in
