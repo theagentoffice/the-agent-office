@@ -14,12 +14,12 @@ on:
 # read-only token for it (secrets, so neither shows in the public logs). A release must
 # include it.
 #
-# Each release goes to two repos: this one, which apps from this version on check for
-# updates, and theagentoffice/releases, which older apps still check. Drop releases from
-# RELEASE_REPOS once few enough people run a version older than the switch.
+# Each release goes to two repos: theagentoffice/releases, which apps up to 0.17.0 check
+# for updates, then this one, which newer apps check. Drop theagentoffice/releases from
+# RELEASE_REPOS once few enough people run 0.17.0 or older.
 env:
   AGENT_OFFICE_REQUIRE_VIDEO: 1
-  RELEASE_REPOS: theagentoffice/the-agent-office theagentoffice/releases
+  RELEASE_REPOS: theagentoffice/releases theagentoffice/the-agent-office
 
 jobs:
   build-mac:
