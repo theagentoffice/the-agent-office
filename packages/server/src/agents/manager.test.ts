@@ -5339,7 +5339,7 @@ describe('Pam, the built-in secretary', () => {
     const tools = office().manager.officeTools(PAM_ID)!;
     const text = (r: { content: unknown[] }) => (r.content[0] as { text: string }).text;
     const recent = text(await tools.callTool('what_is_new', {}));
-    assert.match(recent, /^- 0\.17\.0, pick-your-view: Pick your view \(not in Settings\)/);
+    assert.match(recent, /^- 0\.18\.0, stepping-away: Stepping away \(not in Settings\)/);
     const after = text(await tools.callTool('what_is_new', { since: '0.12.0' }));
     assert.match(after, /0\.13\.0, preview-session/);
     assert.doesNotMatch(after, /0\.12\.0/);
