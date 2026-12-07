@@ -1043,7 +1043,8 @@ export class AgentManager {
     // turned on and dropped by its first poll.
     if (on && !record.prOwned) {
       const prUrl = record.prUrl!;
-      const head = (await this.prWatcher?.headBranch(prUrl)) ?? null;
+      if (!this.prWatcher) throw new HireError(`PR watching is turned off for this office, so ${prName(prUrl)} can't be watched.`);
+      const head = await this.prWatcher.headBranch(prUrl);
       if (this.live.get(agentId) !== l) throw this.notSeated(agentId);
       this.refuseIfClosing(l);
       if (record.prUrl !== prUrl) throw new HireError(`${record.name}'s PR changed while it was being checked. Try again.`);

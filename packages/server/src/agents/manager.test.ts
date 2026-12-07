@@ -4443,6 +4443,13 @@ describe('PR watcher integration', () => {
     }
   });
 
+  it('says PR watching is off when there is no watcher to check an unconfirmed PR', async () => {
+    const { manager, id } = office();
+    Object.assign(manager['live'].get(id)!.record, { prUrl: PR3, branch: 'fix-x', prOwned: false });
+    await assert.rejects(() => manager.setPrWatch(id, true), { message: "PR watching is turned off for this office, so PR #3 can't be watched." });
+    assert.equal(manager['live'].get(id)!.record.prWatch?.on ?? false, false);
+  });
+
   it("refuses to watch an unconfirmed PR while GitHub can't say whose branch it is on", async () => {
     const { manager, id, view } = await adaWithPr({ fetch: async () => null, patch: async <T>() => ({}) as T }, false);
     try {
