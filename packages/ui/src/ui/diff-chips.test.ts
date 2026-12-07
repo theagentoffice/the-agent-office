@@ -12,6 +12,7 @@ import {
   selectionChip,
   serializeChips,
   splitPatch,
+  terminalChip,
   wholeFileChip,
   withChips,
   type DiffChip,
@@ -201,5 +202,22 @@ describe('DiffChips', () => {
     // The whole file again, after its lines, is a pick of its own.
     chips.add('ada', fileChip('a.js', 'modified', '@@ -1 +1 @@\n-a\n+A'));
     assert.deepEqual(chips.get('ada').map(chipLabel), ['b.js', 'a.js L2', 'a.js L5–L6', 'a.js']);
+  });
+});
+
+describe('terminalChip', () => {
+  it('is the picked output, labelled by its line count, and goes out as a plain block', () => {
+    const chip = terminalChip('$ npm test\n✖ 1 failing');
+    assert.equal(chipLabel(chip), 'Terminal output · 2 lines');
+    assert.equal(chipLabel(terminalChip('ok')), 'Terminal output · 1 line');
+    assert.equal(withChips([{ ...chip, id: 1 }], 'Why?'), 'Terminal output, run in your folder:\n```\n$ npm test\n✖ 1 failing\n```\n\nWhy?');
+  });
+
+  it('keeps two picks of as many lines apart, but the same output twice as one', () => {
+    const chips = new DiffChips();
+    chips.add('a', terminalChip('one'));
+    chips.add('a', terminalChip('two'));
+    chips.add('a', terminalChip('one'));
+    assert.deepEqual(chips.get('a').map((c) => c.text), ['one', 'two']);
   });
 });

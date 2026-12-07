@@ -118,6 +118,8 @@ export interface UiState {
   diffMode: 'changes' | 'files';
   /** The open worker's app is showing beside its chat, in the Preview tab. */
   previewOpen: boolean;
+  /** The open worker's terminal is showing beside its chat. */
+  terminalOpen: boolean;
   onboarding: Onboarding;
   /** Set once the first snapshot has arrived, so what it holds is not taken for news. */
   loaded: boolean;
@@ -160,7 +162,7 @@ export interface UiState {
 
 type Listener = (state: UiState) => void;
 /** Which panel sits beside a worker's chat, if any. */
-type SidePanel = 'preview' | UiState['diffMode'] | null;
+type SidePanel = 'preview' | 'terminal' | UiState['diffMode'] | null;
 
 const EMPTY_GAME: GameState = {
   xp: 0, level: 1, xpIntoLevel: 0, xpPerLevel: XP_FIRST_LEVEL,
@@ -527,6 +529,7 @@ export class Store {
     diffOpen: false,
     diffMode: 'changes',
     previewOpen: false,
+    terminalOpen: false,
     onboarding: { done: [], skipped: [], tourDismissed: false, tourReplay: null, seenHints: [] },
     loaded: false,
     workersOpen: false,
@@ -719,12 +722,13 @@ export class Store {
    */
   private swapPanel(was: UiState): void {
     if (was.selectedAgentId) {
-      this.panels.set(was.selectedAgentId, was.previewOpen ? 'preview' : was.diffOpen ? was.diffMode : null);
+      this.panels.set(was.selectedAgentId, was.previewOpen ? 'preview' : was.terminalOpen ? 'terminal' : was.diffOpen ? was.diffMode : null);
     }
     const panel = this.state.selectedAgentId ? (this.panels.get(this.state.selectedAgentId) ?? null) : null;
     this.state = {
       ...this.state,
       previewOpen: panel === 'preview',
+      terminalOpen: panel === 'terminal',
       diffOpen: panel === 'changes' || panel === 'files',
       diffMode: panel === 'changes' || panel === 'files' ? panel : this.state.diffMode,
     };

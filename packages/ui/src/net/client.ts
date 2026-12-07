@@ -1,6 +1,7 @@
 import type {
   AgentDiff,
   AgentDiffCount,
+  TerminalState,
   Agent,
   BugReportView,
   ClassicStyle,
@@ -458,6 +459,9 @@ export const api = {
   diff: (id: string, file?: string) =>
     call<AgentDiff>(`/api/agents/${id}/diff${file === undefined ? '' : `?file=${encodeURIComponent(file)}`}`),
   diffCount: (id: string) => call<AgentDiffCount>(`/api/agents/${id}/diff/count`),
+  /** Whether the worker's terminal has a shell, and a command running in it; and ending it. */
+  terminal: (id: string) => call<TerminalState>(`/api/agents/${id}/terminal`),
+  endTerminal: (id: string) => call<{ ok: true }>(`/api/agents/${id}/terminal`, { method: 'DELETE' }),
   workerFiles: (id: string) => call<WorkerFiles>(`/api/agents/${id}/files`),
   workerFile: (id: string, path: string) => call<WorkerFile>(`/api/agents/${id}/file?path=${encodeURIComponent(path)}`),
   openWorkerFile: (id: string, path: string) => post<{ ok: true }>(`/api/agents/${id}/file/open`, { path }),

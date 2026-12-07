@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
-import { CLASSIC_STYLES, EDITORS, errorSignature, PERMISSION_LEVELS, QUESTS, RUNNER_CHOICES, TOOLKIT_USAGE_DAYS, USER_ROOM_PREFIX, VOICE_MAX_SECONDS, VOICE_MIN_SECONDS, VOICE_SAMPLE_RATE, XP, repoPersonaId, ticketId, skillMatrixKey, skillNameProblem, type AutoCompact, type ToolkitUsageInfo, type WorkerUsage, type AgentDiffCount, type WorkerFile, type WorkerFiles, type McpServersInfo, type RepoAgentsInfo, type Editor, type Health, type HintId, type HireRequest, type TicketQuery, type TrackerSettingsUpdate, type PermissionAnswer, type PermissionLevel, type QuestionAnswer, type QuestionAnswers, type RunnerChoice, type RunnerHealth, type SecretNames, type SavedLogins, type OfficeLogins, type RunnerMode, type IdeaUpdate, type NewIdea, type RemoteSettings, type FactorySettings, type Settings, type SlackSettings, type Snapshot, type WorkerLook, type WorkerSetup, type QuestId, type RepoChoice, type TrackingSource, GLOBAL_REPO, type VoiceRewrite, type VoiceSettings, type VoiceTranscript, type LockedBugReport } from '../protocol.js';
+import { CLASSIC_STYLES, EDITORS, errorSignature, PERMISSION_LEVELS, QUESTS, RUNNER_CHOICES, TOOLKIT_USAGE_DAYS, USER_ROOM_PREFIX, VOICE_MAX_SECONDS, VOICE_MIN_SECONDS, VOICE_SAMPLE_RATE, XP, repoPersonaId, ticketId, skillMatrixKey, skillNameProblem, type AutoCompact, type ToolkitUsageInfo, type WorkerUsage, type AgentDiffCount, type TerminalState, type WorkerFile, type WorkerFiles, type McpServersInfo, type RepoAgentsInfo, type Editor, type Health, type HintId, type HireRequest, type TicketQuery, type TrackerSettingsUpdate, type PermissionAnswer, type PermissionLevel, type QuestionAnswer, type QuestionAnswers, type RunnerChoice, type RunnerHealth, type SecretNames, type SavedLogins, type OfficeLogins, type RunnerMode, type IdeaUpdate, type NewIdea, type RemoteSettings, type FactorySettings, type Settings, type SlackSettings, type Snapshot, type WorkerLook, type WorkerSetup, type QuestId, type RepoChoice, type TrackingSource, GLOBAL_REPO, type VoiceRewrite, type VoiceSettings, type VoiceTranscript, type LockedBugReport } from '../protocol.js';
 import { activeStateDir, expandPath, factoryOrgUrl, previewPorts, savePreviewPort, setActiveUsername, STATE_DIR, rememberRepo, resolveEditor, resolveRunnerChoice, resolveRunnerMode, reviewsBeforePr, saveConfigFields, saveConfigValue, COVERAGE_CADENCES, type Config, type CoverageCadence, type RepoAutomation } from '../config.js';
 import { cloneRepo, cloneRoot, findCloned, lookUpRepo } from '../git/clone.js';
 import { codeFolders, describeRepo, forgetRepoCache, listRepos } from '../git/repos.js';
@@ -40,7 +40,8 @@ import { OfficeError } from '../offices/store.js';
 import { suggestDetails } from '../offices/details.js';
 import { oneShot, openSession } from '../agents/one-shot.js';
 import { SESSION_COOKIE, SESSION_HEADER, readCookie, tokenMatches } from '../session.js';
-import { attachWebSocket } from './ws.js';
+import { attachTerminalSocket, attachWebSocket } from './ws.js';
+import { Terminals } from '../terminal/terminals.js';
 import type { OnboardingService } from '../onboarding.js';
 import type { ClaudeSignIn } from '../agents/sign-in.js';
 import { serveMcpRequest } from '../sources/mcp-proxy.js';
@@ -299,6 +300,14 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
   };
   agents.previewPr = (agentId, ref, approve) => prCopies.run(agentId, ref, repos.getAgent(agentId)?.branch ?? '', approve);
   agents.previewEnvironment = (ref, name, url) => prCopies.keepEnvironment(ref, name, url);
+
+  // Each worker's terminal runs in its own folder, while it is in the office, and ends when it leaves.
+  const terminals = new Terminals({ dir: (agentId) => (agents.listAgents().some((a) => a.id === agentId) ? previewDir(agentId) : null) });
+  const unwatchLeavers = bus.subscribe((event) => {
+    if (event.type === 'agent.ended') terminals.end(event.agent.id);
+    else if (event.type === 'agent.removed') terminals.end(event.agentId);
+  });
+  app.addHook('onClose', async () => unwatchLeavers());
 
   // The speech model is the Mac's, so it outlives an account switch; the switches are the account's.
   const transcriber = deps.transcriber ?? new Transcriber();
@@ -1464,6 +1473,19 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     } catch (err) {
       return fail(reply, err);
     }
+  });
+
+  /** Whether the worker's terminal has a shell, and a command running in it, so ending it can ask first. */
+  app.get<{ Params: { id: string } }>('/api/agents/:id/terminal', async (req, reply) => {
+    if (!repos.getAgent(req.params.id)) return reply.code(404).send({ error: 'No such worker.' });
+    return terminals.state(req.params.id) satisfies TerminalState;
+  });
+
+  /** Ends the worker's shell and whatever runs in it. */
+  app.delete<{ Params: { id: string } }>('/api/agents/:id/terminal', async (req, reply) => {
+    if (!repos.getAgent(req.params.id)) return reply.code(404).send({ error: 'No such worker.' });
+    if (!terminals.end(req.params.id)) return reply.code(404).send({ error: 'This worker has no terminal open.' });
+    return { ok: true };
   });
 
   app.get<{ Params: { id: string } }>('/api/agents/:id/files', async (req, reply) => {
@@ -3213,6 +3235,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
   }
 
   attachWebSocket(app, { bus, token, snapshot, onConnect: deps.onClientConnected });
+  attachTerminalSocket(app, { token, terminals });
 
   // Loopback only: nothing off this machine can reach the office.
   await app.listen({ port: cfg.port, host: '127.0.0.1' });

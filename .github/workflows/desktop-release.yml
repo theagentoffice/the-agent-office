@@ -174,7 +174,7 @@ jobs:
           grep -q 'url: The-Agent-Office-linux-x64.deb' latest-linux.yml
           dpkg-deb -c The-Agent-Office-linux-x64.deb | grep -q 'resources/package-type$'
           modules=linux-unpacked/resources/app/node_modules
-          for native in better-sqlite3/build/Release/better_sqlite3.node onnxruntime-node/bin/napi-v6/linux/x64/onnxruntime_binding.node sqlite-vec-linux-x64/vec0.so; do
+          for native in better-sqlite3/build/Release/better_sqlite3.node onnxruntime-node/bin/napi-v6/linux/x64/onnxruntime_binding.node sqlite-vec-linux-x64/vec0.so node-pty/build/Release/pty.node; do
             file -L "$modules/$native" | tee /dev/stderr | grep -q 'ELF 64-bit LSB.*x86-64'
           done
           test ! -e "$modules/onnxruntime-node/bin/napi-v6/darwin"

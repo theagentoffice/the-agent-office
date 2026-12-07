@@ -9,6 +9,8 @@
 import type { PreviewCall } from './preview-calls.js';
 
 export const DEFAULT_PORT = 4317;
+/** Where `npm run dev` serves the page, in front of the office on DEFAULT_PORT. */
+export const DEV_UI_PORT = 4316;
 export const STREAM_LOG_LIMIT = 2000;
 export const BUILT_IN_PAM_ID = 'built-in-pam';
 /** Pam's bubble while something the office posted for her waits unread in her chat (issue #602). */
@@ -3401,6 +3403,21 @@ export interface AgentDiffCount {
   added: number;
   removed: number;
   fingerprint: string;
+}
+
+/** Where a worker's terminal connects: its own socket, apart from /ws, so its keystrokes and output never reach the bus or the phone. */
+export const TERMINAL_PATH = '/terminal';
+
+/** A frame on a worker's terminal socket, from the office. */
+export type TerminalFrame = { type: 'output'; data: string } | { type: 'exit'; code: number };
+
+/** A frame on a worker's terminal socket, from the window. */
+export type TerminalInput = { type: 'input'; data: string } | { type: 'resize'; cols: number; rows: number };
+
+/** A worker's shell: whether one is running, and whether a command is running in it. */
+export interface TerminalState {
+  open: boolean;
+  busy: boolean;
 }
 
 export interface WorkerFile {
