@@ -5501,18 +5501,19 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         l.stepSinceText = false;
         l.turnText += text;
         this.bus.emit({ type: 'agent.message.delta', agentId: l.record.id, text });
-        if (l.record.status === 'starting') this.setStatus(l, 'working', l.record.bubble);
+        // Resting and busy: a turn the CLI started by itself, as a step's start says too.
+        if (l.record.status === 'starting' || (l.record.status === 'idle' && l.runner.isBusy)) this.setStatus(l, 'working', l.record.bubble);
         this.setActivity(l, 'typing');
         break;
       }
 
       case 'thinking':
+        if (l.record.status === 'idle' && l.runner.isBusy) this.setStatus(l, 'working');
         if (l.record.status === 'working') {
           this.setBubble(l, 'Thinking it over');
           this.setActivity(l, 'thinking');
         }
-        // Not kept for a turn the CLI started by itself, as Claude Code does
-        // when a background command finishes: nothing shows it, and it would
+        // Not kept while the worker rests: nothing shows it, and it would
         // turn up under the next turn the user starts.
         if (event.text && (l.record.status === 'working' || l.record.status === 'starting')) {
           l.thought = (l.thinking ? (l.thought ?? '') : '') + event.text;
