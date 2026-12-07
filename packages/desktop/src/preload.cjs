@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('desktop', {
   onQuitRequest: (listener) => {
     ipcRenderer.on('quit:request', (_event, count) => listener(count));
   },
+  // The app's icon for the season decorating the office, or the normal one for null (src/season-icon.ts).
+  setSeasonIcon: (id) => ipcRenderer.invoke('season:icon', id),
   micAccess: (ask) => ipcRenderer.invoke('mic:access', ask),
   chooseFolder: (prompt) => ipcRenderer.invoke('folder:choose', prompt),
   resolveQuit: (confirmed) => ipcRenderer.invoke('quit:resolve', confirmed),
