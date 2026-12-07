@@ -6855,12 +6855,32 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     }
   }
 
+  /** Skip on the box that asks for secrets: it closes, and the worker carries on without them. */
+  async secretsSkipped(agentId: string): Promise<void> {
+    const l = this.need(agentId);
+    const names = l.missingSecrets ?? [];
+    if (!names.length) return;
+    this.dropSecretAsk(l);
+    await this.sendMessage(agentId, `${names.join(', ')} ${names.length > 1 ? 'were' : 'was'} skipped by the user. Carry on without ${names.length > 1 ? 'them' : 'it'}.`);
+  }
+
+  /** Closes the box that asks for secrets; a later check or login that still misses one opens it again. */
+  private dropSecretAsk(l: LiveAgent): void {
+    if (!l.missingSecrets?.length) return;
+    l.missingSecrets = [];
+    l.asksForSecrets = false;
+    this.bus.emit({ type: 'agent.updated', agent: this.view(l) });
+  }
+
   maskLoginPassword(repo: string, password: string): void {
     for (const l of this.live.values()) if (l.record.repoPath === repo) (l.typedSecrets ??= new Set()).add(password);
   }
 
-  /** `channels` are the ids of Slack channels picked with # in the chat box, which this message's turn may post in. */
-  async sendMessage(agentId: string, text: string, uploads?: unknown, origin?: TrackingOrigin, channels: string[] = []): Promise<void> {
+  /**
+   * `channels` are the ids of Slack channels picked with # in the chat box, which this message's turn may post in.
+   * `fromUser` is the user typing it, not the office nudging the worker.
+   */
+  async sendMessage(agentId: string, text: string, uploads?: unknown, origin?: TrackingOrigin, channels: string[] = [], fromUser = false): Promise<void> {
     const l = this.need(agentId);
     this.refuseIfClosing(l);
     // The new agent's first brief carries the handoff, so it has to be written first.
@@ -6893,6 +6913,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       this.repos.updateAgent(agentId, { workPlan: null, workSetup: null });
     }
     this.clearSuggestions(l);
+    // Any reply moves on from the box that asks for secrets, as Skip does; the office's own nudges don't.
+    if (fromUser) this.dropSecretAsk(l);
     // Yes or No under Pam's question about a new report is answered by the office, not by her.
     const offer = l.reportOffer;
     l.reportOffer = null;

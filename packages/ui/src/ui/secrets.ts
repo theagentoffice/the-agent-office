@@ -72,6 +72,15 @@ export function secretBox(store: Store, agent: Agent): HTMLElement {
   }
   const actions = el('div', 'actions');
   actions.appendChild(textButton('Manage secrets', 'btn small', () => openSecrets(store, agent.id)));
+  const skip = textButton('Skip', 'btn small ghost', () => {
+    skip.disabled = true;
+    // Forgotten, so the same names asked for again get a fresh box.
+    api.skipSecrets(agent.id).then(() => (shownBox = null), (err: unknown) => {
+      skip.disabled = false;
+      store.fail('worker', err);
+    });
+  });
+  actions.appendChild(skip);
   box.appendChild(actions);
   shownBox = { key, box };
   return box;

@@ -863,7 +863,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     // Slack channels picked with # in the chat box; the office keeps only the owner's own (issue #564).
     const picked = Array.isArray(channels) ? channels.filter((c): c is string => typeof c === 'string').slice(0, 20) : [];
     try {
-      await agents.sendMessage(req.params.id, text ?? '', attachments, undefined, picked);
+      await agents.sendMessage(req.params.id, text ?? '', attachments, undefined, picked, true);
       return { ok: true };
     } catch (err) {
       return fail(reply, err);
@@ -1772,6 +1772,15 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     }
     agents.secretSaved(repo, req.params.name);
     return secretNames(repo);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/agents/:id/secrets/skip', async (req, reply) => {
+    try {
+      await agents.secretsSkipped(req.params.id);
+      return { ok: true };
+    } catch (err) {
+      return fail(reply, err);
+    }
   });
 
   app.delete<{ Params: { id: string; name: string } }>('/api/agents/:id/secrets/:name', async (req, reply) => {

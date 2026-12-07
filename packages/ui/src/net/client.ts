@@ -222,6 +222,8 @@ export const api = {
   secrets: (id: string) => call<SecretNames>(`/api/agents/${id}/secrets`),
   saveSecret: (id: string, name: string, value: string) =>
     call<SecretNames>(`/api/agents/${id}/secrets/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify({ value }) }),
+  /** Skip on the box that asks for secrets: the worker carries on without them. */
+  skipSecrets: (id: string) => post<{ ok: true }>(`/api/agents/${id}/secrets/skip`, {}),
   /** Run again on a receipt card: a new receipt follows in the chat. */
   rerunReceipt: (id: string, messageId: number) => post<{ ok: true }>(`/api/agents/${id}/receipts/${messageId}/run`, {}),
   removeSecret: (id: string, name: string) => call<SecretNames>(`/api/agents/${id}/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' }),

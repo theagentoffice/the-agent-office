@@ -60,7 +60,7 @@ export async function messageWorker(
   const worker = office.resolveWorker(ref.trim());
   if (typeof worker === 'string') return { ok: false, error: worker };
   try {
-    await office.sendMessage(worker.id, cleaned, attachments, origin);
+    await office.sendMessage(worker.id, cleaned, attachments, origin, [], true);
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
