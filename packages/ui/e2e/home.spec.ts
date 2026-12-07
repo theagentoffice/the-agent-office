@@ -293,7 +293,7 @@ test.describe('Home', () => {
     await expect(item(page, 'ideas')).toHaveClass(/done/);
   });
 
-  test('hides the checklist and shows it again, and says when it has all been seen', async ({ page }) => {
+  test('hides the checklist and shows it again, and takes it away once it has all been ticked', async ({ page }) => {
     await open(page, { kept: { 'agent-office.view': 'classic' } });
     await home(page).getByRole('button', { name: 'Hide checklist' }).click();
     await expect(page.locator('.home-list')).toHaveCount(0);
@@ -303,8 +303,31 @@ test.describe('Home', () => {
     await page.evaluate((done) => localStorage.setItem('agent-office.home', JSON.stringify({ done, hidden: false })), ALL_DONE);
     await page.reload();
     await expect(page.locator('#startup')).toHaveClass(/done/, { timeout: 30_000 });
-    await expect(home(page).locator('.home-all-done')).toHaveText("You've seen it all");
+    await expect(home(page).getByRole('heading', { name: 'Quick actions' })).toBeVisible();
+    await expect(home(page).locator('.home-learn')).toHaveCount(0);
     await expect(page.locator('.home-list')).toHaveCount(0);
+  });
+
+  test('ticks and unticks an item by its checkbox, and shows the well done, then no checklist, on the last one', async ({ page }) => {
+    await open(page, { kept: { 'agent-office.view': 'classic' } });
+    const box = (id: string) => item(page, id).getByRole('checkbox');
+    // The office may have ticked some already, so count from where it starts.
+    const progress = home(page).locator('.home-progress');
+    const start = Number.parseInt((await progress.textContent()) ?? '', 10);
+    await expect(box('mention')).not.toBeChecked();
+    await box('mention').click();
+    await expect(box('mention')).toBeChecked();
+    await expect(progress).toHaveText(`${start + 1} of 11`);
+    await box('mention').click();
+    await expect(box('mention')).not.toBeChecked();
+    await expect(progress).toHaveText(`${start} of 11`);
+
+    await page.evaluate((done) => localStorage.setItem('agent-office.home', JSON.stringify({ done: done.slice(1), hidden: false })), ALL_DONE);
+    await page.reload();
+    await expect(page.locator('#startup')).toHaveClass(/done/, { timeout: 30_000 });
+    await box(ALL_DONE[0]).click();
+    await expect(home(page).locator('.home-well-done')).toBeVisible();
+    await expect(home(page).locator('.home-learn')).toHaveCount(0, { timeout: 10_000 });
   });
 
   test('keeps the checklist out of the way during the first-day setup, behind its Show checklist card', async ({ page }) => {

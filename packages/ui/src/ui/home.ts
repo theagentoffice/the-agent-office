@@ -4,7 +4,7 @@ import type { Store, UiState, View } from '../state/store.js';
 import { trackStyle } from './cards.js';
 import { $, BUTTON_ICONS, clear, el, iconSvg, TEXT_ICONS } from './dom.js';
 import {
-  HOME_GROUPS, HOME_ITEMS, HOME_SEEN, HOME_VIEWS, checklistMode, isLead, isPrinciplesSkill, loadHome, progressLabel, saveHome, seenInOffice, showMeBlocked, showMeWorker, spaceBlocked, welcomeLine, withDone,
+  HOME_GROUPS, HOME_ITEMS, HOME_SEEN, HOME_VIEWS, checklistMode, isLead, isPrinciplesSkill, loadHome, progressLabel, saveHome, seenInOffice, showMeBlocked, showMeWorker, spaceBlocked, welcomeLine, withDone, withToggled,
   type HomeItemId, type HomeSaved,
 } from './home-logic.js';
 import { openLibraryTab } from './library.js';
@@ -73,7 +73,7 @@ export function mountHome(store: Store): void {
 
   /**
    * The well done shown once the last item ticks: waiting until Home is on
-   * screen, then showing for a moment before it folds to one line.
+   * screen, then showing for a moment before the checklist goes away.
    */
   let cheer: 'waiting' | 'showing' | null = null;
   /** Show checklist was clicked during the first-day setup, which otherwise keeps it out of the way. */
@@ -311,7 +311,8 @@ export function mountHome(store: Store): void {
 
     const learn = el('section', 'home-section home-learn');
     learn.setAttribute('aria-label', 'Getting to know the office');
-    home.appendChild(learn);
+    // All done: the well done for a moment, then nothing.
+    if (mode !== 'done' || cheer === 'showing') home.appendChild(learn);
     // Below the checklist, whichever way it shows. Not in Classic, which shows Home whenever no chat is open.
     if (state.view !== 'classic') {
       const startup = el('label', 'home-startup');
@@ -330,13 +331,6 @@ export function mountHome(store: Store): void {
       words.append(el('b', null, 'Well done!'), document.createTextNode(" You've tried everything in the office."));
       card.appendChild(words);
       learn.appendChild(card);
-      return;
-    }
-    if (mode === 'done') {
-      const line = el('p', 'home-all-done');
-      line.innerHTML = iconSvg(TEXT_ICONS.check, 'text-icon');
-      line.appendChild(document.createTextNode("You've seen it all"));
-      learn.appendChild(line);
       return;
     }
     if (mode === 'setup' || mode === 'hidden') {
@@ -366,10 +360,16 @@ export function mountHome(store: Store): void {
         const done = saved.done.includes(item.id);
         const row = el('li', `home-item${done ? ' done' : ''}`);
         row.dataset.item = item.id;
-        const mark = el('span', 'home-tick');
+        const mark = button('', 'home-tick', null, () => {
+          keep(withToggled(saved, item.id));
+          // The list is drawn again, so a keyboard user's place is put back.
+          home.querySelector<HTMLElement>(`.home-item[data-item="${item.id}"] .home-tick`)?.focus();
+        });
+        mark.setAttribute('role', 'checkbox');
+        mark.setAttribute('aria-checked', String(done));
+        mark.setAttribute('aria-label', item.label);
         if (done) mark.innerHTML = iconSvg(TEXT_ICONS.check, 'text-icon');
         const label = el('span', 'home-label', item.label);
-        if (done) label.appendChild(el('span', 'sr', ' (done)'));
         const show = button('Show me', 'btn small ghost home-show', why[item.id], () => showMe(item.id));
         show.setAttribute('aria-label', `Show me: ${item.label}`);
         row.append(mark, label, show);
