@@ -572,6 +572,15 @@ export type RunnerSetup = Pick<WorkerSetup, 'model' | 'effort'>;
 /** What a plan recommends: a model and effort (a null model when it named none the agent offers), and a permission level. */
 export interface WorkSetup extends RunnerSetup {
   permission?: PermissionLevel;
+  /** The path of the repo its `REPO:` line picked, one of the worker's extra repos; left out to stay in its own. */
+  repo?: string;
+}
+
+/** A worker's ask to move its worktree to one of its extra repos, waiting on the user's Approve or Decline. */
+export interface RepoSwitch {
+  /** The extra repo's path. */
+  repo: string;
+  reason: string | null;
 }
 
 /** Each coding agent's model and effort for new hires. */
@@ -1050,6 +1059,8 @@ export interface Agent {
   kind: AgentKind;
   workPlan: string | null;
   workSetup?: WorkSetup | null;
+  /** Its ask to move to another of its repos, until the user answers; in memory only. */
+  repoSwitch?: RepoSwitch | null;
   pendingPermission: PermissionRequest | null;
   pendingQuestion: QuestionRequest | null;
   /** The `${env:}` names its last API check had no saved value for; the chat asks for them. */

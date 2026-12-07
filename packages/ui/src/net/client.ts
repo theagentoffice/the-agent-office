@@ -296,6 +296,8 @@ export const api = {
   /** Starts an idle worker's session so it lists its `/` commands. Nothing is sent to it. */
   warm: (id: string) => post<{ ok: true }>(`/api/agents/${id}/warm`),
   startWork: (id: string, approve: boolean, setup?: Partial<WorkerSetup>) => post<{ ok: true }>(`/api/agents/${id}/start`, { approve, ...setup }),
+  /** Approves or declines a worker's ask to move to `repo`, the one its card shows. */
+  answerRepoSwitch: (id: string, approve: boolean, repo: string) => post<Agent>(`/api/agents/${id}/repo-switch`, { approve, repo }),
   done: (id: string) => post<{ ok: true }>(`/api/agents/${id}/done`),
   requestReview: (id: string) => post<{ ok: true; reviewerId: string | null }>(`/api/agents/${id}/request-review`),
   openPr: (id: string) => post<{ ok: true }>(`/api/agents/${id}/open-pr`),

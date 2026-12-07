@@ -1556,11 +1556,13 @@ export class Repositories {
 function workSetupOf(value: unknown): WorkSetup | null {
   const v = value as Partial<WorkSetup> | null;
   const permission = PERMISSION_LEVELS.find((p) => p.value === v?.permission)?.value;
-  if (typeof v?.model !== 'string' && !permission) return null;
+  const repo = typeof v?.repo === 'string' && v.repo ? v.repo : null;
+  if (typeof v?.model !== 'string' && !permission && !repo) return null;
   return {
     model: typeof v?.model === 'string' ? v.model : null,
     effort: typeof v?.effort === 'string' ? v.effort : null,
     ...(permission ? { permission } : {}),
+    ...(repo ? { repo } : {}),
   };
 }
 
