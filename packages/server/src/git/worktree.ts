@@ -365,6 +365,12 @@ export async function removeWorktree(
   await run('git', ['worktree', 'prune'], { cwd: plan.repoPath }).catch(() => {});
 }
 
+/** How many commits the worktree's HEAD has that its base branch does not. */
+export async function commitsAhead(worktreePath: string, baseBranch: string): Promise<number> {
+  const base = await resolveBase(worktreePath, baseBranch);
+  const { stdout } = await run('git', ['rev-list', '--count', `${base}..HEAD`], { cwd: worktreePath, timeoutMs: 30_000 });
+  return Number(stdout.trim()) || 0;
+}
 
 /**
  * Short `git diff --stat`-style summary of a worktree against its base,

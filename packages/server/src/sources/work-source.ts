@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import { activeUsername, PR_FOOTER, reviewsBeforePr, WORKER_MARK, type Config } from '../config.js';
 import { NO_EFFORT_MODELS, PERMISSION_LEVELS, splitTicketId, type ModelMenu, type SourceId, type Ticket } from '../protocol.js';
 import type { McpClient } from './mcp-client.js';
@@ -136,7 +137,28 @@ export function nextStep(cfg: Config, ctx: BriefContext): string {
     ? cfg.agents.discussInstructions || DISCUSS_STEP
     : cfg.agents.startInstructions || START_STEP;
   const filled = text.replace(/\{job\}/g, () => ctx.job ?? 'ticket').replace(/\{baseBranch\}/g, () => ctx.baseBranch);
-  return [filled, ...modelStep(ctx.modelMenu)].join('\n');
+  return [filled, ...repoStep(ctx), ...modelStep(ctx.modelMenu)].join('\n');
+}
+
+/** For a worker that reads other repos: how its plan says which one the worktree goes in. */
+function repoStep(ctx: BriefContext): string[] {
+  const extra = ctx.extraRepos ?? [];
+  if (!extra.length) return [];
+  return [
+    `- The work can go in ${basename(ctx.repoPath)} or in one of the other repos you read. If it belongs in another, add`,
+    '  `REPO: <path or folder name>` to your plan and your worktree is made there, on a new branch off that repo\'s',
+    `  base branch. Leave it out to work in ${basename(ctx.repoPath)}.`,
+  ];
+}
+
+/** For a worker with a worktree and other repos it could move to: how to ask. */
+export function switchStep(extraRepos: string[]): string {
+  const names = extraRepos.map((r) => basename(r));
+  return [
+    `If the work turns out to belong in ${names.length === 1 ? names[0] : `one of ${names.join(', ')}`} instead, call the office's request_repo_switch tool`,
+    'with the repo and why, then end your turn. The user approves it, and it only goes through while your worktree',
+    'has no changes and no commits of its own: your worktree and branch are removed and a new one is made there.',
+  ].join('\n');
 }
 
 function modelStep(menu: ModelMenu | null | undefined): string[] {

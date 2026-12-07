@@ -1289,6 +1289,17 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     }
   });
 
+  app.post<{ Params: { id: string } }>('/api/agents/:id/repo-switch', async (req, reply) => {
+    const { approve, repo } = (req.body ?? {}) as { approve?: unknown; repo?: unknown };
+    if (typeof approve !== 'boolean') return reply.code(400).send({ error: 'approve is required.' });
+    if (repo != null && typeof repo !== 'string') return reply.code(400).send({ error: 'repo must be text.' });
+    try {
+      return await agents.answerRepoSwitch(req.params.id, approve, repo ?? undefined);
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
   app.post<{ Params: { id: string } }>('/api/agents/:id/resume', async (req, reply) => {
     try {
       await agents.resume(req.params.id);

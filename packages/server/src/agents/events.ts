@@ -1,4 +1,5 @@
-import { basename, isAbsolute, relative, resolve } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { NO_EFFORT_MODELS, PERMISSION_LEVELS, TEXT_QUESTION } from '../protocol.js';
 import type { Activity, BackgroundAgent, ModelMenu, PermissionRequest, QuestionRequest, SetupChoice, SlashCommand, TicketDraft, WorkSetup } from '../protocol.js';
 
@@ -627,6 +628,28 @@ export function extractModelPick(plan: string, menu: ModelMenu | null): { plan: 
     plan: rest,
     setup: { model, effort: !model || NO_EFFORT_MODELS.has(model) ? null : offered(menu?.efforts, effortWord), ...(permission ? { permission } : {}) },
   };
+}
+
+/**
+ * A plan's `REPO:` line, taken out of it. `repo` is the one of `repos` it
+ * names, by path or folder name, or null; `named` is what the line said, so
+ * a name that matches none can be told back.
+ */
+export function extractRepoPick(plan: string, repos: string[]): { plan: string; repo: string | null; named: string | null } {
+  const line = takeLine(plan, 'REPO');
+  if (line.value === null) return { plan, repo: null, named: null };
+  const named = line.value.replace(/[.,;]+$/, '').trim() || null;
+  return { plan: line.rest.replace(/\n{3,}/g, '\n\n').trim(), repo: named ? matchRepo(named, repos) : null, named };
+}
+
+/** The one of `repos` a worker means by `named`: its path, or its folder name when no two share one. */
+export function matchRepo(named: string, repos: string[]): string | null {
+  const trimmed = named.trim().replace(/(.)\/+$/, '$1');
+  const given = trimmed.startsWith('~/') ? join(homedir(), trimmed.slice(2)) : trimmed;
+  const byPath = repos.find((r) => r === given);
+  if (byPath) return byPath;
+  const byName = repos.filter((r) => basename(r).toLowerCase() === given.toLowerCase());
+  return byName.length === 1 ? byName[0]! : null;
 }
 
 /** The first `NAME: value` line's value, without quotes or bold, and the text without that line. */

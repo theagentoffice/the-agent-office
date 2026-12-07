@@ -36,11 +36,13 @@ import type {
   RunnerSetup,
   SetupChoice,
   RepoChoice,
+  RepoSwitch,
   Space,
   Ticket,
   Persona,
   WorkerLook,
   WorkerSetup,
+  WorkSetup,
 } from '../protocol.js';
 import {
   agentSetup,
@@ -135,7 +137,7 @@ import type { EventBus } from '../bus.js';
 import type { Game } from '../game/index.js';
 import type { TicketDetail, WorkSources } from '../sources/work-source.js';
 import type { WorkerToolProvider } from '../sources/mcp-proxy.js';
-import { alsoReading, findPullRequestUrl, READY_FOR_REVIEW, WORK_FOR, whoYouWorkFor, workerMarkRule } from '../sources/work-source.js';
+import { alsoReading, findPullRequestUrl, READY_FOR_REVIEW, switchStep, WORK_FOR, whoYouWorkFor, workerMarkRule } from '../sources/work-source.js';
 import { factoryMcpConfig } from '../sources/factory/brief.js';
 import { andList, buildAskBrief } from './ask-brief.js';
 import { alwaysSkillsBrief } from '../skills/brief.js';
@@ -150,6 +152,7 @@ import { FigmaWorkerTools } from '../figma/worker-tools.js';
 import { McpSignInError, UserMcpPool } from './user-mcp.js';
 import {
   buildWorktreeMcpConfig,
+  commitsAhead,
   createWorktree,
   currentBranch,
   diffStatAgainstBase,
@@ -169,7 +172,7 @@ import {
   type WorktreePlan,
 } from '../git/worktree.js';
 import { findAdoptableWorktrees, type AdoptionCandidate } from './adopt.js';
-import { activityForTool, endsWithQuestion, extractJobResult, extractQuestion, extractQuestionWithChoices, extractSuggestions, extractModelPick, extractTicketDraft, extractWorkPlan, extractWorktreeHint, githubPullUrls, grantsFor, isCovered, makePermissionRequest, NO_WORKTREE_YET, truncate, truncateLabel, type RunnerEvent } from './events.js';
+import { activityForTool, endsWithQuestion, extractJobResult, extractQuestion, extractQuestionWithChoices, extractSuggestions, extractModelPick, extractRepoPick, extractTicketDraft, extractWorkPlan, extractWorktreeHint, githubPullUrls, grantsFor, isCovered, makePermissionRequest, matchRepo, NO_WORKTREE_YET, truncate, truncateLabel, type RunnerEvent } from './events.js';
 import { decide } from '../automation/authority.js';
 import { assessRisk, parsePolicy, POLICY_FILE, type Risk } from '../automation/risk.js';
 import { lookFor, pickName } from './identity.js';
@@ -271,6 +274,8 @@ const FEEDBACK_BOX_MAX = 1500;
 const OFFICE_MESSAGING_TOOLS = new Set([
   'tell_pam',
   'request_hire',
+  // It only puts up a card: the user's Approve is what moves the worker.
+  'request_repo_switch',
   'list_repos',
   'message_worker',
   'list_workers',
@@ -823,6 +828,8 @@ interface LiveAgent {
   interWorkerMessages: number[];
   /** What changed about its repos, told to the agent at the front of the next message. */
   reposNote?: string | null;
+  /** Its request_repo_switch, until the user approves or declines it. */
+  repoSwitch?: RepoSwitch | null;
   /** Why an edit was refused for want of a worktree, told at the front of the next message. */
   worktreeNote?: string | null;
   /** The note was sent on its own when a turn ended; the next one waits for the user's message. */
@@ -1559,6 +1566,7 @@ export class AgentManager {
       ...l.record,
       pendingPermission: l.pending[0] ?? null,
       pendingQuestion: l.question,
+      repoSwitch: l.repoSwitch ?? null,
       missingSecrets: l.missingSecrets ?? [],
       suggestions: l.suggestions ?? [],
       grants: this.grants,
@@ -4279,6 +4287,20 @@ Talk with message_worker; it finishes with helper_done. If you have uncommitted 
           required: ['task'],
         },
       });
+      if (!this.cannotSwitch(l.record)) {
+        tools.push({
+          name: 'request_repo_switch',
+          description: `Ask the user to move your work to another of the repos you read: ${andList((l.record.extraRepos ?? []).map((r) => basename(r)))}. Use it when the work belongs there rather than in ${basename(l.record.repoPath ?? '')}, then end your turn. It only goes through while your worktree has no changes and no commits of its own: your worktree and branch are removed, a new one is made in that repo, and you are told where.`,
+          inputSchema: {
+            type: 'object' as const,
+            properties: {
+              repo: { type: 'string', description: 'The repo to move to: its path or folder name' },
+              reason: { type: 'string', description: 'Why the work belongs there, for the user' },
+            },
+            required: ['repo', 'reason'],
+          },
+        });
+      }
       tools.push({
         name: 'share_screenshot',
         description: 'Show the user a picture in your chat, on their Mac and their phone. Use it when they ask for a screenshot, or when a screenshot shows the result of a test you ran. Save the picture first (PNG, JPEG, GIF or WebP), then pass its path.',
@@ -4841,6 +4863,21 @@ Do NOT save facts specific to this one ticket. The office will show you related 
           createdAt: new Date().toISOString(),
         });
         return ok(`Asked Pam to hire someone (request ${id}). Pam asks the user which repo to start in, with yours as her suggestion; the task, model and effort reach the hire as you gave them.`);
+      }
+
+      case 'request_repo_switch': {
+        const cannot = this.cannotSwitch(l.record);
+        if (cannot) return err(cannot);
+        const given = givenText(args.repo);
+        if (!given) return err('Name the repo to move to (repo).');
+        const extra = l.record.extraRepos ?? [];
+        const repo = matchRepo(given, extra);
+        if (!repo) return err(`${given} is not one of the other repos you read. You can move to ${andList(extra)}.`);
+        l.repoSwitch = { repo, reason: givenText(args.reason) ?? null };
+        this.say(l.record.id, 'tool', `Asked to move to ${basename(repo)}`);
+        this.bus.emit({ type: 'agent.updated', agent: this.view(l) });
+        this.bus.toast(`${l.record.name} wants to move its work to ${basename(repo)}.`, 'needs_you', l.record.id);
+        return ok(`Asked the user to move you to ${repo}. End your turn now: you are told when they answer.`);
       }
 
       case 'share_screenshot': {
@@ -5833,7 +5870,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       return;
     }
     if (written) {
-      const { plan: workPlan, setup: workSetup } = extractModelPick(written, this.planMenu(l));
+      const { plan: picked, setup } = extractModelPick(written, this.planMenu(l));
+      const { plan: workPlan, workSetup } = this.repoPick(l, picked, setup);
       l.record.workPlan = workPlan;
       l.record.workSetup = workSetup;
       this.repos.updateAgent(l.record.id, { workPlan, workSetup });
@@ -5895,6 +5933,11 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     if (asking) {
       this.setStatus(l, 'needs_you', truncate(shown.split('\n').pop()?.trim() ?? shown, 46));
       this.bus.toast(`${l.record.name} has a question about ${displayKey(l.record.ticketKey)}.`, 'needs_you', l.record.id);
+      return;
+    }
+    // Its request_repo_switch card is what to answer.
+    if (l.repoSwitch) {
+      this.setStatus(l, 'needs_you', truncateLabel(`Wants to move to ${basename(l.repoSwitch.repo)}`, 46));
       return;
     }
 
@@ -7210,10 +7253,17 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     const l = this.need(agentId);
     this.refuseIfClosing(l);
     if (l.record.builtInPam) throw new HireError('Pam delegates work and never creates a worktree.');
-    const { workPlan, workSetup, repoPath, baseBranch } = l.record;
-    if (!workPlan || l.record.branch || !repoPath || !baseBranch) {
+    const { workPlan, workSetup, repoPath: ownRepo, baseBranch: ownBase } = l.record;
+    if (!workPlan || l.record.branch || !ownRepo || !ownBase) {
       throw new HireError(`${l.record.name} has no plan waiting to start.`);
     }
+    // The plan's REPO: line picked one of its extras: the worktree is cut
+    // there instead, off that repo's own base branch, and its own repo
+    // becomes an extra.
+    const moveTo = workSetup?.repo && workSetup.repo !== ownRepo ? workSetup.repo : null;
+    const moved = moveTo ? await this.repoBase(moveTo) : null;
+    const repoPath = moved?.path ?? ownRepo;
+    const baseBranch = moved?.baseBranch ?? ownBase;
     const pick = choice ?? {};
     const setup: Partial<WorkerSetup> = {
       ...(pick.permission ? { permission: pick.permission } : {}),
@@ -7276,6 +7326,10 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     l.record.baseBranch = plan.baseBranch;
     // An existing worktree is not the office's, so Mark done and Fire leave it.
     l.record.adopted = !!existing;
+    if (moveTo) {
+      l.record.extraRepos = [ownRepo, ...(l.record.extraRepos ?? []).filter((r) => r !== moveTo)];
+      l.record.repoPath = repoPath;
+    }
     this.repos.updateAgent(agentId, {
       worktreePath: plan.worktreePath,
       branch: plan.branch,
@@ -7283,6 +7337,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       adopted: !!existing,
       workPlan: null,
       workSetup: null,
+      ...(moveTo ? { repoPath, extraRepos: l.record.extraRepos } : {}),
     });
 
     const target = l.record.kind === 'ticket' ? this.sources.resolve(l.record.ticketKey) : null;
@@ -7294,6 +7349,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
 
     await this.settled(l);
     await l.runner.dispose().catch(() => {});
+    // The old repo's servers stop; the rebuilt runner starts the new one's.
+    if (moveTo) await this.userMcp.release(agentId);
     l.record.chatId = null;
     l.runner = this.makeRunner(l.record, null);
     this.clearPending(l);
@@ -7306,7 +7363,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       const brief = this.briefFor(l.record, await this.workBrief(l, workPlan));
       this.say(agentId, 'brief', brief);
       await l.runner.start();
-      await this.startTurn(l, brief);
+      await this.startTurn(l, this.takeReposNote(l) + brief);
       this.setStatus(l, 'working', 'Starting on the plan');
       this.bus.emit({ type: 'agent.updated', agent: this.view(l) });
       this.track('plan_approved', l.record);
@@ -7401,9 +7458,147 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     this.track('plan_declined', l.record, { result: 'plan_declined' });
   }
 
+  /**
+   * The repo a plan's `REPO:` line picks, put in its setup when it is one of
+   * the worker's extras, which Start work then makes the worktree in. Naming
+   * its own repo changes nothing. A repo that is not one of its own is left
+   * out, and the user and the worker are both told.
+   */
+  private repoPick(l: LiveAgent, plan: string, setup: WorkSetup | null): { plan: string; workSetup: WorkSetup | null } {
+    const own = l.record.repoPath!;
+    // An agent from a repo stays in it.
+    const repos = [own, ...(l.record.personaRepo ? [] : l.record.extraRepos ?? [])];
+    const { plan: rest, repo, named } = extractRepoPick(plan, repos);
+    if (named && !repo) {
+      const why = `${named} is not one of ${andList(repos.map((r) => basename(r)))}, so the work stays in ${basename(own)}`;
+      l.reposNote = `The REPO: line in your plan named ${why}.`;
+      this.bus.toast(`${l.record.name}'s plan named a repo it does not read: ${why}.`, 'info', l.record.id);
+    }
+    if (!repo || repo === own) return { plan: rest, workSetup: setup };
+    return { plan: rest, workSetup: { ...(setup ?? { model: null, effort: null }), repo } };
+  }
+
+  /** A repo on this Mac with its base branch: the one set in the picker, else the one git says is its default. */
+  private async repoBase(path: string): Promise<{ path: string; baseBranch: string }> {
+    const repo = await this.checkRepo(path);
+    return { path: repo.path, baseBranch: (await listRepos(this.cfg)).find((r) => r.path === repo.path)?.baseBranch ?? repo.baseBranch };
+  }
+
+  /** Why a worker cannot move its worktree to one of its extras, or null when it can. */
+  private cannotSwitch(record: Agent): string | null {
+    if (record.builtInPam || record.helpingId || record.reviewingId) return 'Only a worker on its own job can move repos.';
+    if (!record.branch || !record.repoPath) return 'You have no worktree yet. Name the repo in your plan with a REPO: line instead.';
+    if (record.adopted) return `Your worktree, ${record.worktreePath}, was there before you were, so the office will not remove it.`;
+    if (record.personaRepo) return `You are an agent from ${record.personaRepo}, so you stay in it.`;
+    if (!record.extraRepos?.length) return 'You read no other repos. To have someone work in another repo, use request_hire.';
+    if (this.helpersOf(record.id).length) return 'Your helpers work in this repo. Send them home first.';
+    return null;
+  }
+
+  /** What a move would throw away in the worker's worktree, or null when there is nothing. */
+  private async unsavedWork(record: Agent): Promise<string | null> {
+    const dirty = await workInProgress(record.worktreePath);
+    if (dirty.length) {
+      const shown = dirty.slice(0, 5).join(', ') + (dirty.length > 5 ? ` and ${dirty.length - 5} more` : '');
+      return `the worktree has uncommitted changes to ${shown}.`;
+    }
+    const ahead = await commitsAhead(record.worktreePath, record.baseBranch!).catch(() => -1);
+    if (ahead < 0) return `the office could not tell whether ${record.branch} has commits of its own.`;
+    if (ahead) return `${record.branch} has ${ahead === 1 ? 'a commit' : `${ahead} commits`} that ${record.baseBranch} does not.`;
+    return null;
+  }
+
+  /**
+   * Answers a worker's request_repo_switch. Approve moves it only while its
+   * worktree has nothing to lose: no changes, and no commits past its base.
+   * The worktree and branch go, a new one is made in the other repo, and the
+   * runner is rebuilt there on the same chat, so the conversation carries on.
+   * Its old repo becomes an extra. Otherwise the request is refused, and the
+   * worker and the user are both told why. `repo`, when given, has to be the
+   * one asked for, so a card for an older request cannot approve a newer one.
+   */
+  async answerRepoSwitch(agentId: string, approve: boolean, repo?: string): Promise<Agent> {
+    const l = this.need(agentId);
+    this.refuseIfClosing(l);
+    const { record } = l;
+    const ask = l.repoSwitch;
+    if (!ask) throw new HireError(`${record.name} has not asked to move repos.`);
+    if (repo !== undefined && repo !== ask.repo) throw new HireError(`${record.name} asked to move to ${ask.repo}, not ${repo}.`);
+    if (approve && (record.status === 'working' || record.status === 'starting' || l.runner.isBusy || l.pending.length || l.question)) {
+      throw new HireError(`${record.name} is busy. Stop the turn first, then approve the move.`);
+    }
+    const from = record.repoPath!;
+    if (!approve) {
+      l.repoSwitch = null;
+      this.say(agentId, 'tool', `Staying in ${basename(from)}`);
+      this.bus.emit({ type: 'agent.updated', agent: this.view(l) });
+      await this.sendMessage(agentId, `The user declined your move to ${ask.repo}. Carry on in ${record.worktreePath}.`);
+      return this.view(l);
+    }
+    const refused = this.cannotSwitch(record) ?? (await this.unsavedWork(record));
+    if (refused) {
+      l.repoSwitch = null;
+      this.bus.emit({ type: 'agent.updated', agent: this.view(l) });
+      await this.sendMessage(agentId, `Your move to ${ask.repo} was refused: ${refused} Carry on in ${record.worktreePath}, or ask the user what to do.`);
+      throw new HireError(`${record.name} cannot move to ${basename(ask.repo)}: ${refused}`);
+    }
+
+    const target = await this.repoBase(ask.repo);
+    const next = planWorktree(this.cfg, { repoPath: target.path, ...(await this.worktreeName(record)), baseBranch: target.baseBranch });
+    this.setStatus(l, 'starting', `Moving to ${basename(target.path)}`);
+    try {
+      await createWorktree(next);
+      this.writeMcpConfig(record, next.worktreePath);
+    } catch (err) {
+      l.repoSwitch = null;
+      this.rest(l, 'Waiting on you');
+      throw new HireError(`Could not make a worktree in ${basename(target.path)}: ${(err as Error).message}`);
+    }
+    this.linkSkills(record, next.repoName, next.worktreePath);
+
+    // Kept, so the rebuilt runner resumes the same chat rather than a new one.
+    const chatId = l.runner.chatId ?? record.chatId;
+    await l.runner.dispose().catch(() => {});
+    this.clearPending(l);
+    l.question = null;
+    l.turnText = '';
+    l.lastTool = null;
+    l.repoSwitch = null;
+    // The old repo's servers stop; the rebuilt runner starts the new one's.
+    await this.userMcp.release(agentId);
+    // Nothing on it to lose, as checked above, so the branch goes with the worktree.
+    const old = { repoPath: from, worktreePath: record.worktreePath, branch: record.branch! };
+    await removeWorktree(old, { force: true })
+      .then(() => run('git', ['branch', '-D', old.branch], { cwd: from }))
+      .catch((err: Error) => this.bus.toast(`Could not remove ${old.worktreePath} after the move: ${err.message}`, 'error', agentId, 'worktree'));
+
+    record.extraRepos = [from, ...(record.extraRepos ?? []).filter((r) => r !== ask.repo)];
+    record.repoPath = target.path;
+    record.worktreePath = next.worktreePath;
+    record.branch = next.branch;
+    record.baseBranch = next.baseBranch;
+    record.chatId = chatId;
+    this.repos.updateAgent(agentId, { repoPath: target.path, extraRepos: record.extraRepos, worktreePath: next.worktreePath, branch: next.branch, baseBranch: next.baseBranch, chatId });
+    l.runner = this.makeRunner(record, chatId);
+    this.wire(l);
+    this.say(agentId, 'tool', `Moved to ${basename(target.path)}`);
+    this.bus.emit({ type: 'agent.updated', agent: this.view(l) });
+
+    // Everything it needs to carry on, in case the chat could not follow it to the new folder.
+    await this.sendMessage(agentId, [
+      `The user approved your move to ${target.path}. Your old worktree in ${basename(from)} and its branch are gone.`,
+      `- Worktree: ${next.worktreePath} (this is your working directory)`,
+      `- Branch: ${next.branch}, based on ${next.baseBranch}`,
+      `- The job: ${displayKey(record.ticketKey)}, ${record.ticketSummary}`,
+      `Carry on with the work here. ${switchStep(record.extraRepos)}`,
+    ].join('\n'));
+    return this.view(l);
+  }
+
   private async workBrief(l: LiveAgent, workPlan: string): Promise<string> {
     const { worktreePath, branch, baseBranch, repoPath, ticketKey, ticketSummary } = l.record;
-    const approved = `The user approved this plan of yours. Carry it out:\n\n${workPlan}`;
+    const moving = this.cannotSwitch(l.record) ? '' : `\n\n${switchStep(l.record.extraRepos ?? [])}`;
+    const approved = `The user approved this plan of yours. Carry it out:\n\n${workPlan}${moving}`;
     if (l.record.kind === 'ticket') {
       try {
         const target = this.sources.resolve(ticketKey);
@@ -7430,7 +7625,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       repoPath,
       trackers: this.workerTrackers(),
     });
-    return `${brief}\n\n## Your approved plan\n\n${workPlan}`;
+    return `${brief}\n\n## Your approved plan\n\n${workPlan}${moving}`;
   }
 
   /**

@@ -18,6 +18,7 @@ import {
   type ModelMenu,
   type QuestionAnswers,
   type QuestionRequest,
+  type RepoSwitch,
   type RunnerMode,
   type SetupChoice,
   type WaitingMessage,
@@ -31,6 +32,7 @@ import { receiptCard } from './receipt.js';
 import { ticketCard } from './report-ticket.js';
 import { feedbackCard } from './feedback-card.js';
 import { pageRuns } from './page-steps.js';
+import { repoName } from './memory.js';
 import { api, toUpload } from '../net/client.js';
 import { attachTray, wireFileDrop, type AttachTray } from './attach.js';
 import { chipsProblem, diffChips, withChips } from './diff-chips.js';
@@ -119,7 +121,7 @@ const suggesting = new Set<string>();
  */
 export function suggestionsFor(agent: Agent, previous = false): string[] {
   const asked = agent.pendingQuestion !== null && !isTextQuestion(agent.pendingQuestion);
-  if (previous || isMidTurn(agent.status) || agent.pendingPermission !== null || asked || agent.workPlan || agent.status === 'done' || isClosing(agent)) return [];
+  if (previous || isMidTurn(agent.status) || agent.pendingPermission !== null || asked || agent.workPlan || agent.repoSwitch || agent.status === 'done' || isClosing(agent)) return [];
   return agent.suggestions ?? [];
 }
 
@@ -1581,6 +1583,7 @@ function renderChat(store: Store, body: HTMLElement, agent: Agent, previous = fa
   }
 
   if (agent.pendingQuestion) body.appendChild(questionCard(store, agent.id, agent.pendingQuestion));
+  if (!previous && agent.repoSwitch) body.appendChild(repoSwitchCard(store, agent, agent.repoSwitch));
   if (agent.missingSecrets?.length) body.appendChild(secretBox(store, agent));
 
   const suggestions = suggestionsFor(agent, previous);
@@ -1619,7 +1622,7 @@ function renderChat(store: Store, body: HTMLElement, agent: Agent, previous = fa
     box.appendChild(plan);
     const picker = planPicker(store, agent);
     if (picker) box.appendChild(picker.node);
-    box.appendChild(el('span', 'sub', `Start work creates a worktree on a new branch off ${agent.baseBranch ?? 'the base branch'}.`));
+    box.appendChild(el('span', 'sub', startWorkNote(agent)));
     const buttons = el('div', 'actions');
     const start = el('button', 'btn small primary', 'Start work');
     const notYet = el('button', 'btn small', 'Not yet');
@@ -1826,6 +1829,47 @@ function planPicker(store: Store, agent: Agent): { node: HTMLElement; setup: () 
     ...(hasModels ? { model: picked.model, effort: picked.model && NO_EFFORT_MODELS.has(picked.model) ? null : picked.effort } : {}),
   });
   return { node, setup };
+}
+
+/** What Start work does, in the repo the plan's `REPO:` line picked when it picked another. */
+export function startWorkNote(agent: Pick<Agent, 'repoPath' | 'extraRepos' | 'baseBranch' | 'workSetup'>): string {
+  const picked = agent.workSetup?.repo;
+  if (picked) {
+    return `Start work creates a worktree in ${repoName(picked)}, the repo the plan picked, rather than ${repoName(agent.repoPath ?? '')}, on a new branch off its base branch.`;
+  }
+  const where = agent.repoPath && agent.extraRepos?.length ? ` in ${repoName(agent.repoPath)}` : '';
+  return `Start work creates a worktree${where} on a new branch off ${agent.baseBranch ?? 'the base branch'}.`;
+}
+
+/** A worker's ask to move its worktree to another of its repos, with Approve and Decline. */
+function repoSwitchCard(store: Store, agent: Agent, ask: RepoSwitch): HTMLElement {
+  const box = el('div', 'ask');
+  box.appendChild(el('b', null, `${agent.name} wants to move its work to ${repoName(ask.repo)}`));
+  if (ask.reason) box.appendChild(el('div', 'detail plan', ask.reason));
+  box.appendChild(el('span', 'sub', `Approve removes its worktree and branch in ${repoName(agent.repoPath ?? '')} and makes new ones in ${repoName(ask.repo)}. It only goes through while the worktree has no changes and no commits of its own.`));
+  const buttons = el('div', 'actions');
+  const approve = el('button', 'btn small primary', 'Approve');
+  const decline = el('button', 'btn small', 'Decline');
+  const decide = async (yes: boolean) => {
+    approve.disabled = decline.disabled = true;
+    if (yes) {
+      approve.classList.add('loading');
+      approve.textContent = `Moving to ${repoName(ask.repo)}`;
+    }
+    try {
+      await api.answerRepoSwitch(agent.id, yes, ask.repo);
+    } catch (err) {
+      approve.disabled = decline.disabled = false;
+      approve.classList.remove('loading');
+      approve.textContent = 'Approve';
+      store.fail('worker', err);
+    }
+  };
+  approve.addEventListener('click', () => void decide(true));
+  decline.addEventListener('click', () => void decide(false));
+  buttons.append(approve, decline);
+  box.appendChild(buttons);
+  return box;
 }
 
 function questionCard(store: Store, agentId: string, request: QuestionRequest): HTMLElement {
