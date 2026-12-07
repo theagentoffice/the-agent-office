@@ -1,10 +1,30 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Agent } from '@shared';
-import { adjacentAgentId, CommandWarmer, FireRequests, helperFireNote, isClosing, isRunning, offersMarkDone, reviewActions, STATUS_LABELS, stepTitle, suggestionsFor } from './worker.js';
+import { adjacentAgentId, CommandWarmer, FireRequests, helperFireNote, isClosing, isRunning, offersMarkDone, reviewActions, startWorkNote, STATUS_LABELS, stepTitle, suggestionsFor } from './worker.js';
 
 const worker = (over: Partial<Agent> = {}): Agent =>
   ({ id: 'a-ada', name: 'Ada', builtInPam: false, status: 'idle', branch: 'feat/ASK-1', reviewerId: null, reviewingId: null, ...over }) as Agent;
+
+describe("the plan card's note on Start work", () => {
+  const plan = { repoPath: '/git/web', extraRepos: ['/git/api'], baseBranch: 'main', workSetup: null };
+
+  it('names the repo the plan picked, and the one it is picked over', () => {
+    assert.equal(
+      startWorkNote({ ...plan, workSetup: { model: null, effort: null, repo: '/git/api' } }),
+      'Start work creates a worktree in api, the repo the plan picked, rather than web, on a new branch off its base branch.',
+    );
+  });
+
+  it('names its own repo when it reads others, and no repo when it reads only its own', () => {
+    assert.equal(startWorkNote(plan), 'Start work creates a worktree in web on a new branch off main.');
+    assert.equal(startWorkNote({ ...plan, extraRepos: [] }), 'Start work creates a worktree on a new branch off main.');
+  });
+
+  it('offers no suggestions while a move to another repo waits for an answer', () => {
+    assert.deepEqual(suggestionsFor(worker({ pendingPermission: null, pendingQuestion: null, workPlan: null, suggestions: ['Go on'], repoSwitch: { repo: '/git/api', reason: null } })), []);
+  });
+});
 
 describe('firing a helper', () => {
   it('says where a split helper’s work goes and that it cannot be rehired, never that Rehire brings it back', () => {

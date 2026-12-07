@@ -33,6 +33,7 @@ import { mountStandup } from './ui/standup.js';
 import { mountRemoteApproval } from './ui/remote-approval.js';
 import { mountPhoneDot } from './ui/remote-dot.js';
 import { mountSteppingAway } from './ui/stepping-away.js';
+import { mountSeasonIcon } from './state/season.js';
 import { mountMemoryPanel } from './ui/memory.js';
 import { mountMemoryIndicator } from './ui/memory-indicator.js';
 import { mountWorkerUsage } from './ui/worker-usage.js';
@@ -65,6 +66,8 @@ watchUiCrashes(() => screen());
 
 startup.set(12, 'Starting the office…');
 mountUpdate();
+// The app's icon goes on with the season straight away, signed in or not (it needs nothing from the server).
+mountSeasonIcon();
 startup.set(24, 'Checking for updates…');
 await checkForUpdateBeforeSignIn();
 startup.set(36, 'Checking sign-in…');

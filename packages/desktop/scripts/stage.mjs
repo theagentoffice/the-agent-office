@@ -13,6 +13,7 @@ const own = JSON.parse(readFileSync(join(desktop, 'package.json'), 'utf8'));
 
 rmSync(join(app, 'server'), { recursive: true, force: true });
 rmSync(join(app, 'ui'), { recursive: true, force: true });
+rmSync(join(app, 'icons'), { recursive: true, force: true });
 mkdirSync(app, { recursive: true });
 
 // The server's build without its tests, which the app never runs and which hold made-up and real names alike.
@@ -28,6 +29,12 @@ for (const file of readdirSync(join(desktop, 'dist'))) {
 cpSync(join(desktop, 'src', 'preload.cjs'), join(app, 'preload.cjs'));
 cpSync(join(desktop, 'src', 'export-preload.cjs'), join(app, 'export-preload.cjs'));
 cpSync(join(desktop, 'src', 'preview-preload.cjs'), join(app, 'preview-preload.cjs'));
+// The normal icon and each season's (src/season-icon.ts), which the app shows while it runs.
+// electron-builder only reads build/icon.png for the bundle's own icon and packs nothing else from build/.
+mkdirSync(join(app, 'icons'));
+for (const file of readdirSync(join(desktop, 'build'))) {
+  if (/^icon(-[a-z]+)?\.png$/.test(file)) cpSync(join(desktop, 'build', file), join(app, 'icons', file));
+}
 
 // Office Memory's embedding model ships with the app, so lessons are matched by
 // meaning even where huggingface.co is blocked. A release must have it; a local

@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { MAX_SPACES, type Agent } from '@shared';
 import {
-  HOME_GROUPS, HOME_ITEMS, checklistMode, isPrinciplesSkill, loadHome, progressLabel, saveHome, seenInOffice, showMeBlocked, showMeWorker, spaceBlocked, welcomeLine, withDone, type HomeSaved,
+  HOME_GROUPS, HOME_ITEMS, checklistMode, isPrinciplesSkill, loadHome, progressLabel, saveHome, seenInOffice, showMeBlocked, showMeWorker, spaceBlocked, welcomeLine, withDone, withToggled, type HomeSaved,
 } from './home-logic.js';
 
 const agent = (id: string, extra: Partial<Agent> = {}) =>
   ({ id, name: id, status: 'working', builtInPam: false, reviewingId: null, helpingId: null, helperMode: null, ...extra }) as Agent;
 const pam = agent('pam', { builtInPam: true, status: 'idle' });
-const fresh: HomeSaved = { done: [], hidden: false, startup: true, autoModeSeen: false };
+const fresh: HomeSaved = { done: [], unticked: [], hidden: false, startup: true, autoModeSeen: false };
 
 /** A storage holding `value` under every key, that records what is set. */
 const storage = (value: string | null) => {
@@ -22,16 +22,16 @@ describe("Home's checklist", () => {
     assert.deepEqual(HOME_GROUPS.map((g) => g.title), ['Getting around', 'Working with workers', 'Memory & tools']);
     assert.equal(HOME_ITEMS.length, 11);
     assert.equal(new Set(HOME_ITEMS).size, 11);
-    assert.equal(progressLabel({ done: ['views', 'ideas'], hidden: false, startup: true, autoModeSeen: false }), '2 of 11');
+    assert.equal(progressLabel({ done: ['views', 'ideas'], unticked: [], hidden: false, startup: true, autoModeSeen: false }), '2 of 11');
   });
 
   it('reads what this browser saved, keeping only the items it knows, in checklist order', () => {
-    assert.deepEqual(loadHome(storage(JSON.stringify({ done: ['ideas', 'gone', 'views'], hidden: true, startup: true, autoModeSeen: false }))), { done: ['views', 'ideas'], hidden: true, startup: true, autoModeSeen: false });
+    assert.deepEqual(loadHome(storage(JSON.stringify({ done: ['ideas', 'gone', 'views'], unticked: [], hidden: true, startup: true, autoModeSeen: false }))), { done: ['views', 'ideas'], unticked: [], hidden: true, startup: true, autoModeSeen: false });
   });
 
   it('opens at startup unless that was unticked, as it was before the box was there', () => {
-    assert.equal(loadHome(storage(JSON.stringify({ done: ['views'], hidden: false }))).startup, true);
-    assert.equal(loadHome(storage(JSON.stringify({ done: [], hidden: false, startup: false }))).startup, false);
+    assert.equal(loadHome(storage(JSON.stringify({ done: ['views'], unticked: [], hidden: false }))).startup, true);
+    assert.equal(loadHome(storage(JSON.stringify({ done: [], unticked: [], hidden: false, startup: false }))).startup, false);
     assert.equal(loadHome(storage(JSON.stringify({ startup: 'no' }))).startup, true);
     const s = storage(null);
     saveHome({ ...fresh, startup: false }, s);
@@ -39,7 +39,7 @@ describe("Home's checklist", () => {
   });
 
   it('remembers the Auto mode card was put away, and shows it to anyone who has not', () => {
-    assert.equal(loadHome(storage(JSON.stringify({ done: [], hidden: false, startup: true }))).autoModeSeen, false);
+    assert.equal(loadHome(storage(JSON.stringify({ done: [], unticked: [], hidden: false, startup: true }))).autoModeSeen, false);
     assert.equal(loadHome(storage(JSON.stringify({ autoModeSeen: 'yes' }))).autoModeSeen, false);
     assert.equal(loadHome(storage(JSON.stringify({ autoModeSeen: true }))).autoModeSeen, true);
     const s = storage(null);
@@ -55,16 +55,36 @@ describe("Home's checklist", () => {
 
   it('saves what it is given, and shrugs off a storage that refuses', () => {
     const s = storage(null);
-    saveHome({ done: ['diff'], hidden: false, startup: true, autoModeSeen: false }, s);
-    assert.deepEqual(s.set.map((v) => JSON.parse(v)), [{ done: ['diff'], hidden: false, startup: true, autoModeSeen: false }]);
+    saveHome({ done: ['diff'], unticked: [], hidden: false, startup: true, autoModeSeen: false }, s);
+    assert.deepEqual(s.set.map((v) => JSON.parse(v)), [{ done: ['diff'], unticked: [], hidden: false, startup: true, autoModeSeen: false }]);
     assert.doesNotThrow(() => saveHome(fresh, broken));
   });
 
   it('ticks items from events, and says when nothing changed', () => {
     const ticked = withDone(fresh, ['ideas', 'views']);
-    assert.deepEqual(ticked, { done: ['views', 'ideas'], hidden: false, startup: true, autoModeSeen: false });
+    assert.deepEqual(ticked, { done: ['views', 'ideas'], unticked: [], hidden: false, startup: true, autoModeSeen: false });
     assert.equal(withDone(ticked!, ['views']), null);
     assert.equal(withDone(ticked!, []), null);
+  });
+
+  it('ticks and unticks by hand, and the office leaves an unticked item alone until it is ticked again', () => {
+    const off = withToggled({ ...fresh, done: ['views', 'ideas'] }, 'ideas');
+    assert.deepEqual(off, { ...fresh, done: ['views'], unticked: ['ideas'] });
+    assert.equal(withDone(off, ['ideas']), null);
+    assert.deepEqual(withDone(off, ['ideas', 'diff']), { ...off, done: ['views', 'diff'] });
+    assert.deepEqual(withToggled(off, 'ideas'), { ...fresh, done: ['views', 'ideas'] });
+  });
+
+  it('reads what was unticked, dropping the unknown, and a checklist saved before it as nothing unticked', () => {
+    assert.deepEqual(loadHome(storage(JSON.stringify({ unticked: ['ideas', 'gone', 'views'] }))).unticked, ['views', 'ideas']);
+    assert.deepEqual(loadHome(storage(JSON.stringify({ done: ['views'] }))).unticked, []);
+  });
+
+  it('goes away once everything is ticked, by hand or not, and comes back when one is unticked', () => {
+    const all = { ...fresh, done: [...HOME_ITEMS] };
+    const started = { done: ['power' as const], skipped: [] };
+    assert.equal(checklistMode(started, all), 'done');
+    assert.equal(checklistMode(started, withToggled(all, 'views')), 'open');
   });
 
   it('starts ticked what the office can see: helpers, a past-PR study, a second worker of your own, a second space and a skill', () => {
@@ -91,16 +111,16 @@ describe("Home's checklist", () => {
   it('stays hidden while the first day is underway, as one-time hints do', () => {
     assert.equal(checklistMode({ done: [], skipped: [] }, fresh), 'setup');
     assert.equal(checklistMode({ done: [], skipped: [] }, fresh, true), 'open', 'Show checklist was clicked');
-    assert.equal(checklistMode({ done: [], skipped: [] }, { done: [...HOME_ITEMS], hidden: false, startup: true, autoModeSeen: false }), 'setup');
+    assert.equal(checklistMode({ done: [], skipped: [] }, { done: [...HOME_ITEMS], unticked: [], hidden: false, startup: true, autoModeSeen: false }), 'setup');
     assert.equal(checklistMode({ done: ['power'], skipped: [] }, fresh), 'open');
     assert.equal(checklistMode({ done: [], skipped: ['code'] }, fresh), 'open');
   });
 
   it('is hidden by its link, and says it has all been seen once everything is done', () => {
     const started = { done: ['power' as const], skipped: [] };
-    assert.equal(checklistMode(started, { done: ['views'], hidden: true, startup: true, autoModeSeen: false }), 'hidden');
-    assert.equal(checklistMode(started, { done: [...HOME_ITEMS], hidden: false, startup: true, autoModeSeen: false }), 'done');
-    assert.equal(checklistMode(started, { done: [...HOME_ITEMS], hidden: true, startup: true, autoModeSeen: false }), 'done');
+    assert.equal(checklistMode(started, { done: ['views'], unticked: [], hidden: true, startup: true, autoModeSeen: false }), 'hidden');
+    assert.equal(checklistMode(started, { done: [...HOME_ITEMS], unticked: [], hidden: false, startup: true, autoModeSeen: false }), 'done');
+    assert.equal(checklistMode(started, { done: [...HOME_ITEMS], unticked: [], hidden: true, startup: true, autoModeSeen: false }), 'done');
   });
 });
 

@@ -222,6 +222,8 @@ export const api = {
   secrets: (id: string) => call<SecretNames>(`/api/agents/${id}/secrets`),
   saveSecret: (id: string, name: string, value: string) =>
     call<SecretNames>(`/api/agents/${id}/secrets/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify({ value }) }),
+  /** Skip on the box that asks for secrets: the worker carries on without them. */
+  skipSecrets: (id: string) => post<{ ok: true }>(`/api/agents/${id}/secrets/skip`, {}),
   /** Run again on a receipt card: a new receipt follows in the chat. */
   rerunReceipt: (id: string, messageId: number) => post<{ ok: true }>(`/api/agents/${id}/receipts/${messageId}/run`, {}),
   removeSecret: (id: string, name: string) => call<SecretNames>(`/api/agents/${id}/secrets/${encodeURIComponent(name)}`, { method: 'DELETE' }),
@@ -298,6 +300,8 @@ export const api = {
   /** Starts an idle worker's session so it lists its `/` commands. Nothing is sent to it. */
   warm: (id: string) => post<{ ok: true }>(`/api/agents/${id}/warm`),
   startWork: (id: string, approve: boolean, setup?: Partial<WorkerSetup>) => post<{ ok: true }>(`/api/agents/${id}/start`, { approve, ...setup }),
+  /** Approves or declines a worker's ask to move to `repo`, the one its card shows. */
+  answerRepoSwitch: (id: string, approve: boolean, repo: string) => post<Agent>(`/api/agents/${id}/repo-switch`, { approve, repo }),
   done: (id: string) => post<{ ok: true }>(`/api/agents/${id}/done`),
   requestReview: (id: string) => post<{ ok: true; reviewerId: string | null }>(`/api/agents/${id}/request-review`),
   openPr: (id: string) => post<{ ok: true }>(`/api/agents/${id}/open-pr`),

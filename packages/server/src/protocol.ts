@@ -572,6 +572,15 @@ export type RunnerSetup = Pick<WorkerSetup, 'model' | 'effort'>;
 /** What a plan recommends: a model and effort (a null model when it named none the agent offers), and a permission level. */
 export interface WorkSetup extends RunnerSetup {
   permission?: PermissionLevel;
+  /** The path of the repo its `REPO:` line picked, one of the worker's extra repos; left out to stay in its own. */
+  repo?: string;
+}
+
+/** A worker's ask to move its worktree to one of its extra repos, waiting on the user's Approve or Decline. */
+export interface RepoSwitch {
+  /** The extra repo's path. */
+  repo: string;
+  reason: string | null;
 }
 
 /** Each coding agent's model and effort for new hires. */
@@ -1050,6 +1059,8 @@ export interface Agent {
   kind: AgentKind;
   workPlan: string | null;
   workSetup?: WorkSetup | null;
+  /** Its ask to move to another of its repos, until the user answers; in memory only. */
+  repoSwitch?: RepoSwitch | null;
   pendingPermission: PermissionRequest | null;
   pendingQuestion: QuestionRequest | null;
   /** The `${env:}` names its last API check had no saved value for; the chat asks for them. */
@@ -1190,12 +1201,18 @@ export interface PrWatchStatus {
 }
 
 /**
- * Whether a worker's PR is its own, so its panel offers Watch PR. The same
- * rule as the server's: an Ask worker or a reviewer that linked a PR has no
- * branch of its own, or is reviewing someone else's.
+ * Whether a worker's PR could be its own: an Ask worker or a reviewer that
+ * linked a PR has no branch of its own, or is reviewing someone else's. The
+ * same rule as the server's ownsPr.
+ */
+const mayOwnPr = (agent: Agent): boolean => !!agent.prUrl && !!agent.branch && !agent.reviewingId && !agent.builtInPam;
+
+/**
+ * Whether a worker's panel offers Watch PR: once the office has checked the
+ * PR is on its branch, or while it is on, so it can still be turned off.
  */
 export function canWatchPr(agent: Agent): boolean {
-  return !!agent.prUrl && !!agent.branch && !agent.reviewingId && !agent.builtInPam;
+  return mayOwnPr(agent) && (!!agent.prOwned || !!agent.prWatch?.on);
 }
 
 /** Mark done is for a PR that is up or merged, not one still waiting for or in review. */
@@ -1206,7 +1223,7 @@ const PR_STATUSES: readonly AgentStatus[] = ['review', 'pr_merged', 'awaiting_re
 
 /** View PR is for the worker's own PR, checked against its branch: a link mentioned in a reply or on the ticket is not one. */
 export const viewPrUrl = (agent: Agent): string | null =>
-  canWatchPr(agent) && agent.prOwned && PR_STATUSES.includes(agent.status) ? agent.prUrl : null;
+  mayOwnPr(agent) && agent.prOwned && PR_STATUSES.includes(agent.status) ? agent.prUrl : null;
 
 /**
  * Which review buttons a worker's panel shows: End review from either side of

@@ -42,9 +42,11 @@ export const HOME_VIEWS: ReadonlyArray<{ view: 'office' | 'cards' | 'classic'; t
   { view: 'classic', title: 'Classic', line: "One worker's chat at a time, full height, with nothing behind it." },
 ];
 
-/** What this browser remembers of Home: what is done, whether the checklist was hidden, whether Home opens at startup, and whether the Auto mode card was put away. */
+/** What this browser remembers of Home: what is done, what was unticked by hand, whether the checklist was hidden, whether Home opens at startup, and whether the Auto mode card was put away. */
 export interface HomeSaved {
   done: HomeItemId[];
+  /** Items unticked by hand, which the office does not tick again until they are ticked by hand. */
+  unticked: HomeItemId[];
   hidden: boolean;
   startup: boolean;
   autoModeSeen: boolean;
@@ -57,9 +59,10 @@ export function loadHome(storage?: Pick<Storage, 'getItem'>): HomeSaved {
   try {
     const saved = JSON.parse((storage ?? localStorage).getItem(HOME_KEY) ?? '{}') as Partial<HomeSaved> | null;
     const done = Array.isArray(saved?.done) ? HOME_ITEMS.filter((id) => saved.done!.includes(id)) : [];
-    return { done, hidden: saved?.hidden === true, startup: saved?.startup !== false, autoModeSeen: saved?.autoModeSeen === true };
+    const unticked = Array.isArray(saved?.unticked) ? HOME_ITEMS.filter((id) => saved.unticked!.includes(id)) : [];
+    return { done, unticked, hidden: saved?.hidden === true, startup: saved?.startup !== false, autoModeSeen: saved?.autoModeSeen === true };
   } catch {
-    return { done: [], hidden: false, startup: true, autoModeSeen: false };
+    return { done: [], unticked: [], hidden: false, startup: true, autoModeSeen: false };
   }
 }
 
@@ -80,12 +83,20 @@ export function markSeen(id: HomeItemId): void {
   window.dispatchEvent(new CustomEvent(HOME_SEEN, { detail: id }));
 }
 
-/** The saved checklist with these items ticked, or null when they all were already. */
+/** The saved checklist with these items ticked, or null when they all were already or were unticked by hand. */
 export function withDone(saved: HomeSaved, ids: Iterable<HomeItemId>): HomeSaved | null {
   const next = new Set(saved.done);
-  for (const id of ids) next.add(id);
+  for (const id of ids) if (!saved.unticked.includes(id)) next.add(id);
   if (next.size === saved.done.length) return null;
   return { ...saved, done: HOME_ITEMS.filter((id) => next.has(id)) };
+}
+
+/** The saved checklist with an item ticked or unticked by hand, which the office then leaves as it is. */
+export function withToggled(saved: HomeSaved, id: HomeItemId): HomeSaved {
+  const on = !saved.done.includes(id);
+  const done = on ? [...saved.done, id] : saved.done.filter((d) => d !== id);
+  const unticked = on ? saved.unticked.filter((u) => u !== id) : [...saved.unticked, id];
+  return { ...saved, done: HOME_ITEMS.filter((d) => done.includes(d)), unticked: HOME_ITEMS.filter((u) => unticked.includes(u)) };
 }
 
 /** Whether a skill is the coding-principles one the checklist asks for, by its id or its name. */
@@ -123,7 +134,7 @@ export function firstDayUnderway(onboarding: Pick<Onboarding, 'done' | 'skipped'
   return onboarding.done.length === 0 && onboarding.skipped.length === 0;
 }
 
-/** How the checklist shows: not yet, hidden by its link, all done, or open. */
+/** How the checklist shows: not yet, hidden by its link, all done (when it goes away), or open. */
 export type ChecklistMode = 'setup' | 'hidden' | 'done' | 'open';
 
 /** `asked`: Show checklist was clicked during the setup, so it shows anyway. */

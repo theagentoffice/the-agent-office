@@ -286,6 +286,13 @@ interface AcpOption {
 /** The updates that are the worker itself doing something, as against reports about its session. */
 const PARENT_ACTIVITY: ReadonlySet<string> = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call', 'tool_call_update', 'plan']);
 
+/**
+ * The updates that start a turn of the CLI's own, as Claude Code starts one
+ * when a background command finishes. Not a step's late details: Claude Code
+ * can send those just after the turn has ended.
+ */
+const SELF_TURN_START: ReadonlySet<string> = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call']);
+
 export class AcpRunner extends BaseRunner {
   readonly mode: RunnerMode;
   private child: ChildProcessWithoutNullStreams | null = null;
@@ -309,6 +316,8 @@ export class AcpRunner extends BaseRunner {
   private helpers: ReadonlyMap<string, Helper> = new Map();
   /** Nothing has come from the worker's own session since an agent last started or finished. */
   private parentQuiet = false;
+  /** In a turn the CLI started by itself, with no prompt of ours to answer when it ends. */
+  private selfTurn = false;
 
   /** Permission requests waiting on the user, keyed by our own request id. */
   private readonly waiting = new Map<
@@ -375,6 +384,7 @@ export class AcpRunner extends BaseRunner {
       this._started = false;
       // Whatever its agents were doing, nobody is reporting on them now.
       this.loseHelpers();
+      this.selfTurn = false;
       const asked = this.stopping || code === 143 || code === 130;
       if (asked) {
         this._busy = false;
@@ -496,6 +506,7 @@ export class AcpRunner extends BaseRunner {
     // A new conversation: the old one's agents can no longer report here.
     this.helpers = new Map();
     this._busy = false;
+    this.selfTurn = false;
     this.sessionId = null;
     this._chatId = chatId;
     this.resetUsage();
@@ -507,6 +518,8 @@ export class AcpRunner extends BaseRunner {
     const prompt = promptBlocks(text, files, this.promptCaps);
     this.countPrompt(text);
     this._busy = true;
+    // A turn the CLI started by itself now ends with this prompt's answer.
+    this.selfTurn = false;
     const generation = this.generation;
     const mine = ++this.prompts;
     if (!this.sessionId) {
@@ -609,6 +622,7 @@ export class AcpRunner extends BaseRunner {
       }),
     ]);
     this._busy = false;
+    this.selfTurn = false;
   }
 
   /**
@@ -812,6 +826,17 @@ export class AcpRunner extends BaseRunner {
     }
     this.emit({ kind: 'background', agents: this.backgroundAgents, waiting: this.waitingOnAgents });
     if (this.mode === 'claude') for (const id of started) this.findHelperType(id);
+  }
+
+  /** Ends a turn the CLI started by itself, as the answer to a prompt ends one. */
+  private endSelfTurn(): void {
+    const prompts = this.prompts;
+    this.selfTurn = false;
+    this.emit({ kind: 'turn_end', text: 'end_turn' });
+    // The turn_end above may have started the next turn, a message that was waiting: that one is still running.
+    if (prompts === this.prompts) this._busy = false;
+    this.dropAnnounced();
+    this.loseHelpers();
   }
 
   /** Something came from the worker's own session, so it is not just waiting on its agents. */
@@ -1033,6 +1058,14 @@ export class AcpRunner extends BaseRunner {
     // Only its own words and steps: Claude Code reports usage on the worker's
     // session while one of its agents works, which says nothing of the worker.
     if (p['sessionId'] === this.sessionId && typeof kind === 'string' && PARENT_ACTIVITY.has(kind)) this.parentSpoke();
+    // The worker at work with no prompt of ours in flight: Claude Code woke it,
+    // as when a background command finishes. It is a turn like any other, so
+    // the office follows it to its end rather than dropping what it says.
+    // Only Claude Code, the one CLI that says when such a turn is over.
+    if (this.mode === 'claude' && p['sessionId'] === this.sessionId && typeof kind === 'string' && SELF_TURN_START.has(kind) && this._started && !this._busy) {
+      this._busy = true;
+      this.selfTurn = true;
+    }
 
     switch (kind) {
       case 'agent_message_chunk': {
@@ -1112,6 +1145,10 @@ export class AcpRunner extends BaseRunner {
         if (typeof used === 'number' && typeof size === 'number' && Number.isFinite(used) && Number.isFinite(size) && used >= 0 && size > 0) {
           this.emit({ kind: 'context', used, size });
         }
+        // Claude Code reports the usage as each turn ends, saying where the
+        // turn came from, and only then. It is all that says one it started
+        // by itself is over.
+        if (this.selfTurn && p['sessionId'] === this.sessionId && (update['_meta'] as Record<string, unknown> | undefined)?.['_claude/origin']) this.endSelfTurn();
         break;
       }
       default:

@@ -863,7 +863,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     // Slack channels picked with # in the chat box; the office keeps only the owner's own (issue #564).
     const picked = Array.isArray(channels) ? channels.filter((c): c is string => typeof c === 'string').slice(0, 20) : [];
     try {
-      await agents.sendMessage(req.params.id, text ?? '', attachments, undefined, picked);
+      await agents.sendMessage(req.params.id, text ?? '', attachments, undefined, picked, true);
       return { ok: true };
     } catch (err) {
       return fail(reply, err);
@@ -1284,6 +1284,17 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
       if (approve) await agents.startWork(req.params.id, { model: model ?? null, effort: effort ?? null, permission: (permission ?? undefined) as PermissionLevel | undefined });
       else agents.declineWork(req.params.id);
       return { ok: true };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  app.post<{ Params: { id: string } }>('/api/agents/:id/repo-switch', async (req, reply) => {
+    const { approve, repo } = (req.body ?? {}) as { approve?: unknown; repo?: unknown };
+    if (typeof approve !== 'boolean') return reply.code(400).send({ error: 'approve is required.' });
+    if (repo != null && typeof repo !== 'string') return reply.code(400).send({ error: 'repo must be text.' });
+    try {
+      return await agents.answerRepoSwitch(req.params.id, approve, repo ?? undefined);
     } catch (err) {
       return fail(reply, err);
     }
@@ -1761,6 +1772,15 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     }
     agents.secretSaved(repo, req.params.name);
     return secretNames(repo);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/agents/:id/secrets/skip', async (req, reply) => {
+    try {
+      await agents.secretsSkipped(req.params.id);
+      return { ok: true };
+    } catch (err) {
+      return fail(reply, err);
+    }
   });
 
   app.delete<{ Params: { id: string; name: string } }>('/api/agents/:id/secrets/:name', async (req, reply) => {

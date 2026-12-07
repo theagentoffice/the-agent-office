@@ -5,7 +5,7 @@ import { canWatchPr, prWatchFailing, prWatchLine } from './pr-watch.js';
 
 const NOW = Date.UTC(2026, 10, 2, 12, 0, 0);
 const ada = (patch: Partial<Agent> = {}): Agent =>
-  ({ name: 'Ada', prUrl: 'https://github.com/acme/app/pull/123', branch: 'fix-x', reviewingId: null, builtInPam: false, ...patch }) as Agent;
+  ({ name: 'Ada', prUrl: 'https://github.com/acme/app/pull/123', branch: 'fix-x', prOwned: true, reviewingId: null, builtInPam: false, ...patch }) as Agent;
 const watching = (patch: Partial<NonNullable<Agent['prWatch']>>): Agent =>
   ada({ prWatch: { on: true, checking: false, lastCheckedAt: null, lastResult: null, unsent: null, ...patch } });
 
@@ -16,6 +16,13 @@ describe('Watch PR', () => {
     assert.equal(canWatchPr(ada({ branch: null })), false);
     assert.equal(canWatchPr(ada({ reviewingId: 'a-bo' })), false);
     assert.equal(canWatchPr(ada({ builtInPam: true })), false);
+  });
+
+  it("is offered only once the office has checked the PR is on the worker's branch, or while it is on", () => {
+    assert.equal(canWatchPr(ada({ prOwned: false })), false);
+    assert.equal(canWatchPr(ada({ prOwned: undefined })), false);
+    assert.equal(canWatchPr({ ...watching({}), prOwned: false }), true);
+    assert.equal(canWatchPr({ ...watching({}), prOwned: false, branch: null }), false);
   });
 
   it('says nothing while off', () => {

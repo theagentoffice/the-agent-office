@@ -8,6 +8,7 @@ import {
   extractJobResult,
   extractQuestionWithChoices,
   extractModelPick,
+  extractRepoPick,
   extractSuggestions,
   extractWorktreeHint,
   githubPullUrls,
@@ -1237,6 +1238,30 @@ describe("a plan's MODEL: line", () => {
 
   it('leaves a plan with no such line alone', () => {
     assert.deepEqual(extractModelPick('switch the model picker to pills', CLAUDE_MODEL_MENU), { plan: 'switch the model picker to pills', setup: null });
+  });
+});
+
+describe("a plan's REPO: line", () => {
+  const repos = ['/Users/me/git/web', '/Users/me/git/api'];
+
+  it('picks the repo it names, by folder name or path, and takes the line out of the plan', () => {
+    assert.deepEqual(extractRepoPick('Fix the totals.\n\nREPO: api\n\nThen test it.', repos), {
+      plan: 'Fix the totals.\n\nThen test it.',
+      repo: '/Users/me/git/api',
+      named: 'api',
+    });
+    assert.equal(extractRepoPick('- **Repo:** `API`.\nfix it', repos).repo, '/Users/me/git/api');
+    assert.equal(extractRepoPick('fix it\nREPO: /Users/me/git/web/', repos).repo, '/Users/me/git/web');
+  });
+
+  it('picks none for a repo that is not one of them, or a name two of them share, but says what it named', () => {
+    assert.deepEqual(extractRepoPick('fix it\nREPO: billing', repos), { plan: 'fix it', repo: null, named: 'billing' });
+    assert.equal(extractRepoPick('REPO: /Users/me/other/api', repos).repo, null);
+    assert.equal(extractRepoPick('REPO: api', [...repos, '/Users/me/forks/api']).repo, null);
+  });
+
+  it('leaves a plan with no such line alone', () => {
+    assert.deepEqual(extractRepoPick('fix the repo picker', repos), { plan: 'fix the repo picker', repo: null, named: null });
   });
 });
 

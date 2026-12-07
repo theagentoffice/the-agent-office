@@ -149,6 +149,42 @@ export function activeSeason(date: Date = new Date(), enabled: boolean = seasona
   return enabled ? seasonOn(date) : null;
 }
 
+/* ---------- The app's icon ---------- */
+
+/** The desktop app's side of the seasonal icon (packages/desktop/src/season-icon.ts). */
+export interface SeasonIconBridge {
+  setSeasonIcon?: (id: SeasonId | null) => Promise<unknown>;
+}
+
+/**
+ * Tells the desktop app which season's icon to show: today's, unless seasons
+ * are turned off. Only the date and the setting decide it, not the room, so a
+ * generated office still gets the Christmas icon. It says so only when the
+ * answer changes, and the browser, with no app, is never told.
+ */
+export function seasonIconSender(desktop: SeasonIconBridge | undefined): ((date?: Date, enabled?: boolean) => void) | null {
+  const setSeasonIcon = desktop?.setSeasonIcon;
+  if (!setSeasonIcon) return null;
+  let sent: SeasonId | null | undefined;
+  return (date = new Date(), enabled = seasonalEnabled()) => {
+    const id = activeSeason(date, enabled)?.id ?? null;
+    if (id === sent) return;
+    sent = id;
+    void setSeasonIcon(id).catch(() => {
+      // The app couldn't swap it: its icon stays as it is.
+    });
+  };
+}
+
+/** The seasonal icon in the desktop app: from the start, on the Seasonal switch, and as a season begins or ends while it's open. */
+export function mountSeasonIcon(desktop = (globalThis as { desktop?: SeasonIconBridge }).desktop): void {
+  const send = seasonIconSender(desktop);
+  if (!send) return;
+  send();
+  onSeasonChange(() => send());
+  setInterval(() => send(), 60_000);
+}
+
 /** Today in the viewer's own calendar, as the key a once-a-day greeting is kept under. */
 export function dayKey(date: Date = new Date()): string {
   const m = `${date.getMonth() + 1}`.padStart(2, '0');

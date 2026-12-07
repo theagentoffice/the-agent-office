@@ -2092,9 +2092,11 @@ input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; a
 .home-tick {
   flex: none; width: 18px; height: 18px; display: grid; place-items: center;
   border: 2px solid var(--line); border-radius: 5px; color: var(--green);
+  padding: 0; background: none; cursor: pointer;
 }
+.home-tick:hover { border-color: var(--muted); }
 .home-tick .text-icon { width: 14px; height: 14px; margin: 0; }
-.home-item.done .home-tick { border-color: var(--green); }
+.home-item.done .home-tick, .home-item.done .home-tick:hover { border-color: var(--green); }
 .home-label { flex: 1; min-width: 0; font-size: 14px; line-height: 1.35; }
 .home-item.done .home-label { color: var(--muted); }
 .home-show { min-height: 28px; }
@@ -2124,8 +2126,6 @@ input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; a
 .home-fold-words span { font-size: 13px; color: var(--muted); }
 .home-fold-go { flex: none; width: 18px; height: 18px; margin: 0; color: var(--muted); }
 .home-fold:hover .home-fold-go { color: var(--ink); }
-.home-all-done { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
-.home-all-done .text-icon { color: var(--green); }
 /* The moment the last item ticks, before it folds to the line above. */
 .home-well-done {
   display: flex; align-items: center; gap: 10px; padding: 12px 14px;
@@ -4587,14 +4587,14 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 
 /* The panes butt together from the title bar to the status bar, ruled by single lines. */
 :root[data-classic='ide'] #app[data-view='classic'] {
-  --side-top: var(--hud-bottom, 40px); --side-bottom: 24px; --chat-room: 100%; background: var(--panel);
+  --side-top: var(--hud-bottom, 40px); --side-bottom: 30px; --chat-room: 100%; background: var(--panel);
 }
 :root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
   border: 0; border-radius: 0; box-shadow: none;
 }
 :root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #classicEmpty) { right: 0; }
 :root[data-classic='ide'] .classic-empty { border: 0; border-radius: 0; font-size: 13px; }
-:root[data-classic='ide'] .classic-empty :is(.home-head, .home-label, .home-all-done) { font-size: 13px; }
+:root[data-classic='ide'] .classic-empty :is(.home-head, .home-label) { font-size: 13px; }
 :root[data-classic='ide'] .home-fold { padding: 8px 12px; border-radius: 3px; }
 :root[data-classic='ide'] .home-fold-mark { width: 24px; height: 24px; border-radius: 2px; }
 :root[data-classic='ide'] .home-fold-mark .text-icon { width: 14px; height: 14px; }
@@ -4644,30 +4644,30 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 
 /* The status bar: a thin line along the bottom, the phone, the view switch and the music flat on the page's own colour. */
 :root[data-classic='ide'] #app::before {
-  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 24px;
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 30px;
   border-top: 1px solid var(--line); background: var(--panel); pointer-events: none;
 }
 :root[data-classic='ide'] #app :is(.phone-btn, .update-badge, .music-toggle, .stepping-btn, .views .btn) {
-  min-height: 24px; height: 24px; padding: 0 8px; border: 0; border-radius: 0;
-  background: transparent; color: var(--ink); box-shadow: none; font-size: 12px;
+  min-height: 30px; height: 30px; padding: 0 8px; border: 0; border-radius: 0;
+  background: transparent; color: var(--ink); box-shadow: none; font-size: 13px;
 }
 :root[data-classic='ide'] #app :is(.phone-btn, .update-badge, .music-toggle, .stepping-btn, .views .btn):hover:not([disabled]) { background: var(--hover); box-shadow: none; }
 :root[data-classic='ide'] #app .views .btn.primary { background: var(--ide-select); }
-:root[data-classic='ide'] #app :is(.phone-btn, .update-badge, .music-toggle) { bottom: 0; width: 32px; padding: 0; }
+:root[data-classic='ide'] #app :is(.phone-btn, .update-badge, .music-toggle) { bottom: 0; width: 38px; padding: 0; }
 :root[data-classic='ide'] #app .phone-btn { left: 0; }
-:root[data-classic='ide'] #app .update-badge { left: 32px; }
-:root[data-classic='ide'] #app .stepping-btn { bottom: 0; left: 32px; min-width: 32px; }
-:root[data-classic='ide'] #app:has(#updateBadge:not([hidden])) .stepping-btn { left: 64px; }
+:root[data-classic='ide'] #app .update-badge { left: 38px; }
+:root[data-classic='ide'] #app .stepping-btn { bottom: 0; left: 38px; min-width: 38px; }
+:root[data-classic='ide'] #app:has(#updateBadge:not([hidden])) .stepping-btn { left: 76px; }
 :root[data-classic='ide'] #app .stepping-btn:not(.primary) { padding: 0; }
 :root[data-classic='ide'] #app .stepping-btn.primary { background: var(--ide-select); }
-:root[data-classic='ide'] #app .stepping-btn svg { width: 14px; height: 14px; }
+:root[data-classic='ide'] #app .stepping-btn svg { width: 16px; height: 16px; }
 :root[data-classic='ide'] #app .stepping-btn:not(.primary) svg { color: inherit; opacity: 0.7; }
 :root[data-classic='ide'] #app .music-toggle { right: 0; }
-:root[data-classic='ide'] #app .viewbar { right: 32px; bottom: 0; gap: 0; }
+:root[data-classic='ide'] #app .viewbar { right: 38px; bottom: 0; gap: 0; }
 :root[data-classic='ide'] #app .views { gap: 0; }
-:root[data-classic='ide'] #app :is(.phone-btn svg, .update-badge svg, .music-toggle .btn-icon) { width: 14px; height: 14px; }
+:root[data-classic='ide'] #app :is(.phone-btn svg, .update-badge svg, .music-toggle .btn-icon) { width: 16px; height: 16px; }
 :root[data-classic='ide'] #app .phone-btn:has(.phone-dot.off) svg { color: inherit; opacity: 0.7; }
-:root[data-classic='ide'] #app .phone-dot { top: 4px; right: 6px; width: 6px; height: 6px; border: 0; }
+:root[data-classic='ide'] #app .phone-dot { top: 5px; right: 8px; width: 6px; height: 6px; border: 0; }
 
 /* Narrow, the panes still butt together: the chat edge to edge. */
 @media (max-width: 760px) {
