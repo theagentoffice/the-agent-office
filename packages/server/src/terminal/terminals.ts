@@ -22,8 +22,8 @@ export type SpawnPty = (file: string, args: string[], opts: { cwd: string; cols:
 export interface TerminalDeps {
   /** The worker's own folder, or null when it has none (Pam, a notes-folder job) or is not in the office. */
   dir: (agentId: string) => string | null;
-  /** node-pty's spawn unless a test passes its own. */
-  spawn?: SpawnPty;
+  /** node-pty's spawn unless a test passes its own, or a promise of one, loading as node-pty does. */
+  spawn?: SpawnPty | Promise<SpawnPty>;
 }
 
 /** One window's hold on a worker's shell. */
@@ -51,12 +51,14 @@ export class NoTerminalError extends Error {}
  */
 export class Terminals {
   private shells = new Map<string, Shell>();
+  /** Shells still starting, so a second window that connects meanwhile joins the same one rather than starting another. */
+  private starting = new Map<string, Promise<Shell>>();
 
   constructor(private deps: TerminalDeps) {}
 
   /** Joins the worker's shell, starting one first when it has none, and sends `listener` what it kept and everything after. */
   async attach(agentId: string, listener: (frame: TerminalFrame) => void): Promise<TerminalLink> {
-    const shell = this.shells.get(agentId) ?? (await this.start(agentId));
+    const shell = this.shells.get(agentId) ?? (await this.startOnce(agentId));
     if (shell.kept) listener({ type: 'output', data: shell.kept });
     shell.listeners.add(listener);
     return {
@@ -87,10 +89,20 @@ export class Terminals {
     for (const id of [...this.shells.keys()]) this.end(id);
   }
 
+  private startOnce(agentId: string): Promise<Shell> {
+    let starting = this.starting.get(agentId);
+    if (!starting) {
+      starting = this.start(agentId).finally(() => this.starting.delete(agentId));
+      this.starting.set(agentId, starting);
+    }
+    return starting;
+  }
+
   private async start(agentId: string): Promise<Shell> {
+    const spawn = await (this.deps.spawn ?? nodePty());
+    // Asked after node-pty loads, so a worker who left meanwhile gets no shell nobody would end.
     const cwd = this.deps.dir(agentId);
     if (!cwd) throw new NoTerminalError('This worker has no folder of its own to open a terminal in.');
-    const spawn = this.deps.spawn ?? (await nodePty());
     const { file, args } = loginShell();
     const pty = spawn(file, args, { cwd, cols: 80, rows: 24, env: shellEnv() });
     const shell: Shell = { pty, name: basename(file).replace(/\.exe$/i, ''), kept: '', listeners: new Set() };
@@ -114,10 +126,14 @@ function loginShell(): { file: string; args: string[] } {
   return { file: process.env.SHELL || userInfo().shell || '/bin/zsh', args: ['-l'] };
 }
 
-/** The office's environment, less the switch the desktop app runs the office with, which would make Electron apps started from the shell run as Node. */
+/**
+ * The office's environment, less its own settings (AGENT_OFFICE_*), which are
+ * nothing to the person's commands, and the switch the desktop app runs the
+ * office with, which would make Electron apps started from the shell run as Node.
+ */
 function shellEnv(): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'ELECTRON_RUN_AS_NODE') env[k] = v;
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== 'ELECTRON_RUN_AS_NODE' && !k.startsWith('AGENT_OFFICE_')) env[k] = v;
   return { ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
 }
 

@@ -17,6 +17,7 @@ class FakePty implements Pty {
   written: string[] = [];
   sizes: Array<[number, number]> = [];
   killed = false;
+  env: Record<string, string> = {};
   private data = new Set<(d: string) => void>();
   private exit = new Set<(e: { exitCode: number }) => void>();
   constructor(readonly cwd: string) {}
@@ -48,6 +49,7 @@ function fakes() {
   const started: FakePty[] = [];
   const spawn: SpawnPty = (_file, _args, opts) => {
     const pty = new FakePty(opts.cwd);
+    pty.env = opts.env;
     started.push(pty);
     return pty;
   };
@@ -71,6 +73,47 @@ describe('Terminals', () => {
     started[0]!.print('hello');
     assert.deepEqual(a, [{ type: 'output', data: 'hello' }]);
     assert.deepEqual(b, [{ type: 'output', data: 'hello' }]);
+  });
+
+  it('starts one shell when two windows connect while node-pty is still loading, and ends it when asked', async () => {
+    const { started, spawn } = fakes();
+    const loading = new Promise<SpawnPty>((resolve) => setTimeout(resolve, 20, spawn));
+    const terminals = new Terminals({ dir: () => '/work', spawn: loading });
+    await Promise.all([terminals.attach('ada', () => {}), terminals.attach('ada', () => {})]);
+    assert.equal(started.length, 1);
+    assert.equal(terminals.end('ada'), true);
+    assert.equal(started[0]!.killed, true);
+  });
+
+  it('starts no shell for a worker who leaves while node-pty is still loading', async () => {
+    const { started, spawn } = fakes();
+    let here = true;
+    const loading = new Promise<SpawnPty>((resolve) => setTimeout(resolve, 20, spawn));
+    const terminals = new Terminals({ dir: () => (here ? '/work' : null), spawn: loading });
+    const attaching = terminals.attach('ada', () => {});
+    here = false;
+    await assert.rejects(attaching, NoTerminalError);
+    assert.equal(started.length, 0);
+  });
+
+  it("keeps the office's own settings out of the shell's environment", async () => {
+    const { started, spawn } = fakes();
+    const was = { home: process.env.AGENT_OFFICE_HOME, electron: process.env.ELECTRON_RUN_AS_NODE };
+    process.env.AGENT_OFFICE_HOME = '/office';
+    process.env.ELECTRON_RUN_AS_NODE = '1';
+    try {
+      await new Terminals({ dir: () => '/work', spawn }).attach('ada', () => {});
+    } finally {
+      if (was.home === undefined) delete process.env.AGENT_OFFICE_HOME;
+      else process.env.AGENT_OFFICE_HOME = was.home;
+      if (was.electron === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+      else process.env.ELECTRON_RUN_AS_NODE = was.electron;
+    }
+    const env = started[0]!.env;
+    assert.equal(env.AGENT_OFFICE_HOME, undefined);
+    assert.equal(env.ELECTRON_RUN_AS_NODE, undefined);
+    assert.equal(env.PATH, process.env.PATH);
+    assert.equal(env.TERM, 'xterm-256color');
   });
 
   it('refuses a worker with no folder of its own', async () => {
