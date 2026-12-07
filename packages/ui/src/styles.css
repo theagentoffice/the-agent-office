@@ -2091,9 +2091,11 @@ input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; a
 .home-tick {
   flex: none; width: 18px; height: 18px; display: grid; place-items: center;
   border: 2px solid var(--line); border-radius: 5px; color: var(--green);
+  padding: 0; background: none; cursor: pointer;
 }
+.home-tick:hover { border-color: var(--muted); }
 .home-tick .text-icon { width: 14px; height: 14px; margin: 0; }
-.home-item.done .home-tick { border-color: var(--green); }
+.home-item.done .home-tick, .home-item.done .home-tick:hover { border-color: var(--green); }
 .home-label { flex: 1; min-width: 0; font-size: 14px; line-height: 1.35; }
 .home-item.done .home-label { color: var(--muted); }
 .home-show { min-height: 28px; }
@@ -2123,8 +2125,6 @@ input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; a
 .home-fold-words span { font-size: 13px; color: var(--muted); }
 .home-fold-go { flex: none; width: 18px; height: 18px; margin: 0; color: var(--muted); }
 .home-fold:hover .home-fold-go { color: var(--ink); }
-.home-all-done { margin: 0; display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); }
-.home-all-done .text-icon { color: var(--green); }
 /* The moment the last item ticks, before it folds to the line above. */
 .home-well-done {
   display: flex; align-items: center; gap: 10px; padding: 12px 14px;
@@ -4538,7 +4538,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 }
 :root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #classicEmpty) { right: 0; }
 :root[data-classic='ide'] .classic-empty { border: 0; border-radius: 0; font-size: 13px; }
-:root[data-classic='ide'] .classic-empty :is(.home-head, .home-label, .home-all-done) { font-size: 13px; }
+:root[data-classic='ide'] .classic-empty :is(.home-head, .home-label) { font-size: 13px; }
 :root[data-classic='ide'] .home-fold { padding: 8px 12px; border-radius: 3px; }
 :root[data-classic='ide'] .home-fold-mark { width: 24px; height: 24px; border-radius: 2px; }
 :root[data-classic='ide'] .home-fold-mark .text-icon { width: 14px; height: 14px; }
