@@ -82,8 +82,7 @@ async function chatWith(page: Page, name: string): Promise<void> {
 }
 
 async function switchTo(page: Page, space: string): Promise<void> {
-  await page.locator('#spaces .space-trigger').click();
-  await page.getByRole('menuitemradio', { name: new RegExp(`^${space}`) }).click();
+  await page.locator('#spaces').getByRole('tab', { name: new RegExp(`^${space}`) }).click();
 }
 
 // 9d7d5896 (ASK-119), "Spaces: reopen the chat that was open when switching back": "The chat open in the space left is

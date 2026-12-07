@@ -162,7 +162,7 @@ export function mountHome(store: Store): void {
         return;
       }
       case 'space':
-        // spaces.ts opens its list on the box that names the new space.
+        // spaces.ts turns its + tab into the box that names the new space.
         window.dispatchEvent(new CustomEvent(ADD_SPACE));
         return;
       case 'answer':

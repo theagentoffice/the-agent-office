@@ -104,11 +104,36 @@ test.describe('Workers panel by space', () => {
   });
 
   test('switching to another space lists that space\'s workers, with the helper under its worker', async ({ page }) => {
-    await page.locator('#spaces .space-trigger').click();
-    await page.getByRole('menuitemradio', { name: /^Reviews/ }).click();
+    await page.locator('#spaces').getByRole('tab', { name: /^Reviews/ }).click();
     await expect(page.locator('#workersSub')).toHaveText('3 workers');
     await expect(list(page).filter({ hasText: 'Ava' })).toHaveCount(0);
     await expect(list(page)).toContainText(['Pam', 'Ben', 'Hal']);
+  });
+
+  // spaces.ts deleteRefusal: "Why a space can't be deleted from its editor: someone is still in it."
+  test("a space's Delete is greyed out, saying why, while a worker is in it", async ({ page }) => {
+    const reviews = page.locator('#spaces').getByRole('tab', { name: /^Reviews:/ });
+    await reviews.hover();
+    await page.locator('#spaces').getByRole('button', { name: 'Edit Reviews' }).click();
+    const editor = page.getByRole('dialog', { name: 'Edit Reviews' });
+    await expect(editor.getByRole('button', { name: 'Delete Reviews' })).toBeDisabled();
+    await expect(editor).toContainText('Move or fire everyone in Reviews first.');
+  });
+
+  // spaces.ts: "A worker dropped on a tab moves there."
+  test("a worker's card dropped on another space's tab moves it there, and its own space's tab does not take it", async ({ page }) => {
+    const moves: unknown[] = [];
+    await page.route('**/api/agents/ava/move', async (route) => {
+      moves.push(route.request().postDataJSON());
+      await route.fulfill({ json: { id: 'ava', name: 'Ava' } });
+    });
+    await page.getByRole('radio', { name: 'Cards' }).click();
+    const card = page.locator('#cards .wcard', { hasText: 'Ava' });
+    await card.dragTo(page.locator('#spaces').getByRole('tab', { name: /^Default:/ }));
+    expect(moves).toEqual([]);
+    await card.dragTo(page.locator('#spaces').getByRole('tab', { name: /^Reviews:/ }));
+    await expect.poll(() => moves.length).toBe(1);
+    expect((moves[0] as { spaceId: string }).spaceId).toMatch(/^s-/);
   });
 
   test('a search looks through every space, and a row from another space says which', async ({ page }) => {

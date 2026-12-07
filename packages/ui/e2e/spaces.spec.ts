@@ -46,163 +46,261 @@ async function signedIn(page: Page): Promise<void> {
   await expect(page.locator('#signIn')).toBeHidden();
 }
 
-const pill = (page: Page) => page.locator('#spaces .space-trigger');
-const menu = (page: Page) => page.getByRole('menu', { name: 'Spaces' });
+const row = (page: Page) => page.locator('#spaces');
+// Folded into the overflow tab, a tab is hidden, and counted all the same.
+const tabs = (page: Page) => row(page).getByRole('tablist', { name: 'Spaces' }).getByRole('tab', { includeHidden: true });
+const current = (page: Page) => row(page).getByRole('tab', { selected: true });
+const tab = (page: Page, name: string) => row(page).getByRole('tab', { name: new RegExp(`^${name}:`) });
+const add = (page: Page) => row(page).getByRole('button', { name: 'Add a space' });
+const more = (page: Page) => row(page).locator('.space-more');
+const editor = (page: Page, name: string) => page.getByRole('dialog', { name: `Edit ${name}` });
+const mod = (page: Page) => page.evaluate(() => (/Mac|iPhone|iPad/.test(navigator.platform) ? 'Meta' : 'Control'));
 
-async function openList(page: Page): Promise<void> {
-  await pill(page).click();
-  await expect(menu(page)).toBeVisible();
+async function edit(page: Page, name: string): Promise<void> {
+  await tab(page, name).hover();
+  await row(page).getByRole('button', { name: `Edit ${name}` }).click();
+  await expect(editor(page, name)).toBeVisible();
 }
 
-test.describe('Spaces in the HUD', () => {
+/** Makes spaces through the API and waits for their tabs. */
+async function make(page: Page, ...names: string[]): Promise<void> {
+  for (const name of names) await call('POST', '/api/spaces', { name });
+  await expect(tabs(page)).toHaveCount(names.length + 1);
+}
+
+test.describe('Spaces as tabs', () => {
   test.beforeEach(async ({ page }) => {
     await signedIn(page);
   });
 
-  // spaces.ts: "a pill in the HUD, next to the level, for the space on screen, whose list switches between them".
-  test('a new office shows one pill, for the Default space, with no desks taken', async ({ page }) => {
-    await expect(pill(page)).toBeVisible();
-    await expect(pill(page).locator('.space-name')).toHaveText('Default');
-    // spaceSummary: "the desks taken"; Pam, who is in every space, takes none.
-    await expect(pill(page).locator('.space-count')).toHaveText('0');
-    await expect(pill(page)).toHaveAccessibleName('Space: Default, 0 at desks');
+  // spaces.ts: "a row of tabs under the HUD, one per space as in Chrome ... with a + tab last to add one".
+  test('a new office shows one tab, for the Default space with no desks taken, then +, and no list', async ({ page }) => {
+    await expect(tabs(page)).toHaveCount(1);
+    await expect(current(page)).toHaveAccessibleName('Default: 0 at desks');
+    await expect(current(page).locator('.space-name')).toHaveText('Default');
+    await expect(current(page).locator('.space-count')).toHaveText('0');
+    await expect(add(page)).toBeEnabled();
+    await expect(more(page)).toBeHidden();
+    await expect(page.getByRole('menu')).toHaveCount(0);
   });
 
-  // spaces.ts: "The pill: ... the arrow that opens the list"; "Add a space, after a divider at the end of the list".
-  test('the pill opens the list of spaces, Default checked and Add a space at the end, and Escape closes it', async ({ page }) => {
-    await expect(menu(page)).toHaveCount(0);
-    await openList(page);
-    const rows = menu(page).getByRole('menuitemradio');
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toHaveAccessibleName('Default: 0 at desks');
-    await expect(rows.first()).toHaveAttribute('aria-checked', 'true');
-    await expect(menu(page).getByRole('menuitem', { name: 'Add a space' })).toBeEnabled();
-    await page.keyboard.press('Escape');
-    await expect(menu(page)).toHaveCount(0);
+  test('with three spaces it shows three tabs and +, in their order, and no overflow', async ({ page }) => {
+    await make(page, 'Reviews', 'Docs');
+    await expect(tabs(page)).toHaveText([/Default/, /Reviews/, /Docs/]);
+    await expect(add(page)).toBeVisible();
+    await expect(more(page)).toBeHidden();
   });
 
-  test('hovering the pill opens the list, which stays open while the pointer is in it, and leaving closes it', async ({ page }) => {
-    await pill(page).hover();
-    await expect(menu(page)).toBeVisible();
-    await menu(page).getByRole('menuitemradio').first().hover();
-    await page.waitForTimeout(400);
-    await expect(menu(page)).toBeVisible();
-    await page.mouse.move(5, 400);
-    await expect(menu(page)).toHaveCount(0);
+  // spaces.ts: "A tab's pencil edits its space (name, skin and delete)".
+  test('a tab shows its pencil when pointed at, always on the current tab, and it opens the name, the skins and Delete', async ({ page }) => {
+    await make(page, 'Reviews');
+    const pencil = row(page).getByRole('button', { name: 'Edit Reviews' });
+    await page.mouse.move(5, 500);
+    await expect(row(page).getByRole('button', { name: 'Edit Default' })).toBeVisible();
+    await expect(pencil).toBeHidden();
+    await tab(page, 'Reviews').hover();
+    await expect(pencil).toBeVisible();
+    await pencil.click();
+    await expect(editor(page, 'Reviews').getByLabel('Rename Reviews')).toBeFocused();
+    await expect(editor(page, 'Reviews').getByRole('radiogroup', { name: 'Skin for Reviews' })).toBeVisible();
+    await expect(editor(page, 'Reviews').getByRole('button', { name: 'Delete Reviews' })).toBeEnabled();
   });
 
-  // protocol.ts / manager.ts: "Default is never deleted"; spaces.ts only draws Delete when the space is not the main one.
+  // protocol.ts / manager.ts: "Default is never deleted".
   test('Default can be edited but has no Delete', async ({ page }) => {
-    await openList(page);
-    await expect(menu(page).getByRole('button', { name: 'Edit Default' })).toBeVisible();
-    await expect(menu(page).getByRole('button', { name: 'Delete Default' })).toHaveCount(0);
+    await edit(page, 'Default');
+    await expect(editor(page, 'Default').getByRole('button', { name: /Delete/ })).toHaveCount(0);
   });
 
   // store.ts createSpace: "Adds a space after the others ... and switches to it."
-  test('adding a space by name puts it last in the list and shows it on screen', async ({ page }) => {
-    await openList(page);
-    await menu(page).getByRole('menuitem', { name: 'Add a space' }).click();
+  test('+ turns into a name box, and Enter adds the space as the last tab and shows it', async ({ page }) => {
+    await add(page).click();
     await page.getByLabel('Name the new space').fill('Reviews');
     await page.keyboard.press('Enter');
-    await expect(pill(page).locator('.space-name')).toHaveText('Reviews');
+    await expect(current(page).locator('.space-name')).toHaveText('Reviews');
+    await expect(tabs(page)).toHaveText([/Default/, /Reviews/]);
+    await expect(add(page)).toBeVisible();
     expect(await names()).toEqual(['Default', 'Reviews']);
-    await openList(page);
-    await expect(menu(page).getByRole('menuitemradio')).toHaveText([/Default/, /Reviews/]);
-    await expect(menu(page).getByRole('menuitemradio', { name: /^Reviews/ })).toHaveAttribute('aria-checked', 'true');
   });
 
-  // spaces.ts nameField: Escape "finish(false)" leaves nothing saved.
-  test('Escape in the new space box adds nothing', async ({ page }) => {
-    await openList(page);
-    await menu(page).getByRole('menuitem', { name: 'Add a space' }).click();
+  test('Escape, or an empty name, in the new space box adds nothing', async ({ page }) => {
+    await add(page).click();
+    await expect(page.getByLabel('Name the new space')).toBeFocused();
     await page.getByLabel('Name the new space').fill('Nope');
     await page.keyboard.press('Escape');
+    await expect(add(page)).toBeVisible();
+    await add(page).click();
+    await expect(page.getByLabel('Name the new space')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(add(page)).toBeVisible();
     expect(await names()).toEqual(['Default']);
+    await expect(tabs(page)).toHaveCount(1);
   });
 
-  // spaces.ts: spaces "edits (name and skin)".
-  test('Edit renames a space, and the pill and the list show the new name', async ({ page }) => {
-    await call('POST', '/api/spaces', { name: 'Reviews' });
-    await expect(pill(page).locator('.space-name')).toHaveText('Default');
-    await openList(page);
-    await menu(page).getByRole('menuitemradio', { name: /^Reviews/ }).click();
-    await expect(pill(page).locator('.space-name')).toHaveText('Reviews');
-    await openList(page);
-    await menu(page).getByRole('button', { name: 'Edit Reviews' }).click();
+  // SPACE_NAME_MAX = 30; a tab shows 18 characters and the whole name in its tooltip.
+  test('a 30-character name is saved, a 31st cannot be typed, and the tab cuts it with "…" with the whole name in its tooltip', async ({ page }) => {
+    const name = 'Platform reliability and docs!';
+    expect(name).toHaveLength(30);
+    await add(page).click();
+    await page.getByLabel('Name the new space').pressSequentially(`${name}X`);
+    await expect(page.getByLabel('Name the new space')).toHaveValue(name);
+    await page.keyboard.press('Enter');
+    await expect(current(page).locator('.space-name')).toHaveText('Platform reliabil…');
+    // tooltip.ts lifts the title into its own bubble while the tab is pointed at.
+    await current(page).hover();
+    await expect(page.locator('#appTooltip')).toHaveText(new RegExp(`^${name} \\(`));
+    expect(await names()).toEqual(['Default', name]);
+  });
+
+  test('the editor renames a space, and so does a double click on its tab', async ({ page }) => {
+    await make(page, 'Reviews');
+    await edit(page, 'Reviews');
     await page.getByLabel('Rename Reviews').fill('Reviewing');
     await page.keyboard.press('Enter');
-    await expect(pill(page).locator('.space-name')).toHaveText('Reviewing');
-    expect(await names()).toEqual(['Default', 'Reviewing']);
+    await expect(tab(page, 'Reviewing')).toBeVisible();
+    await tab(page, 'Reviewing').dblclick();
+    await page.getByLabel('Rename Reviewing').fill('Docs');
+    await page.keyboard.press('Enter');
+    await expect(tab(page, 'Docs')).toBeVisible();
+    expect(await names()).toEqual(['Default', 'Docs']);
   });
 
-  // spaces.ts: spaces "adds, edits (name and skin), deletes"; manager.ts deleteSpace: "Deletes an empty space."
-  test('Delete removes an empty space, and the screen falls back to the first space', async ({ page }) => {
-    await call('POST', '/api/spaces', { name: 'Reviews' });
-    await openList(page);
-    await menu(page).getByRole('menuitemradio', { name: /^Reviews/ }).click();
-    await expect(pill(page).locator('.space-name')).toHaveText('Reviews');
-    await openList(page);
-    await menu(page).getByRole('button', { name: 'Delete Reviews' }).click();
+  // spaces.ts deleteStep: 'Delete at the foot of a space's editor, then "Delete name?" to be sure'.
+  test('Delete asks to be sure: Cancel keeps the space, Delete removes it and the screen falls back to the first space', async ({ page }) => {
+    await make(page, 'Reviews');
+    await tab(page, 'Reviews').click();
+    await expect(current(page).locator('.space-name')).toHaveText('Reviews');
+    await edit(page, 'Reviews');
+    await editor(page, 'Reviews').getByRole('button', { name: 'Delete Reviews' }).click();
+    await expect(editor(page, 'Reviews')).toContainText('Delete Reviews?');
+    await editor(page, 'Reviews').getByRole('button', { name: 'Cancel' }).click();
+    await expect(editor(page, 'Reviews').getByRole('button', { name: 'Delete Reviews' })).toBeFocused();
+    expect(await names()).toEqual(['Default', 'Reviews']);
+    await editor(page, 'Reviews').getByRole('button', { name: 'Delete Reviews' }).click();
+    await editor(page, 'Reviews').getByRole('button', { name: 'Delete', exact: true }).click();
     // store.ts setSpaces: "a deleted space on screen gives way to the first".
-    await expect(pill(page).locator('.space-name')).toHaveText('Default');
+    await expect(current(page).locator('.space-name')).toHaveText('Default');
+    await expect(tabs(page)).toHaveCount(1);
     expect(await names()).toEqual(['Default']);
   });
 
-  // spaces.ts: "whose list switches between them".
-  test('clicking a space in the list switches to it and closes the list', async ({ page }) => {
-    await call('POST', '/api/spaces', { name: 'Reviews' });
-    await openList(page);
-    await menu(page).getByRole('menuitemradio', { name: /^Reviews/ }).click();
-    await expect(menu(page)).toHaveCount(0);
-    await expect(pill(page).locator('.space-name')).toHaveText('Reviews');
+  test('clicking a tab switches to it', async ({ page }) => {
+    await make(page, 'Reviews');
+    await tab(page, 'Reviews').click();
+    await expect(current(page).locator('.space-name')).toHaveText('Reviews');
+    await expect(tab(page, 'Default')).toHaveAttribute('aria-selected', 'false');
   });
 
-  // shortcuts.ts: "Cmd + 1–9: Switch to that space. Shows the space at that place in the strip over the office."
-  test('Cmd+1–9 shows the space at that place in the strip, and a number past the last does nothing', async ({ page }) => {
-    await call('POST', '/api/spaces', { name: 'Reviews' });
-    await call('POST', '/api/spaces', { name: 'Docs' });
-    await expect(page.getByRole('button', { name: 'Workers', exact: true })).toBeVisible();
+  // shortcuts.ts: "Cmd + 1–9: Switch to that space. Shows the space at that place in the tabs."
+  test('Cmd+1–9 shows the space at that place in the tabs, and a number past the last does nothing', async ({ page }) => {
+    await make(page, 'Reviews', 'Docs');
+    const key = await mod(page);
     await expect(async () => {
-      await page.locator('body').click({ position: { x: 5, y: 5 } });
-      await page.keyboard.press(`${(await page.evaluate(() => (/Mac|iPhone|iPad/.test(navigator.platform) ? 'Meta' : 'Control')))}+Digit3`);
-      await expect(pill(page).locator('.space-name')).toHaveText('Docs', { timeout: 500 });
+      await page.locator('body').click({ position: { x: 5, y: 500 } });
+      await page.keyboard.press(`${key}+Digit3`);
+      await expect(current(page).locator('.space-name')).toHaveText('Docs', { timeout: 500 });
     }).toPass();
-    const mod = await page.evaluate(() => (/Mac|iPhone|iPad/.test(navigator.platform) ? 'Meta' : 'Control'));
-    await page.keyboard.press(`${mod}+Digit2`);
-    await expect(pill(page).locator('.space-name')).toHaveText('Reviews');
-    await page.keyboard.press(`${mod}+Digit1`);
-    await expect(pill(page).locator('.space-name')).toHaveText('Default');
-    await page.keyboard.press(`${mod}+Digit9`);
-    await expect(pill(page).locator('.space-name')).toHaveText('Default');
+    await page.keyboard.press(`${key}+Digit2`);
+    await expect(current(page).locator('.space-name')).toHaveText('Reviews');
+    await page.keyboard.press(`${key}+Digit1`);
+    await expect(current(page).locator('.space-name')).toHaveText('Default');
+    await page.keyboard.press(`${key}+Digit9`);
+    await expect(current(page).locator('.space-name')).toHaveText('Default');
   });
 
   // shortcuts.ts: "Next space: Switches to the space after this one, from the last back round to the first."
-  test('Next space and Previous space step through the strip and wrap round the ends', async ({ page }) => {
-    await call('POST', '/api/spaces', { name: 'Reviews' });
-    await expect(page.getByRole('button', { name: 'Workers', exact: true })).toBeVisible();
-    const mod = await page.evaluate(() => (/Mac|iPhone|iPad/.test(navigator.platform) ? 'Meta' : 'Control'));
+  test('Next space and Previous space step through the tabs and wrap round the ends', async ({ page }) => {
+    await make(page, 'Reviews');
+    const key = await mod(page);
     await expect(async () => {
-      await page.locator('body').click({ position: { x: 5, y: 5 } });
-      await page.keyboard.press(`${mod}+ArrowRight`);
-      await expect(pill(page).locator('.space-name')).toHaveText('Reviews', { timeout: 500 });
+      await page.locator('body').click({ position: { x: 5, y: 500 } });
+      await page.keyboard.press(`${key}+ArrowRight`);
+      await expect(current(page).locator('.space-name')).toHaveText('Reviews', { timeout: 500 });
     }).toPass();
-    await page.keyboard.press(`${mod}+ArrowRight`);
-    await expect(pill(page).locator('.space-name')).toHaveText('Default');
-    await page.keyboard.press(`${mod}+ArrowLeft`);
-    await expect(pill(page).locator('.space-name')).toHaveText('Reviews');
+    await page.keyboard.press(`${key}+ArrowRight`);
+    await expect(current(page).locator('.space-name')).toHaveText('Default');
+    await page.keyboard.press(`${key}+ArrowLeft`);
+    await expect(current(page).locator('.space-name')).toHaveText('Reviews');
   });
 
-  // spaces.ts: "An office has at most 9 spaces." is the title of Add a space once the ninth exists.
-  test('Add a space is disabled with "An office has at most 9 spaces." once there are nine', async ({ page }) => {
+  test('← and → move between the tabs, the overflow tab and +, and Enter switches', async ({ page }) => {
+    await make(page, 'Reviews');
+    await tab(page, 'Default').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(tab(page, 'Reviews')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(add(page)).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(tab(page, 'Default')).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await expect(add(page)).toBeFocused();
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Enter');
+    await expect(current(page).locator('.space-name')).toHaveText('Reviews');
+    // Tab reaches the pencil after its tab.
+    await page.keyboard.press('Tab');
+    await expect(row(page).getByRole('button', { name: 'Edit Reviews' })).toBeFocused();
+  });
+
+  // spaces.ts moveSpace, with the order route: "Puts the spaces in a new order".
+  test('Cmd+Shift+← / → moves a focused tab, the office keeps the order, and Cmd+1–9 follows it', async ({ page }) => {
+    await make(page, 'Reviews', 'Docs');
+    const key = await mod(page);
+    await tab(page, 'Docs').focus();
+    await page.keyboard.press(`${key}+Shift+ArrowLeft`);
+    await expect(tabs(page)).toHaveText([/Default/, /Docs/, /Reviews/]);
+    await expect(tab(page, 'Docs')).toBeFocused();
+    await page.keyboard.press(`${key}+Shift+ArrowLeft`);
+    await expect(tabs(page)).toHaveText([/Docs/, /Default/, /Reviews/]);
+    await expect.poll(names).toEqual(['Docs', 'Default', 'Reviews']);
+    await page.locator('body').click({ position: { x: 5, y: 500 } });
+    await page.keyboard.press(`${key}+Digit1`);
+    await expect(current(page).locator('.space-name')).toHaveText('Docs');
+  });
+
+  test('a tab dragged onto another moves there', async ({ page }) => {
+    await make(page, 'Reviews', 'Docs');
+    const wrap = (name: string) => row(page).locator('.space-tab-wrap', { has: page.getByRole('tab', { name: new RegExp(`^${name}:`) }) });
+    await wrap('Docs').dragTo(wrap('Default'), { targetPosition: { x: 4, y: 10 } });
+    await expect(tabs(page)).toHaveText([/Docs/, /Default/, /Reviews/]);
+    await expect.poll(names).toEqual(['Docs', 'Default', 'Reviews']);
+  });
+
+  // spaces.ts layout(): "folding the last ones into the overflow tab, never the current one".
+  test('narrowed, the last tabs fold into one "+N" tab with the rest in its list, the current tab and + still showing; widened, they come back', async ({ page }) => {
+    await make(page, 'Reviews', 'Docs', 'Billing', 'Platform', 'Support', 'Research');
+    // Wide enough for every tab, beside the level and the HUD's buttons.
+    await page.setViewportSize({ width: 2000, height: 1000 });
+    await tab(page, 'Research').click();
+    await page.setViewportSize({ width: 560, height: 900 });
+    await expect(more(page)).toBeVisible();
+    await expect(current(page).locator('.space-name')).toHaveText('Research');
+    await expect(current(page)).toBeVisible();
+    await expect(add(page)).toBeVisible();
+    const shown = await tabs(page).filter({ visible: true }).count();
+    await expect(more(page)).toHaveText(`+${7 - shown}`);
+    await more(page).click();
+    const list = page.getByRole('menu', { name: 'More spaces' });
+    await expect(list.getByRole('menuitemradio')).toHaveCount(7 - shown);
+    // The first ones show, so Reviews is a tab and Support, the second last, is in the list.
+    await expect(tab(page, 'Reviews')).toBeVisible();
+    await list.getByRole('menuitemradio', { name: /^Support/ }).click();
+    await expect(current(page).locator('.space-name')).toHaveText('Support');
+    await expect(current(page)).toBeVisible();
+    await page.setViewportSize({ width: 2000, height: 1000 });
+    await expect(more(page)).toBeHidden();
+    await expect(tabs(page).filter({ visible: true })).toHaveCount(7);
+  });
+
+  // spaces.ts: "An office has at most 9 spaces." is the title of + once the ninth exists.
+  test('+ is disabled with "An office has at most 9 spaces." once there are nine', async ({ page }) => {
     for (let i = 2; i <= 9; i++) await call('POST', '/api/spaces', { name: `Space ${i}` });
     await expect.poll(async () => (await spaces()).length).toBe(9);
     await page.reload();
     await expect(page.locator('#signIn')).toBeHidden();
-    await openList(page);
-    await expect(menu(page).getByRole('menuitemradio')).toHaveCount(9);
-    const add = menu(page).getByRole('menuitem', { name: 'Add a space' });
-    await expect(add).toBeDisabled();
-    await expect(add).toHaveAttribute('title', 'An office has at most 9 spaces.');
+    await expect(tabs(page)).toHaveCount(9);
+    await expect(add(page)).toBeDisabled();
+    await expect(add(page)).toHaveAttribute('title', 'An office has at most 9 spaces.');
   });
 });
 

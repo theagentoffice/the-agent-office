@@ -566,7 +566,7 @@ export function mountOffice(store: Store): void {
       e.stopPropagation();
       store.selectAgent(agent.id);
     });
-    // Dropped on a space's pill, the worker moves there; sync says when there is another space to drop it on.
+    // Dropped on a space's tab, the worker moves there; sync says when there is another space to drop it on.
     el.addEventListener('dragstart', (e) => {
       const now = store.state.agents.find((a) => a.id === agent.id);
       if (now) dragWorker(e, now, store.state.agents);
@@ -831,7 +831,7 @@ export function mountOffice(store: Store): void {
       if (w.status === 'done') celebrate(w);
     }
 
-    // A worker's bubble can be dragged on to another space's pill once there is one.
+    // A worker's bubble can be dragged on to another space's tab once there is one.
     const spaced = store.state.spaces.length > 1;
     for (const w of workers.values()) w.el.draggable = spaced && !w.builtInPam && !w.parentId && !w.leaving;
   }

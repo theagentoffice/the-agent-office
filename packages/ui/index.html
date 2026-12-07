@@ -48,6 +48,8 @@
         <div class="panel-resize" id="homeResize" role="separator" aria-orientation="vertical" aria-label="Resize Home" title="Drag to resize, double-click to reset" tabindex="0"></div>
         <div class="classic-empty-body" id="classicEmptyBody"></div>
       </section>
+      <!-- The window's bottom bar, under its row of buttons: over the room and the cards, under the panels, which stop above it. -->
+      <div class="footbar" aria-hidden="true"></div>
       <div class="viewbar">
         <div class="views" id="views" role="radiogroup" aria-label="View"></div>
         <div class="turn" role="group" aria-label="Turn the view" data-tip-align="end">
@@ -79,9 +81,9 @@
           <img class="brand-logo" src="logo.svg" alt="" width="22" height="22" />
           <h1>The Agent Office</h1>
         </div>
+        <!-- Spaces (ui/spaces.ts): a tab per space, left of the level, taking the room the rest leaves. -->
+        <nav class="spaces" id="spaces" aria-label="Spaces"></nav>
         <div class="stats">
-          <!-- Spaces (ui/spaces.ts): the space on screen, its list under it. -->
-          <nav class="spaces" id="spaces" aria-label="Spaces"></nav>
           <button class="chip xp" id="rankChip" type="button" title="Progress, ranks and leaderboard">
             <span id="sBadge" class="badge-slot"></span>
             <b id="sLevel">Lv 1</b>
