@@ -11,6 +11,16 @@
 
 You're the manager; your agents do the work. Pull in your tickets, put a worker on each one, and watch them work side by side. Each worker is a coding agent you already use, at its own desk, in its own git worktree, on its own branch. When one needs you, a hand goes up.
 
+<p align="center">
+  <img src=".github/assets/office.webp" width="900" alt="The office: workers at desks, each on a ticket, with bubbles like Working, In review and Needs you. One asks to run npm install date-fns.">
+  <br><em>The office: every worker at a desk, on its own ticket.</em>
+</p>
+
+<p align="center">
+  <img src=".github/assets/classic.webp" width="900" alt="Classic: a list of workers with their tickets and status on the left, and one worker's chat on the right, asking to approve npm install date-fns.">
+  <br><em>Classic: a plainer, IDE-style view of the same office, with the workers on one side and the chat on the other.</em>
+</p>
+
 ## Features
 
 - **Many agents in parallel.** One worker per ticket, each in its own worktree, so nobody works in your checkout. Ticket in, PR out.
