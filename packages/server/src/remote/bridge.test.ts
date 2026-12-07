@@ -408,7 +408,10 @@ describe('pictures', () => {
 describe('Watch PR', () => {
   it("offers the switch on a worker with a PR of its own, with how the checks are going", async () => {
     const { phone, ada } = await office();
-    Object.assign(ada, { prUrl: 'https://github.com/acme/app/pull/12', branch: 'fix-login', reviewingId: null });
+    Object.assign(ada, { prUrl: 'https://github.com/acme/app/pull/12', branch: 'fix-login', reviewingId: null, prOwned: false });
+    const unchecked = (await phone.answer(await phone.request('worker.messages', { id: 'a-ada' }))).result.worker.prWatch;
+    assert.equal(unchecked, null);
+    ada.prOwned = true;
     const off = (await phone.answer(await phone.request('worker.messages', { id: 'a-ada' }))).result.worker.prWatch;
     assert.deepEqual(off, { on: false, line: null });
     ada.prWatch = { on: true, checking: true, lastCheckedAt: null, lastResult: null, unsent: null };

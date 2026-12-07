@@ -1039,6 +1039,18 @@ export class AgentManager {
     }
     const { record } = l;
     if (on && !ownsPr(record)) throw new HireError(`${record.name} has no PR of their own to watch.`);
+    // A PR linked in a reply may be someone else's: refused here rather than
+    // turned on and dropped by its first poll.
+    if (on && !record.prOwned) {
+      const prUrl = record.prUrl!;
+      const head = (await this.prWatcher?.headBranch(prUrl)) ?? null;
+      if (this.live.get(agentId) !== l) throw this.notSeated(agentId);
+      this.refuseIfClosing(l);
+      if (record.prUrl !== prUrl) throw new HireError(`${record.name}'s PR changed while it was being checked. Try again.`);
+      if (head === null) throw new HireError(`GitHub couldn't say whose branch ${prName(prUrl)} is on yet. Try again in a moment.`);
+      if (head !== record.branch) throw new HireError(`${prName(prUrl)} isn't on ${record.name}'s branch, so it can't be watched.`);
+      this.setPrOwned(l, true);
+    }
     // One watch per PR, so findings go to one worker. Another worker's stays theirs.
     const holder = on && record.prUrl ? this.prWatcher?.watcherOf(record.prUrl) : null;
     if (holder && holder !== record.id) {

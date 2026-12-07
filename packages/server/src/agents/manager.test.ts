@@ -4293,14 +4293,13 @@ describe('PR watcher integration', () => {
     await new Promise((r) => setImmediate(r));
   }
 
-  /** Ada at a desk on fix-x with PR 3 open, GitHub answering with `api`, and what she is told. */
-  async function adaWithPr(api: ReturnType<typeof githubWithPr> = githubWithPr(3, 'fix-x')) {
+  /** Ada at a desk on fix-x with PR 3 open (checked as hers unless `prOwned` is false), GitHub answering with `api`, and what she is told. */
+  async function adaWithPr(api: ReturnType<typeof githubWithPr> = githubWithPr(3, 'fix-x'), prOwned = true) {
     const { manager, runner, id, view } = office();
     await runner.start();
     const live = manager['live'].get(id)!;
-    live.record.branch = 'fix-x';
-    live.record.prUrl = PR3;
-    manager['repos'].updateAgent(id, { branch: 'fix-x', prUrl: PR3 });
+    Object.assign(live.record, { branch: 'fix-x', prUrl: PR3, prOwned });
+    manager['repos'].updateAgent(id, { branch: 'fix-x', prUrl: PR3, prOwned });
     manager.initPrWatcher(api);
     const toasts: string[] = [];
     const watches: Array<NonNullable<Agent['prWatch']>> = [];
@@ -4415,15 +4414,41 @@ describe('PR watcher integration', () => {
     }
   });
 
-  it('turns watching off when the PR turns out to be on another branch', async () => {
-    const { manager, runner, id, view, toasts } = await adaWithPr(githubWithPr(3, 'toms-branch'));
+  it('refuses to watch a PR on another branch, rather than turning it on and then off', async () => {
+    const { manager, runner, id, view, watches } = await adaWithPr(githubWithPr(3, 'toms-branch'), false);
     try {
-      await manager.setPrWatch(id, true);
+      await assert.rejects(() => manager.setPrWatch(id, true), { message: "PR #3 isn't on Ada's branch, so it can't be watched." });
       await new Promise((r) => setImmediate(r));
-      assert.equal(view().prWatch?.on, false);
+      assert.equal(view().prWatch?.on ?? false, false);
+      assert.equal(watches.some((w) => w.on), false);
+      assert.equal(view().prOwned, false);
+      assert.equal(manager['repos'].getAgent(id)?.prWatch?.on ?? false, false);
       assert.deepEqual(manager['prWatcher']!.watchedPrs, []);
       assert.deepEqual(runner.prompts, []);
-      assert.deepEqual(toasts, ["PR #3 isn't on Ada's branch, so it isn't watched."]);
+    } finally {
+      manager.stopPrWatcher();
+    }
+  });
+
+  it("checks a PR not yet confirmed as the worker's before watching it, and records it as theirs", async () => {
+    const { manager, id, view } = await adaWithPr(githubWithPr(3, 'fix-x'), false);
+    try {
+      await manager.setPrWatch(id, true);
+      assert.equal(view().prOwned, true);
+      assert.equal(manager['repos'].getAgent(id)?.prOwned, true);
+      assert.equal(view().prWatch?.on, true);
+      assert.deepEqual(manager['prWatcher']!.watchedPrs, [PR3]);
+    } finally {
+      manager.stopPrWatcher();
+    }
+  });
+
+  it("refuses to watch an unconfirmed PR while GitHub can't say whose branch it is on", async () => {
+    const { manager, id, view } = await adaWithPr({ fetch: async () => null, patch: async <T>() => ({}) as T }, false);
+    try {
+      await assert.rejects(() => manager.setPrWatch(id, true), /GitHub couldn't say whose branch PR #3 is on yet/);
+      assert.equal(view().prWatch?.on ?? false, false);
+      assert.deepEqual(manager['prWatcher']!.watchedPrs, []);
     } finally {
       manager.stopPrWatcher();
     }
@@ -4615,8 +4640,8 @@ describe('PR watcher integration', () => {
   it("turns a following worker's switch off when its new PR is another worker's watch", async () => {
     const { manager, workers } = office(['Ada', 'Bo']);
     const [ada, bo] = workers as [(typeof workers)[0], (typeof workers)[0]];
-    Object.assign(manager['live'].get(ada.id)!.record, { prUrl: PR3, branch: 'fix-x' });
-    Object.assign(manager['live'].get(bo.id)!.record, { prUrl: 'https://github.com/acme/app/pull/8', branch: 'fix-y' });
+    Object.assign(manager['live'].get(ada.id)!.record, { prUrl: PR3, branch: 'fix-x', prOwned: true });
+    Object.assign(manager['live'].get(bo.id)!.record, { prUrl: 'https://github.com/acme/app/pull/8', branch: 'fix-y', prOwned: true });
     await bo.runner.start();
     manager.initPrWatcher(githubWithPr(3, 'fix-x'));
     const toasts: string[] = [];
