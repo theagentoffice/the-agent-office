@@ -254,6 +254,45 @@ describe('check_api', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.match((live.runner as FakeRunner).prompts.at(-1) ?? '', /NOT_SAVED_TOKEN is saved for this repo now\. Run check_api again\./);
   });
+
+  it('closes the box on Skip or any reply, and opens it again when a later check still misses the name', async () => {
+    const { check, manager, agent, live } = await office();
+    const runner = live.runner as FakeRunner;
+    const view = () => manager.listAgents().find((a) => a.id === agent.id)!;
+    const ask = () => check({ base_url: base, checks: [{ name: 'Who am I', path: '/me', headers: { Authorization: 'Bearer ${env:SKIPPED_TOKEN}' } }] });
+
+    await ask();
+    runner.reply('Waiting on the token.');
+    assert.equal(view().status, 'needs_you');
+    await manager.secretsSkipped(agent.id);
+    assert.deepEqual(view().missingSecrets, []);
+    assert.notEqual(view().status, 'needs_you');
+    assert.equal(runner.prompts.at(-1), 'SKIPPED_TOKEN was skipped by the user. Carry on without it.');
+    runner.reply('Carrying on.');
+
+    await ask();
+    assert.deepEqual(view().missingSecrets, ['SKIPPED_TOKEN']);
+    runner.reply('Waiting on the token.');
+    // The office's own nudge leaves the box up; the user typing closes it.
+    await manager.sendMessage(agent.id, 'Take a screenshot.');
+    assert.deepEqual(view().missingSecrets, ['SKIPPED_TOKEN']);
+    runner.reply('Still waiting on the token.');
+    await manager.sendMessage(agent.id, 'Never mind the token, do the rest.', undefined, undefined, [], true);
+    assert.deepEqual(view().missingSecrets, []);
+    assert.notEqual(view().status, 'needs_you');
+    runner.reply('Done the rest.');
+
+    await ask();
+    assert.deepEqual(view().missingSecrets, ['SKIPPED_TOKEN']);
+  });
+
+  it('does nothing on Skip when no secret is asked for, and fails for a worker it does not know', async () => {
+    const { manager, agent, live } = await office();
+    const sent = (live.runner as FakeRunner).prompts.length;
+    await manager.secretsSkipped(agent.id);
+    assert.equal((live.runner as FakeRunner).prompts.length, sent);
+    await assert.rejects(manager.secretsSkipped('no-such-worker'));
+  });
 });
 
 /** One check in a fresh office. */

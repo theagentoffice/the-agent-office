@@ -685,7 +685,7 @@ export class RemoteBridge {
     if (!text && !attachments) throw new PhoneError('Type a message for Pam first.');
     const pam = this.agents.listAgents().find((a) => a.builtInPam);
     if (!pam) throw new PhoneError('Pam is not in the office right now.');
-    await this.agents.sendMessage(pam.id, text, attachments, 'phone');
+    await this.agents.sendMessage(pam.id, text, attachments, 'phone', [], true);
     return { ok: true };
   }
 
