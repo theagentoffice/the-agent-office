@@ -8,6 +8,7 @@ export const CLOSES: Record<string, Partial<UiState>> = {
   ideasPanel: { ideasOpen: false },
   diffPanel: { diffOpen: false },
   previewPanel: { previewOpen: false },
+  terminalPanel: { terminalOpen: false },
 };
 
 let top: string | null = null;

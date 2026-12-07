@@ -459,7 +459,7 @@ export function mountDiffPanel(store: Store): void {
       store.patch({ diffOpen: false });
       return;
     }
-    store.patch({ diffMode: next, diffOpen: true, previewOpen: false });
+    store.patch({ diffMode: next, diffOpen: true, previewOpen: false, terminalOpen: false });
   };
 
   window.addEventListener('open-file', (e) => {
@@ -467,7 +467,7 @@ export function mountDiffPanel(store: Store): void {
     opened = { ...(e as CustomEvent<FileRef>).detail, launch: true };
     // Already on Files, the store sees nothing new, so the file is drawn here.
     if (!panel.hidden && mode === 'files') void show();
-    store.patch({ diffMode: 'files', diffOpen: true, previewOpen: false });
+    store.patch({ diffMode: 'files', diffOpen: true, previewOpen: false, terminalOpen: false });
   });
 
   window.addEventListener('file-menu', (e) => {

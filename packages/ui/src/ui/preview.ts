@@ -1001,7 +1001,7 @@ export function mountPreviewPanel(store: Store, popOut: PopOutPage | null = null
     } catch {}
   };
 
-  button.addEventListener('click', () => store.patch({ previewOpen: !store.state.previewOpen, diffOpen: false }));
+  button.addEventListener('click', () => store.patch({ previewOpen: !store.state.previewOpen, diffOpen: false, terminalOpen: false }));
   $('closePreview').addEventListener('click', () => store.patch({ previewOpen: false }));
 
   runBtn.addEventListener('click', async () => {
@@ -1284,7 +1284,7 @@ export function mountPreviewPanel(store: Store, popOut: PopOutPage | null = null
   });
   store.onPreviewOpen((id) => {
     void loadApps(id);
-    if (id === agentId) store.patch({ previewOpen: true, diffOpen: false });
+    if (id === agentId) store.patch({ previewOpen: true, diffOpen: false, terminalOpen: false });
   });
   elementPins.onChange((id) => {
     share(id);

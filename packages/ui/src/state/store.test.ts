@@ -583,6 +583,19 @@ describe('side panels follow the worker they were opened for', () => {
     assert.deepEqual([store.state.diffOpen, store.state.diffMode], [true, 'changes']);
   });
 
+  it('brings back the terminal on the worker it was opened for, in place of a diff or Preview', () => {
+    const store = office();
+    store.selectAgent('a');
+    store.patch({ terminalOpen: true });
+    store.selectAgent('b');
+    assert.equal(store.state.terminalOpen, false);
+    store.patch({ previewOpen: true });
+    store.selectAgent('a');
+    assert.deepEqual([store.state.terminalOpen, store.state.previewOpen, store.state.diffOpen], [true, false, false]);
+    store.selectAgent('b');
+    assert.deepEqual([store.state.terminalOpen, store.state.previewOpen], [false, true]);
+  });
+
   it('keeps a worker’s panel when they are closed and opened again', () => {
     const store = office();
     store.selectAgent('a');

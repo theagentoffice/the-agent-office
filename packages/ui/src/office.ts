@@ -11,6 +11,7 @@ import { mountWorkerPanel } from './ui/worker.js';
 import { mountDiffPanel } from './ui/diff.js';
 import { mountContextMenu } from './ui/context-menu.js';
 import { escapePicking, mountPreviewPanel } from './ui/preview.js';
+import { mountTerminalPanel } from './ui/terminal.js';
 import { mountSettings } from './ui/settings.js';
 import { mountIdeasPanel } from './ui/ideas.js';
 import { mountWorkersPanel } from './ui/workers.js';
@@ -118,6 +119,7 @@ mountWorkerPanel(store);
 mountDiffPanel(store);
 mountContextMenu();
 mountPreviewPanel(store);
+mountTerminalPanel(store);
 mountMemoryIndicator(store);
 mountWorkerUsage(store);
 mountMemoryPanel(store, api);
@@ -181,9 +183,11 @@ const phoneStyle = sendLatest((style: ClassicStyle) => api.remoteStyle(style));
 store.subscribe(({ connected, classicStyle }) => (connected ? phoneStyle.tell(classicStyle) : phoneStyle.forget()));
 startup.set(78, 'Connecting to the office server…');
 
-// Esc closes the top panel: a worker's diff or preview, then the worker, then the hire panel, then Home.
+// Esc closes the top panel: a worker's diff, preview or terminal, then the worker, then the hire panel, then Home.
 window.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
+  // Typed in the terminal, Esc is the shell's, as vim and the like need it.
+  if (e.target instanceof Element && e.target.closest('#terminalScreen')) return;
   // A modal dialog owns Esc. When its focused button was just disabled, focus is on the page and the key lands here,
   // which would close the panel behind the dialog along with it.
   if (document.querySelector('dialog[open]')) return;
@@ -195,6 +199,7 @@ window.addEventListener('keydown', (e) => {
   else if (top) store.patch(CLOSES[top]!);
   else if (store.state.messagesOpen) store.patch({ messagesOpen: false });
   else if (store.state.diffOpen && store.state.selectedAgentId) store.patch({ diffOpen: false });
+  else if (store.state.terminalOpen && store.state.selectedAgentId) store.patch({ terminalOpen: false });
   else if (store.state.previewOpen && store.state.selectedAgentId) {
     if (!escapePicking()) store.patch({ previewOpen: false });
   }

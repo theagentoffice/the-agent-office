@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -172,6 +172,29 @@ execFileSync(
 const vec = `sqlite-vec-${process.platform}-${process.arch}`;
 if (!existsSync(join(app, 'node_modules', vec))) {
   throw new Error(`${vec} was not installed, so Office Memory's vector search would fail. Check the lockfile has it.`);
+}
+
+// A worker's terminal panel runs its shell through node-pty. Its native part
+// is Node-API, so one build runs in Node and Electron alike. It comes prebuilt
+// for macOS and Windows, where only this platform's stays, and its
+// spawn-helper needs the execute bit the package leaves off. Linux has no
+// prebuild, so it is built here.
+const pty = join(app, 'node_modules', 'node-pty');
+const ptyTarget = `${process.platform}-${process.arch}`;
+if (existsSync(join(pty, 'prebuilds', ptyTarget))) {
+  for (const target of readdirSync(join(pty, 'prebuilds'))) {
+    if (target !== ptyTarget) rmSync(join(pty, 'prebuilds', target), { recursive: true, force: true });
+  }
+  const helper = join(pty, 'prebuilds', ptyTarget, 'spawn-helper');
+  if (existsSync(helper)) chmodSync(helper, 0o755);
+} else {
+  rmSync(join(pty, 'prebuilds'), { recursive: true, force: true });
+  if (!existsSync(join(pty, 'build', 'Release', 'pty.node'))) {
+    execFileSync('npx', ['--yes', 'node-gyp@12', 'rebuild'], { cwd: pty, stdio: 'inherit', shell: process.platform === 'win32' });
+  }
+  if (!existsSync(join(pty, 'build', 'Release', 'pty.node'))) {
+    throw new Error(`node-pty has no native part for ${ptyTarget}, so the terminal panel would not start.`);
+  }
 }
 
 console.log(`Staged ${app}`);

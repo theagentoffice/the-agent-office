@@ -171,7 +171,7 @@ export function mountHome(store: Store): void {
       case 'diff':
         if (!worker) return;
         store.selectAgent(worker.id);
-        store.patch({ diffMode: 'changes', diffOpen: true, previewOpen: false });
+        store.patch({ diffMode: 'changes', diffOpen: true, previewOpen: false, terminalOpen: false });
         return;
       case 'consult':
       case 'verify':

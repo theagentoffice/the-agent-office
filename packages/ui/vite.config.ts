@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
-import { DEFAULT_PORT } from '../server/src/protocol';
+import { DEFAULT_PORT, DEV_UI_PORT } from '../server/src/protocol';
 import { ensureSessionToken } from '../server/src/session';
 
 const apiPort = Number(process.env.AGENT_OFFICE_PORT ?? DEFAULT_PORT);
@@ -21,12 +21,13 @@ export default defineConfig({
     alias: { '@shared': fileURLToPath(new URL('../server/src/protocol.ts', import.meta.url)) },
   },
   server: {
-    port: 4316,
+    port: DEV_UI_PORT,
     strictPort: true,
     host: '127.0.0.1',
     proxy: {
       '/api': { target, changeOrigin: false, headers },
       '/ws': { target, ws: true, headers },
+      '/terminal': { target, ws: true, headers },
     },
   },
   build: {

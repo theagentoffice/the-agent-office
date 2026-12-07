@@ -37,9 +37,10 @@ describe('onTop (ASK-121)', () => {
 
 describe('CLOSES (ASK-121)', () => {
   it('closes each stacked panel, so Esc can take the one on top', () => {
-    assert.deepEqual(Object.keys(CLOSES), ['ticketPanel', 'workersPanel', 'messagesPanel', 'ideasPanel', 'diffPanel', 'previewPanel']);
+    assert.deepEqual(Object.keys(CLOSES), ['ticketPanel', 'workersPanel', 'messagesPanel', 'ideasPanel', 'diffPanel', 'previewPanel', 'terminalPanel']);
     assert.deepEqual(CLOSES.workersPanel, { workersOpen: false });
     assert.deepEqual(CLOSES.diffPanel, { diffOpen: false });
     assert.deepEqual(CLOSES.previewPanel, { previewOpen: false });
+    assert.deepEqual(CLOSES.terminalPanel, { terminalOpen: false });
   });
 });

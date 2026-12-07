@@ -211,9 +211,9 @@ export function mountWorkerPanel(store: Store): void {
   resetSplitWidth($('app'));
   mountPanelResize(panel, $<HTMLElement>('agentResize'), [CHAT_SIZE, CLASSIC_CHAT_SIZE, CLASSIC_SPLIT_SIZE], () => {
     if (store.state.view !== 'classic') return CHAT_SIZE;
-    return $('diffPanel').hidden && $('previewPanel').hidden ? CLASSIC_CHAT_SIZE : CLASSIC_SPLIT_SIZE;
+    return $('diffPanel').hidden && $('previewPanel').hidden && $('terminalPanel').hidden ? CLASSIC_CHAT_SIZE : CLASSIC_SPLIT_SIZE;
   });
-  const beside = [$('diffPanel'), $('previewPanel')];
+  const beside = [$('diffPanel'), $('previewPanel'), $('terminalPanel')];
   const closedBeside = new MutationObserver(() => {
     if (beside.every((p) => p.hidden)) resetSplitWidth($('app'));
   });

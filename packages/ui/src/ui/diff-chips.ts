@@ -16,6 +16,8 @@ export interface DiffChip {
   old: boolean;
   /** The diff lines, each starting with its +, - or space. */
   text: string;
+  /** Output picked in the worker's terminal, not from a file. */
+  terminal?: true;
 }
 
 export type NewChip = Omit<DiffChip, 'id'>;
@@ -139,8 +141,15 @@ export function wholeFileChip(path: string, contents: string): NewChip {
   return { path, status: null, lines: null, old: false, text: contents.trimEnd() };
 }
 
+/** The chip for output picked in the worker's terminal. */
+export function terminalChip(text: string): NewChip {
+  const count = text.split('\n').length;
+  return { path: 'Terminal output', status: null, lines: count === 1 ? '1 line' : `${count} lines`, old: false, text, terminal: true };
+}
+
 /** What the chip says in the chat box. */
-export function chipLabel(chip: Pick<DiffChip, 'path' | 'lines' | 'old'>): string {
+export function chipLabel(chip: Pick<DiffChip, 'path' | 'lines' | 'old' | 'terminal'>): string {
+  if (chip.terminal) return `${chip.path} · ${chip.lines}`;
   if (!chip.lines) return chip.path;
   return `${chip.path} ${chip.lines}${chip.old ? ' (old)' : ''}`;
 }
@@ -154,6 +163,7 @@ export function serializeChips(chips: readonly DiffChip[]): string {
       // A fence longer than any run of backticks inside, so the block cannot end early.
       const longest = Math.max(0, ...(chip.text.match(/`+/g) ?? []).map((run) => run.length));
       const fence = '`'.repeat(Math.max(3, longest + 1));
+      if (chip.terminal) return `Terminal output, run in your folder:\n${fence}\n${chip.text}\n${fence}`;
       return `\`${chip.path}\`${where}${about}:\n${fence}${chip.status === null ? '' : 'diff'}\n${chip.text}\n${fence}`;
     })
     .join('\n\n');
@@ -188,9 +198,10 @@ export class DiffChips {
   /**
    * Attaches what was just picked in the diff. The same pick twice is one
    * chip, and lines picked in a file take the place of that file's whole-file chip.
+   * Terminal output is the same pick only when it is the same text.
    */
   add(agentId: string, chip: NewChip): void {
-    const same = (c: DiffChip) => c.path === chip.path && c.lines === chip.lines && c.old === chip.old;
+    const same = (c: DiffChip) => c.path === chip.path && c.lines === chip.lines && c.old === chip.old && (!chip.terminal || c.text === chip.text);
     const chips = this.get(agentId);
     if (chips.some(same)) return;
     const kept = chip.lines ? chips.filter((c) => c.path !== chip.path || c.lines !== null) : chips;
