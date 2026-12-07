@@ -425,6 +425,67 @@ describe('a usage update', () => {
   });
 });
 
+describe('a turn Claude Code starts by itself, as when a background command finishes', () => {
+  const woken = () => {
+    const runner = new AcpRunner({ worktreePath: '/tmp/agent-office-test' }, claudeAgent({ worktreePath: '/tmp/agent-office-test' }));
+    runner['sessionId'] = 'root';
+    runner['_started'] = true;
+    const events: Array<{ kind: string }> = [];
+    runner.onEvent((e) => events.push(e));
+    const update = (u: Record<string, unknown>, sessionId = 'root') => runner['handleNotification']('session/update', { sessionId, update: u });
+    const ended = () => events.filter((e) => e.kind === 'turn_end');
+    return { runner, update, ended };
+  };
+  const result = { sessionUpdate: 'usage_update', used: 1000, size: 200_000, _meta: { '_claude/origin': { kind: 'task-notification' } } };
+
+  it('is a turn from its first step until Claude Code reports how it ended', () => {
+    const { runner, update, ended } = woken();
+    update({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'cat out.txt', kind: 'execute', rawInput: { command: 'cat out.txt' } });
+    assert.equal(runner.isBusy, true);
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'READY_FOR_REVIEW: abc1234' } });
+    update({ sessionUpdate: 'usage_update', used: 900, size: 200_000 });
+    assert.equal(ended().length, 0, 'a report in the middle of the turn says nothing of its end');
+    update(result);
+    assert.deepEqual(ended(), [{ kind: 'turn_end', text: 'end_turn' }]);
+    assert.equal(runner.isBusy, false);
+  });
+
+  it('starts on its words or its thinking as well', () => {
+    for (const first of [{ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } }, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Hm' } }]) {
+      const { runner, update } = woken();
+      update(first);
+      assert.equal(runner.isBusy, true, first.sessionUpdate);
+    }
+  });
+
+  it("is not started by a step's details that come just after a turn has ended, or by a helper agent", () => {
+    const { runner, update, ended } = woken();
+    update({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' });
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'x' } }, 'someone-else');
+    assert.equal(runner.isBusy, false);
+    update(result);
+    assert.equal(ended().length, 0);
+  });
+
+  it('is left alone for a CLI that never says when one is over', () => {
+    const runner = new AcpRunner({ worktreePath: '/tmp/agent-office-test' }, codexAgent({ worktreePath: '/tmp/agent-office-test' }));
+    runner['sessionId'] = 'root';
+    runner['_started'] = true;
+    runner['handleNotification']('session/update', { sessionId: 'root', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } } });
+    assert.equal(runner.isBusy, false);
+  });
+
+  it('ends with the answer instead once a prompt of ours joins it', async () => {
+    const { runner, update, ended } = woken();
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+    runner['peer'] = { request: () => new Promise(() => {}) } as never;
+    await runner.prompt('And the docs?');
+    update(result);
+    assert.equal(ended().length, 0);
+    assert.equal(runner.isBusy, true);
+  });
+});
+
 describe('a context the CLI does not report', () => {
   const silent = (opts: Partial<RunnerOptions> = {}) => {
     const runner = new AcpRunner({ worktreePath: '/tmp/agent-office-test', ...opts }, cursorAgent({ worktreePath: '/tmp/agent-office-test' }));

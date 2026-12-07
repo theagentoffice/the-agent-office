@@ -15,7 +15,7 @@ import { AgentManager, type JobEvent, checkPersonas, checkSetup, CODEX_QUESTIONS
 import { CHECKPOINT_PROMPT, COMPACT_PROMPT } from './compact.js';
 import { officeSecrets } from '../secrets.js';
 import { CLI_SHAPES, type CliShape } from './process-tree.js';
-import { AcpRunner } from './acp-runner.js';
+import { AcpRunner, claudeAgent } from './acp-runner.js';
 import { BaseRunner, type RunnerOptions, type RunnerProbe } from './runner.js';
 import { SecretStore } from '../secrets.js';
 import { DriveError, NO_DESKTOP, OffAppError, type DriveAsk, type DriveResult } from '../preview-drive.js';
@@ -5530,6 +5530,25 @@ describe('review before the PR', () => {
     await tick();
     assert.deepEqual(hired, [id]);
     assert.equal(view().prUrl, null);
+  });
+
+  it('reviews the work when the worker says so in a turn Claude Code woke it for, as a background command finishing does', async () => {
+    const { manager, id, live, hired, view, said } = onBranch();
+    const runner = new AcpRunner({ worktreePath: '/tmp/agent-office-test' }, claudeAgent({ worktreePath: '/tmp/agent-office-test' }));
+    runner['sessionId'] = 'root';
+    runner['_started'] = true;
+    live.runner = runner;
+    manager['wire'](live);
+    live.record.status = 'idle';
+    const update = (u: Record<string, unknown>) => runner['handleNotification']('session/update', { sessionId: 'root', update: u });
+
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'All 26 tests pass, so it is committed.\n\nREADY_FOR_REVIEW: abc1234' } });
+    assert.equal(view().status, 'working');
+    update({ sessionUpdate: 'usage_update', used: 1000, size: 200_000, _meta: { '_claude/origin': { kind: 'task-notification' } } });
+    await tick();
+
+    assert.deepEqual(hired, [id]);
+    assert.ok(said().includes('All 26 tests pass, so it is committed.\n\nREADY_FOR_REVIEW: abc1234'));
   });
 
   it('reviews nothing on a turn without the ready line', async () => {
