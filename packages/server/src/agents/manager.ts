@@ -2100,6 +2100,7 @@ export class AgentManager {
               repoPath: plan.repoPath,
               note: req.note,
               extraRepos: record.extraRepos,
+              fixedRepo: !!record.personaRepo,
               discuss: record.discuss,
               modelMenu: this.planMenu(l),
             })
@@ -2143,6 +2144,7 @@ export class AgentManager {
           worktreePath: workdir,
           repoPath: plan?.repoPath ?? null,
           extraRepos: record.extraRepos,
+          fixedRepo: !!record.personaRepo,
           discuss: record.discuss,
           modelMenu: this.planMenu(l),
           note: req.note,
@@ -4877,7 +4879,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         this.say(l.record.id, 'tool', `Asked to move to ${basename(repo)}`);
         this.bus.emit({ type: 'agent.updated', agent: this.view(l) });
         this.bus.toast(`${l.record.name} wants to move its work to ${basename(repo)}.`, 'needs_you', l.record.id);
-        return ok(`Asked the user to move you to ${repo}. End your turn now: you are told when they answer.`);
+        return ok(`Asked the user to move you to ${repo}. End your turn now: you are told when they answer. If the office restarts before they do, the request is dropped, so ask again.`);
       }
 
       case 'share_screenshot': {
@@ -7495,9 +7497,14 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     return null;
   }
 
-  /** What a move would throw away in the worker's worktree, or null when there is nothing. */
+  /**
+   * What a move would throw away in the worker's worktree, or null when there
+   * is nothing. A check that fails refuses too: the move deletes the worktree.
+   */
   private async unsavedWork(record: Agent): Promise<string | null> {
-    const dirty = await workInProgress(record.worktreePath);
+    // Not workInProgress, which reads a failed check as a clean tree.
+    const dirty = await uncommittedWork(record.worktreePath).then((files) => files.filter((f) => f !== '.cursor/mcp.json'), () => null);
+    if (!dirty) return `the office could not tell whether ${record.worktreePath} has uncommitted changes.`;
     if (dirty.length) {
       const shown = dirty.slice(0, 5).join(', ') + (dirty.length > 5 ? ` and ${dirty.length - 5} more` : '');
       return `the worktree has uncommitted changes to ${shown}.`;
@@ -7552,7 +7559,9 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     } catch (err) {
       l.repoSwitch = null;
       this.rest(l, 'Waiting on you');
-      throw new HireError(`Could not make a worktree in ${basename(target.path)}: ${(err as Error).message}`);
+      const why = `the office could not make a worktree in ${basename(target.path)}: ${(err as Error).message}`;
+      await this.sendMessage(agentId, `Your move to ${ask.repo} failed: ${why} Carry on in ${record.worktreePath}, or ask the user what to do.`);
+      throw new HireError(`${record.name} cannot move to ${basename(target.path)}: ${why}`);
     }
     this.linkSkills(record, next.repoName, next.worktreePath);
 

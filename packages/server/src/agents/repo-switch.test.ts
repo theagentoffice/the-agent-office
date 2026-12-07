@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -18,6 +18,8 @@ const { DEFAULT_CONFIG } = await import('../config.js');
 const { openDb, Repositories } = await import('../db/index.js');
 const { AgentManager, HireError } = await import('./manager.js');
 const { BaseRunner } = await import('./runner.js');
+const { planWorktree } = await import('../git/worktree.js');
+const { nextStep } = await import('../sources/work-source.js');
 
 after(() => rmSync(home, { recursive: true, force: true }));
 
@@ -110,11 +112,21 @@ async function working(o: ReturnType<typeof office>) {
   return { ...w, ask };
 }
 
+/** Puts a plain folder where the worker's worktree in `repo` would go, so making it fails. */
+async function blockWorktree(o: ReturnType<typeof office>, record: Agent, repo: string): Promise<string> {
+  const path = planWorktree(o.manager['cfg'], { repoPath: repo, ...(await o.manager['worktreeName'](record)), baseBranch: 'main' }).worktreePath;
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, 'in-the-way.txt'), 'x');
+  return path;
+}
+
 const text = (result: { content: Array<{ type: string; text?: string }> }) => result.content.map((c) => c.text ?? '').join('');
 const refused = (pattern: RegExp) => (err: Error) => err instanceof HireError && pattern.test(err.message);
 const branches = (repo: string) => git(repo, 'branch', '--format=%(refname:short)').split('\n');
 
 describe("a plan's REPO: line", () => {
+  const o0 = office();
+
   it('is explained in the brief of a worker that reads other repos, and only then', async () => {
     const o = office();
     const { runner } = await hired(o, [api]);
@@ -156,6 +168,27 @@ describe("a plan's REPO: line", () => {
     assert.equal(l.record.repoPath, web);
     assert.ok(branches(web).includes(l.record.branch!));
     assert.match(runner().prompts[0]!, /^The REPO: line in your plan named billing is not one of web and api/);
+  });
+
+  it('keeps the plan and its repo pick when the worktree there cannot be made', async () => {
+    const o = office();
+    const { id, l, finish, view } = await hired(o, [api]);
+    finish('START_WORK: fix the totals\nREPO: api');
+    await blockWorktree(o, l.record, api);
+
+    await o.manager.startWork(id);
+    assert.equal(view().status, 'error');
+    assert.equal(view().workPlan, 'fix the totals');
+    assert.equal(view().workSetup?.repo, api);
+    assert.equal(l.record.repoPath, web);
+    assert.deepEqual(l.record.extraRepos, [api]);
+    assert.equal(l.record.branch, null);
+  });
+
+  it('is not offered to an agent from a repo, which stays in it', () => {
+    const ctx = { branch: null, baseBranch: 'main', worktreePath: '/notes', repoPath: web, extraRepos: [api] };
+    assert.match(nextStep(o0.manager['cfg'], ctx), /REPO: <path or folder name>/);
+    assert.doesNotMatch(nextStep(o0.manager['cfg'], { ...ctx, fixedRepo: true }), /REPO:/);
   });
 
   it('without one, the worktree is made in the worker\'s own repo as before', async () => {
@@ -209,6 +242,38 @@ describe('moving to another repo once the worktree exists', () => {
     assert.equal(l.record.repoPath, web);
     assert.ok(existsSync(l.record.worktreePath));
     assert.match(o.built.at(-1)!.runner.prompts.at(-1)!, /^Your move to .*api was refused: the worktree has uncommitted changes/);
+  });
+
+  it('is refused when the office cannot tell whether the worktree has changes', async () => {
+    const o = office();
+    const { id, l, ask } = await working(o);
+    const worktree = l.record.worktreePath;
+    writeFileSync(join(worktree, 'totals.ts'), 'export const total = 1;\n');
+    // git status fails in it from here on.
+    writeFileSync(join(worktree, '.git'), 'gitdir: /nowhere\n');
+    await ask({ repo: api, reason: 'It is the API' });
+    o.built.at(-1)!.runner.send({ kind: 'turn_end', text: 'end_turn' });
+
+    await assert.rejects(() => o.manager.answerRepoSwitch(id, true), refused(/could not tell whether .* has uncommitted changes/));
+    assert.ok(existsSync(join(worktree, 'totals.ts')), 'the work is still there');
+    assert.equal(l.record.repoPath, web);
+  });
+
+  it('tells the worker when the new worktree cannot be made, and leaves the old one', async () => {
+    const o = office();
+    const { id, l, view, ask } = await working(o);
+    const old = { worktree: l.record.worktreePath, branch: l.record.branch! };
+    await ask({ repo: api, reason: 'It is the API' });
+    o.built.at(-1)!.runner.send({ kind: 'turn_end', text: 'end_turn' });
+    await blockWorktree(o, l.record, api);
+
+    await assert.rejects(() => o.manager.answerRepoSwitch(id, true), refused(/cannot move to api: the office could not make a worktree in api/));
+    assert.equal(view().repoSwitch, null);
+    assert.equal(l.record.repoPath, web);
+    assert.equal(l.record.worktreePath, old.worktree);
+    assert.ok(existsSync(old.worktree));
+    assert.ok(branches(web).includes(old.branch));
+    assert.match(o.built.at(-1)!.runner.prompts.at(-1)!, /^Your move to .*api failed: the office could not make a worktree in api/);
   });
 
   it('is refused when the branch has commits of its own', async () => {

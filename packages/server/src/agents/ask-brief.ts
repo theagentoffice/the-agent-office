@@ -55,6 +55,8 @@ export interface AskBriefInput {
   repoPath: string | null;
   /** More repos the worker reads beside `repoPath`, until it has a branch. */
   extraRepos?: string[];
+  /** An agent from its repo, which stays in it, so its plan cannot pick one of `extraRepos`. */
+  fixedRepo?: boolean | undefined;
   /** Hired with Discuss: questions first, and no plan until the user says go. */
   discuss?: boolean | undefined;
   modelMenu?: ModelMenu | null | undefined;
@@ -85,7 +87,7 @@ export function buildAskBrief(cfg: Config, input: AskBriefInput): string {
   const extraRepos = repoPath && baseBranch && !branch ? (input.extraRepos ?? []) : [];
   const repo =
     repoPath && baseBranch
-      ? { branch, baseBranch, worktreePath, repoPath, extraRepos, discuss: input.discuss, job: 'request' as const, modelMenu: input.modelMenu }
+      ? { branch, baseBranch, worktreePath, repoPath, extraRepos, fixedRepo: input.fixedRepo, discuss: input.discuss, job: 'request' as const, modelMenu: input.modelMenu }
       : null;
   const parts: string[] = [];
 

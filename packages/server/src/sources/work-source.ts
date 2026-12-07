@@ -37,6 +37,8 @@ export interface BriefContext {
   note?: string | undefined;
   /** More repos read beside `repoPath` until there is a branch, when the worker's runner drops them. */
   extraRepos?: string[] | undefined;
+  /** An agent from its repo, which stays in it: its plan cannot pick one of `extraRepos`. */
+  fixedRepo?: boolean | undefined;
   /** Hired with Discuss: talk the ticket through and ask questions before any plan. */
   discuss?: boolean | undefined;
   /** What the job is called in the brief's next step: a work order's "ticket", an Ask's "request". */
@@ -143,7 +145,7 @@ export function nextStep(cfg: Config, ctx: BriefContext): string {
 /** For a worker that reads other repos: how its plan says which one the worktree goes in. */
 function repoStep(ctx: BriefContext): string[] {
   const extra = ctx.extraRepos ?? [];
-  if (!extra.length) return [];
+  if (!extra.length || ctx.fixedRepo) return [];
   return [
     `- The work can go in ${basename(ctx.repoPath)} or in one of the other repos you read. If it belongs in another, add`,
     '  `REPO: <path or folder name>` to your plan and your worktree is made there, on a new branch off that repo\'s',
