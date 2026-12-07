@@ -38,7 +38,8 @@ export const SHORTCUTS_KEY = 'shortcuts';
 /** Keys that already mean something everywhere, so none can be taken. */
 export const FIXED_KEYS = [
   { keys: '1–9', label: 'Open the worker at that desk', description: 'Opens the chat of the worker at desk 1 to 9 in the space on screen, counting in desk order.' },
-  { keys: `${MOD} + 1–9`, label: 'Switch to that space', description: 'Shows the space at that place in the strip over the office.' },
+  { keys: `${MOD} + 1–9`, label: 'Switch to that space', description: 'Shows the space at that place in the tabs.' },
+  { keys: `${MOD} + Shift + ← / →`, label: 'Move a space’s tab', description: 'With a space’s tab focused, moves it a place left or right in the tabs, as dragging it does.' },
   { keys: 'Esc', label: 'Close the top panel', description: 'Closes whatever panel is on top, one at a time.' },
   { keys: 'Space', label: 'Read replies aloud / stop', description: 'In the chat window, reads the latest reply aloud and carries on through new ones; press it again to stop. In a text box it types a space as usual.' },
 ] as const;

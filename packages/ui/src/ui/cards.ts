@@ -181,7 +181,7 @@ function card(store: Store, agent: Agent, said: string, selected: boolean): HTML
   );
   b.type = 'button';
   b.addEventListener('click', () => store.selectAgent(agent.id));
-  // Dropped on a space's pill, the worker moves there.
+  // Dropped on a space's tab, the worker moves there.
   if (movable(agent) && store.state.spaces.length > 1) {
     b.draggable = true;
     b.addEventListener('dragstart', (e) => dragWorker(e, agent, store.state.agents));

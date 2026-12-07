@@ -252,7 +252,7 @@ test.describe('Home', () => {
     await item(page, 'space').getByRole('button', { name: /^Show me/ }).click();
     await page.locator('#spaces .space-name-input').fill('Platform team');
     await page.keyboard.press('Enter');
-    await expect(page.locator('#spaces .space-trigger')).toContainText('Platform team');
+    await expect(page.locator('#spaces').getByRole('tab', { selected: true })).toContainText('Platform team');
     await page.locator('#openHome').click();
     await expect(item(page, 'space')).toHaveClass(/done/);
   });

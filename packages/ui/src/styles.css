@@ -640,7 +640,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 
 .panel {
   position: absolute;
-  top: 88px; bottom: 12px;
+  /* Under the HUD and its row of space tabs, however they wrap; 88px is where they stood without the tabs. */
+  top: max(calc(var(--hud-bottom, 72px) + 12px), 88px); bottom: 12px;
   width: var(--panel-width, 400px); max-width: calc(100% - 24px);
   background: var(--panel); color: var(--ink);
   border: 2px solid var(--ink); border-radius: 16px;
@@ -4170,46 +4171,97 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
   .remote-approve-actions .btn { width: 100%; }
 }
 
-/* ---------- spaces (issue #521) ---------- */
-/* In the HUD next to the level: one pill for the space on screen, its list under it. */
-.spaces { position: relative; display: flex; align-items: center; min-width: 0; }
-.space-pill {
-  display: inline-flex; align-items: center; gap: 6px;
-  min-height: 34px; padding: 0 10px;
-  background: var(--panel); color: var(--ink);
-  border: 2px solid transparent; border-radius: 9px;
-  font: 600 14px var(--display); white-space: nowrap;
+/* ---------- spaces (issues #521, #25) ---------- */
+/* In the HUD, left of the level: a tab per space as in Chrome, side by side on one rule, the one on screen raised and
+   open through it, then the overflow tab and +. The nav takes the room the rest of the HUD leaves, so spaces.ts
+   measures what the tabs have; short of 160px it wraps to a row of its own. */
+/* Clicks on the empty part of the row go through to the office under it. */
+.spaces { position: relative; flex: 1 1 0; display: flex; min-width: min(100%, 160px); pointer-events: none; }
+.spaces > * { pointer-events: auto; }
+.space-bar {
+  display: flex; align-items: flex-end; gap: 2px; min-width: 0; max-width: 100%; height: 46px;
+  border-bottom: 2px solid var(--ink);
 }
-.space-trigger {
-  min-height: 44px; padding: 0 8px 0 12px;
-  border-color: var(--ink); border-radius: 12px;
-  box-shadow: 0 4px 0 var(--drop);
+.space-tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; }
+/* Over the office or the cards, the rule is the panels' colour, edged in ink, so it shows on a dark room as on a light
+   one and the tab on screen opens into it, as it does on Classic's page. */
+#app:not([data-view='classic']) .space-bar { border-bottom: 3px solid var(--panel); box-shadow: 0 2px 0 var(--ink); }
+#app:not([data-view='classic']) .space-tab-wrap.on { margin-bottom: -3px; }
+.space-tab-wrap {
+  position: relative; flex: 0 1 auto; min-width: 96px;
+  display: flex; align-items: center; height: 38px;
+  background: var(--panel-2); color: var(--muted);
+  border: 2px solid var(--ink); border-bottom: 0; border-radius: 10px 10px 0 0;
 }
-.space-trigger:focus-visible { outline: none; border-color: var(--amber); }
-.space-chevron { width: 16px; height: 16px; flex: none; }
-.space-trigger[aria-expanded='true'] .space-chevron { transform: rotate(180deg); }
+.space-tab-wrap[hidden] { display: none; }
+.space-tab-wrap:not(.on):hover { background: var(--panel); color: var(--ink); }
+/* The space on screen: raised, in the panels' colour with the accent along its top, down over the rule so it reads
+   as open; and never shrunk, so its name always reads. */
+.space-tab-wrap.on {
+  z-index: 1; flex-shrink: 0; height: 46px; margin-bottom: -2px;
+  background: var(--panel); color: var(--ink); box-shadow: inset 0 3px 0 var(--amber);
+}
+.space-tab-wrap:has(.space-tab:focus-visible) { outline: 3px solid var(--amber); outline-offset: -3px; }
+.space-tab {
+  flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%;
+  padding: 0 4px 0 10px; text-align: left;
+  background: transparent; color: inherit; border: 0; border-radius: 10px;
+  font: 600 14px var(--display); white-space: nowrap; cursor: pointer;
+}
+.space-tab:focus-visible { outline: none; }
+.space-tab .space-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.space-tab .space-count { flex: none; }
+.space-tab .space-badge { flex: none; }
+/* The pencil shows as a tab is pointed at or focused, and always on the tab on screen, for a touch screen. */
+.space-tab-edit { flex: none; width: 24px; height: 24px; margin-right: 6px; color: inherit; visibility: hidden; }
+.space-tab-edit svg { width: 14px; height: 14px; }
+.space-tab-wrap:is(:hover, :focus-within, .on) .space-tab-edit { visibility: visible; }
+/* On the other tabs it floats over the count, in the tab's own colour, so a narrow tab keeps that room for its name. */
+.space-tab-wrap:not(.on) .space-tab { padding-right: 10px; }
+.space-tab-wrap:not(.on) .space-tab-edit { position: absolute; right: 4px; top: 50%; margin: 0; transform: translateY(-50%); background: inherit; }
+.space-tab-wrap.drop { outline: 3px dashed var(--amber); outline-offset: -3px; }
+.space-tab-wrap.dragging { opacity: 0.5; }
+.space-tab-wrap.drop-before { box-shadow: inset 4px 0 0 var(--amber); }
+.space-tab-wrap.drop-after { box-shadow: inset -4px 0 0 var(--amber); }
+.space-tab-wrap .space-name-input { width: 100%; min-height: 32px; margin: 0 4px; }
+/* The overflow tab and +, as tabs that never shrink, + the narrowest. */
+.space-more, .space-add {
+  display: flex; align-items: center; flex: none; height: 38px; padding: 0 10px; gap: 4px;
+  background: var(--panel-2); color: var(--ink);
+  border: 2px solid var(--ink); border-bottom: 0; border-radius: 10px 10px 0 0;
+}
+.space-more:focus-visible, .space-add:focus-visible { outline: 3px solid var(--amber); outline-offset: -3px; }
+.space-more[hidden] { display: none; }
+.space-more:hover, .space-add:hover:not([disabled]), .space-more[aria-expanded='true'] { background: var(--panel); }
+.space-add { justify-content: center; width: 38px; padding: 0; }
+.space-add[disabled] { opacity: 0.5; cursor: not-allowed; }
+.space-add .btn-icon, .space-more .btn-icon { width: 16px; height: 16px; }
+.space-chevron { flex: none; }
+.space-more[aria-expanded='true'] .space-chevron { transform: rotate(180deg); }
+.space-add-input { flex: none; width: 170px; min-height: 34px; margin-bottom: 2px; }
+/* While spaces.ts measures the tabs: each at its own width, all of them showing. */
+.space-bar.measuring .space-tab-wrap { flex-shrink: 0; }
 .space-swatch {
   flex: none; width: 22px; height: 14px; object-fit: cover;
   border: 1.5px solid currentColor; border-radius: 4px; background: var(--panel-2);
 }
-.space-name { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
 .space-count { font-size: 12px; font-weight: 600; opacity: 0.7; }
-.space-row[data-full='true'] .space-count { opacity: 1; }
+:is(.space-row, .space-tab-wrap)[data-full='true'] .space-count { opacity: 1; }
 .space-badge {
   display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px;
   border-radius: 9px; background: var(--red); color: var(--fill-ink);
   font: 700 11px/1 var(--body);
 }
-.space-menu {
+/* What opens under a tab: the overflow tab's list, or a space's editor. spaces.ts sets its left. */
+.space-pop {
   position: absolute; top: calc(100% + 8px); left: 0; z-index: 20;
-  display: flex; flex-direction: column; gap: 2px; width: max-content; min-width: 240px; max-width: 400px; padding: 4px;
   background: var(--panel); border: 2px solid var(--ink); border-radius: 12px;
   box-shadow: 0 4px 0 var(--drop);
 }
-/* Edit and delete in columns of their own, so Default, which has no delete, lines up with the rest. The row
-   takes the hover and the yellow of the space on screen, its icons with it. */
-.space-row { display: grid; grid-template-columns: 1fr 26px 26px; align-items: center; gap: 2px; padding-right: 4px; border-radius: 8px; }
-.space-row:is(:hover, :focus-within), .space-add-item:is(:hover:not([disabled]), :focus-visible) { background: var(--hover); }
+.space-menu { display: flex; flex-direction: column; gap: 2px; width: max-content; min-width: 240px; max-width: 400px; padding: 4px; }
+/* Edit in a column of its own. The row takes the hover and the yellow of the space on screen, its icon with it. */
+.space-row { display: grid; grid-template-columns: 1fr 26px; align-items: center; gap: 2px; padding-right: 4px; border-radius: 8px; }
+.space-row:is(:hover, :focus-within) { background: var(--hover); }
 .space-row.on { background: var(--amber); }
 .space-row.on :is(.space-item, .space-row-action) { color: var(--amber-ink); }
 .space-row:has(.space-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--ink); }
@@ -4219,25 +4271,22 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
   background: transparent; color: var(--ink); border: 0; border-radius: 8px;
   font: 600 14px var(--display); white-space: nowrap;
 }
-.space-item .space-name { flex: 1; max-width: none; }
+.space-item .space-name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .space-item .space-count { min-width: 4ch; text-align: right; }
 .space-item:focus-visible { outline: none; }
-.space-item[disabled] { opacity: 0.5; cursor: not-allowed; }
-/* Edit and delete show on a row's hover or focus, so the list reads as names. */
+/* Edit shows on a row's hover or focus, so the list reads as names. */
 .space-row-action { visibility: hidden; }
 .space-row:is(:hover, :focus-within) .space-row-action { visibility: visible; }
 .space-row.drop { outline: 3px dashed var(--amber); outline-offset: -1px; }
-.space-divider { height: 2px; margin: 4px 6px; background: var(--line); }
-.space-add-item .text-icon { width: 16px; height: 16px; }
 .space-name-input {
   width: 160px; min-height: 34px; padding: 0 10px;
   background: var(--panel); color: var(--ink);
   border: 2px solid var(--ink); border-radius: 9px;
   font: 600 14px var(--display);
 }
-.space-menu .space-name-input { width: auto; }
-/* A space being edited: its name, then the skins to draw it in. */
-.space-editor { display: flex; flex-direction: column; gap: 8px; width: 340px; padding: 6px; border-radius: 8px; background: var(--hover); }
+/* A space being edited: its name, the skins to draw it in, and Delete. */
+.space-editor { display: flex; flex-direction: column; gap: 8px; width: 340px; max-width: calc(100vw - 24px); padding: 8px; }
+.space-editor .space-name-input { width: auto; }
 /* Three rows of skins, then it scrolls to the generated offices. */
 .space-skins { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-height: 296px; overflow-y: auto; }
 .space-skin {
@@ -4251,20 +4300,9 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 .space-skin-pic { width: 100%; aspect-ratio: 360 / 220; border-radius: 5px; background: var(--panel-2); object-fit: cover; }
 .space-skin-name { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 2px 1px; overflow: hidden; white-space: nowrap; }
 .space-skin-name .perk-lock { font-size: 10px; padding: 1px 4px; }
-/* Short of room for the HUD on one row, the pill keeps it there: the brand shows its logo, its title still
-   read out, and a long space name is cut shorter. */
-@media (max-width: 1200px) {
-  .space-trigger .space-name { max-width: 9ch; }
-}
-@media (max-width: 1150px) {
-  .hud:has(.space-trigger) .brand h1 {
-    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
-  }
-}
-@media (max-width: 1000px) {
-  .space-trigger .space-name { max-width: 7ch; }
-}
+.space-delete { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 8px; border-top: 2px solid var(--line); }
+.space-delete-ask { flex: 1 0 100%; font: 600 14px var(--display); }
+.space-delete-why { flex: 1; min-width: 0; color: var(--muted); font-size: 12px; }
 /* Move to… in the worker panel: the other spaces, a full one greyed out. */
 .move-menu { position: relative; display: inline-flex; }
 .move-menu[hidden] { display: none; }
@@ -4442,11 +4480,30 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
   background: var(--ide-title); border-bottom: 1px solid var(--line);
 }
 :root[data-classic='ide'] .stats { gap: 2px; }
-:root[data-classic='ide'] :is(.brand, .chip, .space-trigger) {
+:root[data-classic='ide'] :is(.brand, .chip) {
   min-height: 28px; padding: 0 8px; border: 0; border-radius: 3px;
   background: transparent; box-shadow: none; font-size: 13px;
 }
-:root[data-classic='ide'] :is(.chip, .space-trigger):hover { background: var(--hover); }
+:root[data-classic='ide'] .chip:hover { background: var(--hover); }
+/* The tabs flat on the title bar, as its chips are: the one on screen picked, with the accent along its foot. */
+:root[data-classic='ide'] .space-bar { height: auto; gap: 2px; border-bottom: 0; }
+:root[data-classic='ide'] .space-tabs { gap: 2px; }
+:root[data-classic='ide'] :is(.space-tab-wrap, .space-more, .space-add) {
+  height: 28px; border: 0; border-radius: 3px; background: transparent; box-shadow: none; font-size: 13px;
+}
+:root[data-classic='ide'] .space-tab-wrap:not(.on):hover, :root[data-classic='ide'] :is(.space-more, .space-add):hover:not([disabled]) { background: var(--hover); }
+:root[data-classic='ide'] .space-tab-wrap:not(.on):hover .space-tab-edit { background: var(--ide-title); }
+:root[data-classic='ide'] .space-tab-wrap { color: var(--ink); }
+:root[data-classic='ide'] .space-tab-wrap.on { height: 28px; margin-bottom: 0; background: var(--ide-select); color: var(--ink); box-shadow: inset 0 -2px 0 var(--amber); }
+:root[data-classic='ide'] .space-tab { border-radius: 3px; font: 400 13px var(--body); }
+:root[data-classic='ide'] .space-tab-wrap:has(.space-tab:focus-visible) { outline: 1px solid var(--amber); outline-offset: -1px; }
+:root[data-classic='ide'] .space-add { width: 28px; }
+:root[data-classic='ide'] .space-swatch { border-width: 1px; border-radius: 2px; }
+:root[data-classic='ide'] .space-add-input { min-height: 26px; }
+:root[data-classic='ide'] .space-tab-wrap.drop-before { box-shadow: -3px 0 0 var(--amber); }
+:root[data-classic='ide'] .space-tab-wrap.drop-after { box-shadow: 3px 0 0 var(--amber); }
+:root[data-classic='ide'] .space-delete { border-top-width: 1px; }
+:root[data-classic='ide'] .space-delete-ask { font: 600 13px var(--body); }
 :root[data-classic='ide'] .brand h1 { font: 600 13px/1 var(--display); }
 :root[data-classic='ide'] .brand-logo { width: 16px; height: 16px; }
 :root[data-classic='ide'] :is(.xp b, .rank-name) { font: 600 12px var(--display); }
@@ -4481,7 +4538,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 
 /* Panels, menus and popovers float with a hairline and a soft shade, as an editor's pickers and hovers do. */
 :root[data-classic='ide'] :is(
-  .panel, .space-menu, .move-menu-list, .guide, .startup-card, .standup-card,
+  .panel, .space-pop, .move-menu-list, .guide, .startup-card, .standup-card,
   .tip, .usage-pop, .filter-pop, .repo-multi-pop, .slash-menu, .at-menu, .card-menu-list
 ) {
   border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 16px var(--ide-shadow);
@@ -4497,8 +4554,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] :is(.space-item, .move-menu-item, .card-menu-item) { font: 400 13px var(--body); }
 :root[data-classic='ide'] :is(.slash-item, .at-item)[aria-selected='true'] { background: var(--ide-select); }
 :root[data-classic='ide'] :is(.space-item, .space-name-input) { min-height: 28px; }
-:root[data-classic='ide'] .space-divider { height: 1px; }
-:root[data-classic='ide'] :is(.space-editor, .space-skin) { border-radius: 3px; }
+:root[data-classic='ide'] .space-skin { border-radius: 3px; }
 :root[data-classic='ide'] .space-skin { border-width: 1px; }
 :root[data-classic='ide'] .space-skin-pic { border-radius: 2px; }
 :root[data-classic='ide'] .space-name-input { border-width: 1px; border-radius: 2px; background: var(--ide-input); font: 400 13px var(--body); }
@@ -4640,8 +4696,13 @@ html[data-titlebar='inset'] #app[data-view='classic'] .titlebar { padding-left: 
 /* The HUD stays where it is in the other views, on the right of the same row as the toggle; on a Mac the row moves the window. */
 html[data-titlebar='inset'] .hud { -webkit-app-region: drag; }
 html[data-titlebar='inset'] .hud > * { -webkit-app-region: no-drag; }
+/* The space tabs' row takes the HUD's free room, which still moves the window round its tabs. */
+html[data-titlebar='inset'] .hud > .spaces { -webkit-app-region: drag; }
+html[data-titlebar='inset'] .spaces > * { -webkit-app-region: no-drag; }
 /* Clear of the toggle, whose clicks the window-moving area would otherwise take over it (84px for the window buttons, 34px for the toggle, and a gap). */
 html[data-titlebar='inset'] #app[data-view='classic'] .hud { left: 130px; }
+/* Clear of the toggle elsewhere too, now the space tabs start the row (12px in, 34px for the toggle, and 12px after it). */
+#app[data-view='classic'] .hud { left: 58px; }
 #app[data-view='classic'] .hud :is(#openTickets, #openWorkers) { display: none; }
 #app[data-view='classic'] :is(#ticketPanel, #workersPanel) > .side-tabs {
   display: flex; gap: 8px; padding: 10px 14px 0;
@@ -4665,7 +4726,8 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { d
 }
 /* No logo or name on the HUD in any view, so what is left sits on the right. */
 .hud .brand { display: none; }
-.hud { justify-content: flex-end; }
+/* Wrapped short of room, the space tabs go under the rest, not over it. */
+.hud { justify-content: flex-end; flex-wrap: wrap-reverse; }
 @media (min-width: 761px) {
   :root[data-classic='ide'] #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])):not(:has(:is(#diffPanel, #previewPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { min-width: calc(100% - 400px); }
 }

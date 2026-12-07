@@ -290,6 +290,8 @@ export const api = {
   updateSpace: (id: string, patch: { name?: string; style?: string | null; hire?: SpaceHirePatch }) =>
     call<{ space: Space }>(`/api/spaces/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   deleteSpace: (id: string) => call<{ ok: true }>(`/api/spaces/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Puts the spaces in a new order: every space's id, once each. */
+  reorderSpaces: (ids: string[]) => post<{ ok: true }>('/api/spaces/order', { ids }),
   /** The space on screen, where hires from Pam and the phone go. */
   viewSpace: (id: string) => post<{ ok: true }>('/api/spaces/view', { id }),
   resume: (id: string) => post<{ ok: true }>(`/api/agents/${id}/resume`),
