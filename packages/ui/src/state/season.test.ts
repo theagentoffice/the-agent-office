@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { SEASONS, activeSeason, dayKey, inWindow, lineFor, listedSeasons, nextSeason, seasonOn, shouldGreet, startsOn, type Season, type SeasonId } from './season.js';
+import { SEASONS, activeSeason, dayKey, inWindow, lineFor, listedSeasons, nextSeason, seasonIconSender, seasonOn, shouldGreet, startsOn, type Season, type SeasonId } from './season.js';
 
 const halloween = SEASONS.find((s) => s.id === 'halloween') as Season;
 const seasonOf = (id: SeasonId): Season => SEASONS.find((s) => s.id === id) as Season;
@@ -196,5 +196,57 @@ describe('a season’s line for the day', () => {
     assert.equal(shouldGreet(null, '2026-10-31'), true);
     assert.equal(shouldGreet('2026-10-30', '2026-10-31'), true);
     assert.equal(shouldGreet('2026-10-31', '2026-10-31'), false);
+  });
+});
+
+describe("the desktop app's icon", () => {
+  /** A desktop app that notes each season it is told. */
+  function app(): { told: Array<SeasonId | null>; setSeasonIcon: (id: SeasonId | null) => Promise<void> } {
+    const told: Array<SeasonId | null> = [];
+    return { told, setSeasonIcon: async (id) => void told.push(id) };
+  }
+
+  it('is Christmas from the 1st of December to Boxing Day, both included', () => {
+    for (const day of [1, 26]) {
+      const a = app();
+      seasonIconSender(a)?.(on(2026, 12, day), true);
+      assert.deepEqual(a.told, ['christmas']);
+    }
+  });
+
+  it('is not Christmas either side of it: none the day before, and the New Year, which has no icon of its own, the day after', () => {
+    const before = app();
+    seasonIconSender(before)?.(on(2026, 11, 30), true);
+    assert.deepEqual(before.told, [null]);
+    const after = app();
+    seasonIconSender(after)?.(on(2026, 12, 27), true);
+    assert.deepEqual(after.told, ['newyear']);
+  });
+
+  it('is none with seasons turned off, and Christmas again once they are on', () => {
+    const a = app();
+    const send = seasonIconSender(a);
+    send?.(on(2026, 12, 7), false);
+    send?.(on(2026, 12, 7), true);
+    assert.deepEqual(a.told, [null, 'christmas']);
+  });
+
+  it('is told only when it changes, as when Christmas ends overnight', () => {
+    const a = app();
+    const send = seasonIconSender(a);
+    send?.(on(2026, 12, 26), true);
+    send?.(on(2026, 12, 26), true);
+    send?.(on(2026, 12, 27), true);
+    assert.deepEqual(a.told, ['christmas', 'newyear']);
+  });
+
+  it('is never asked for in the browser, or by an app without the call', () => {
+    assert.equal(seasonIconSender(undefined), null);
+    assert.equal(seasonIconSender({}), null);
+  });
+
+  it("keeps going when the app can't swap it", () => {
+    const send = seasonIconSender({ setSeasonIcon: () => Promise.reject(new Error('No handler registered')) });
+    assert.doesNotThrow(() => send?.(on(2026, 12, 7), true));
   });
 });

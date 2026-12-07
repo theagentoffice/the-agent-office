@@ -21,6 +21,7 @@ import { drive, DriveError, hiddenPreviewOptions, isDriveAsk, OffAppError, onWhi
 import { maskCall, maskText, watchNetwork, type NetworkCall } from './network.js';
 import { popOutAddress, PopOuts } from './popout.js';
 import { canReplace, replaceApp } from './replace.js';
+import { SeasonIcon, seasonIconHandler } from './season-icon.js';
 import { secretsReply } from './secrets.js';
 import { MAX_TABS, popupPage, startPages, TabList } from './tabs.js';
 import { StayAwake, steppingAwayOf } from './stay-awake.js';
@@ -124,6 +125,20 @@ let devAuthServer: Server | null = null;
 const previewGuests = new Map<number, string>();
 /** Each worker's pop-out, the office's page showing only its Preview (issue #697). */
 const popOuts = new PopOuts<BrowserWindow>(() => window);
+// The season's icon while the office's decorations are on (src/season-icon.ts), from the icons stage.mjs copies in beside this file.
+const seasonIcon = new SeasonIcon(join(dirname(fileURLToPath(import.meta.url)), 'icons'), {
+  load: (path) => {
+    const image = nativeImage.createFromPath(path);
+    return image.isEmpty() ? null : image;
+  },
+  dock: process.platform === 'darwin' ? app.dock : undefined,
+});
+
+/** The windows showing the office's page: the office, and each worker's pop-out. */
+function officeWindows(): BrowserWindow[] {
+  return [...(window && !window.isDestroyed() ? [window] : []), ...popOuts.all()];
+}
+
 /**
  * What a closed pop-out hands back to the Preview tab: its pages, the app's
  * address they were opened on, and from the pop-out's own page the pins and
@@ -728,6 +743,7 @@ function popOutPreview(agentId: string, urls: string[], current: number, appUrl:
     webPreferences: { preload: OFFICE_PRELOAD, webviewTag: true },
   });
   popOuts.set(agentId, win);
+  seasonIcon.dress(win);
   closeHiddenPreview(agentId);
   guardOfficePage(win.webContents, agentId);
   // What it hands back: its pages while they are still there, as the last ones go with the window, and what its Preview holds besides.
@@ -773,6 +789,7 @@ function openWindow(): void {
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 14, y: 12 } } : {}),
     webPreferences: { preload: OFFICE_PRELOAD, webviewTag: true },
   });
+  seasonIcon.dress(window);
   guardOfficePage(window.webContents, null);
   // The microphone, for voice input, is the office's alone, and only ever audio. Anything else keeps Electron's default, which is to allow it.
   window.webContents.session.setPermissionRequestHandler((_contents, permission, callback, details) => {
@@ -1325,6 +1342,8 @@ if (!app.requestSingleInstanceLock()) {
     const { canceled, filePaths } = window ? await dialog.showOpenDialog(window, options) : await dialog.showOpenDialog(options);
     return canceled ? null : (filePaths[0] ?? null);
   });
+  // The app's icon for the season decorating the office, or the normal one (src/season-icon.ts).
+  ipcMain.handle('season:icon', seasonIconHandler(isOffice, seasonIcon, officeWindows));
   // Voice input: asks macOS for the microphone, once, when the user turns voice on. Says where it stands without asking when `ask` is false.
   ipcMain.handle('mic:access', async (event, ask) => {
     if (!fromOffice(event)) return null;
