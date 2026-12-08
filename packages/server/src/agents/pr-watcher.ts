@@ -284,13 +284,19 @@ export class PrWatcher {
 
   /** The branch a PR is opened from, or null when GitHub can't say. */
   async headBranch(prUrl: string): Promise<string | null> {
+    return (await this.prHead(prUrl)).branch;
+  }
+
+  /** The branch a PR is opened from, or why GitHub couldn't say. */
+  async prHead(prUrl: string): Promise<{ branch: string; why: null } | { branch: null; why: string }> {
     const parsed = parsePrUrl(prUrl);
-    if (!parsed) return null;
+    if (!parsed) return { branch: null, why: `${prUrl} is not a GitHub PR link.` };
     try {
       const pr = await this.api.fetch<GhPull>(`/repos/${parsed.repo}/pulls/${parsed.number}`);
-      return pr?.head?.ref ?? null;
-    } catch {
-      return null;
+      const branch = pr?.head?.ref;
+      return branch ? { branch, why: null } : { branch: null, why: `GitHub says it isn't there for the account ${parsed.repo} is read as.` };
+    } catch (err) {
+      return { branch: null, why: (err as Error).message };
     }
   }
 

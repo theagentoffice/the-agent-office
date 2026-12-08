@@ -902,6 +902,8 @@ interface LiveAgent {
   noAnswerSince?: number | null;
   /** What those checks found wrong, until it is heard from or the turn ends. */
   looksStuck?: LooksStuck | null;
+  /** Why GitHub wouldn't let the office check its PR is its own, until it does or a new PR is linked. */
+  prCheckError?: string | null;
   /** The old agent writing its handoff after a switch, which a message or Resume waits for. */
   handoff?: Promise<void> | null;
   /** The session warmCommands() is starting, which anything else that starts one waits for. */
@@ -1051,11 +1053,12 @@ export class AgentManager {
     if (on && !record.prOwned) {
       const prUrl = record.prUrl!;
       if (!this.prWatcher) throw new HireError(`PR watching is turned off for this office, so ${prName(prUrl)} can't be watched.`);
-      const head = await this.prWatcher.headBranch(prUrl);
+      const { branch: head, why } = await this.prWatcher.prHead(prUrl);
       if (this.live.get(agentId) !== l) throw this.notSeated(agentId);
       this.refuseIfClosing(l);
       if (record.prUrl !== prUrl) throw new HireError(`${record.name}'s PR changed while it was being checked. Try again.`);
-      if (head === null) throw new HireError(`GitHub couldn't say whose branch ${prName(prUrl)} is on yet. Try again in a moment.`);
+      this.setPrCheckError(l, why);
+      if (why !== null) throw new HireError(`Couldn't check ${prName(prUrl)} on GitHub: ${why}`);
       if (head !== record.branch) throw new HireError(`${prName(prUrl)} isn't on ${record.name}'s branch, so it can't be watched.`);
       this.setPrOwned(l, true);
     }
@@ -1113,8 +1116,17 @@ export class AgentManager {
   private async confirmPrOwner(l: LiveAgent, prUrl: string): Promise<void> {
     const { record } = l;
     if (!this.prWatcher || !ownsPr(record) || record.prUrl !== prUrl) return;
-    if ((await this.prWatcher.headBranch(prUrl)) !== record.branch || this.live.get(record.id) !== l || record.prUrl !== prUrl) return;
-    this.setPrOwned(l, true);
+    const { branch, why } = await this.prWatcher.prHead(prUrl);
+    if (this.live.get(record.id) !== l || record.prUrl !== prUrl) return;
+    // Why GitHub said no is shown beside Watch PR, whose switch checks again.
+    this.setPrCheckError(l, why);
+    if (branch === record.branch) this.setPrOwned(l, true);
+  }
+
+  private setPrCheckError(l: LiveAgent, why: string | null): void {
+    if ((l.prCheckError ?? null) === why) return;
+    l.prCheckError = why;
+    this.bus.emit({ type: 'agent.updated', agent: this.view(l) });
   }
 
   private setPrOwned(l: LiveAgent, owned: boolean): void {
@@ -1600,6 +1612,7 @@ export class AgentManager {
       run: l.run ?? null,
       backgroundCommands: l.commands ?? [],
       looksStuck: l.looksStuck ?? null,
+      prCheckError: l.prCheckError ?? null,
       thought: thoughtTail(l.thought),
       jobHold: this.automation?.jobHold(l.record.id) ?? null,
     };
@@ -5828,6 +5841,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       if (l.record.prUrl) this.prWatcher?.unwatch(l.record.prUrl, l.record.id);
       l.record.prUrl = prUrl;
       l.record.prOwned = false;
+      l.prCheckError = null;
       this.repos.updateAgent(l.record.id, { prUrl, prOwned: false });
       this.setReviewStopped(l, false);
       this.track('pr_opened', l.record);
@@ -8916,6 +8930,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     if (!l) return;
     l.record.prUrl = prUrl;
     l.record.prOwned = true;
+    l.prCheckError = null;
     this.repos.updateAgent(agentId, { prUrl, prOwned: true });
     this.setReviewStopped(l, false);
     this.track('pr_opened', l.record);

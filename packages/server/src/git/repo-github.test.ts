@@ -143,7 +143,9 @@ describe('RepoGitHub', () => {
       orgBlocked: { org: 'corp', login: 'work' },
     });
     // The PR is not gone, only out of reach, so the watcher keeps it.
-    await assert.rejects(w.github.api().fetch('/repos/corp/app/pulls/2'), /\(403\) as work/);
+    await assert.rejects(w.github.api().fetch('/repos/corp/app/pulls/2'), {
+      message: "corp hasn't approved The Agent Office for work. Ask an owner of corp to approve it, or sign in to gh as an account that can read corp/app.",
+    });
   });
 
   it("doesn't save a connection the repo's organisation blocks, and says which gh account reads it instead", async () => {

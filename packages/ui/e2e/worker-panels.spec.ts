@@ -92,6 +92,26 @@ test.describe('View PR', () => {
   });
 });
 
+// ASK-342: when GitHub wouldn't let the office check a worker's PR, Watch PR shows why beside its switch, rather than hiding.
+test.describe('Watch PR when GitHub refuses the check', () => {
+  const WHY = "ey-org hasn't approved The Agent Office for ari-corp. Ask an owner of ey-org to approve it, or sign in to gh as an account that can read acme/shop.";
+
+  test.afterEach(() => { quinn = {}; });
+
+  test("shows the switch with GitHub's reason, and no View PR yet", async ({ page }) => {
+    quinn = { prOwned: false, prCheckError: WHY };
+    await signedIn(page);
+    await page.locator('#standupPanel').evaluate((panel) => panel.remove());
+    await openWorker(page, 'Quinn');
+    const row = page.locator('.pr-watch');
+    await expect(row).toHaveClass(/failing/);
+    await expect(row.getByText('Watch PR', { exact: true })).toBeVisible();
+    await expect(row.locator('.pr-watch-line')).toHaveText(`Couldn't check PR #7 on GitHub: ${WHY.replace(/\.$/, '')}`);
+    await expect(page.getByRole('link', { name: 'View PR' })).toHaveCount(0);
+    if (process.env.SHOT) await page.locator('#agentPanel, #agentBody').first().screenshot({ path: process.env.SHOT });
+  });
+});
+
 // Preview itself is the desktop app's (its button needs the app's bridge), so only Changes and Files are driven here.
 // b5f9ec9c (ASK-276): "Keep Preview, Changes and Files open per worker": "so one worker's Preview does not follow the user to the next."
 // The store says the panel is put back "when they are opened again".

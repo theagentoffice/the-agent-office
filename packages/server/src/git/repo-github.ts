@@ -195,11 +195,15 @@ export class RepoGitHub {
         // The account may have lost the repo: the next request tries them all again.
         if (no) this.picked.delete(key);
         const what = `${init?.method ?? 'GET'} ${path.split('?')[0]}`;
+        const org = orgRestriction(repo, res);
+        const refusedAs = org
+          ? `${org} hasn't approved The Agent Office for ${token.login ?? 'this account'}. Ask an owner of ${org} to approve it, or sign in to gh as an account that can read ${repo}.`
+          : `GitHub refused ${what} (${res.status}) as ${token.login ?? 'gh'}.`;
         return {
           ok: res.ok,
           body: res.body,
-          refused: no && token.sure && !orgRestriction(repo, res),
-          message: res.ok ? '' : res.status ? `GitHub refused ${what} (${res.status}) as ${token.login ?? 'gh'}.` : `GitHub did not answer ${what}.`,
+          refused: no && token.sure && !org,
+          message: res.ok ? '' : res.status ? refusedAs : `GitHub did not answer ${what}.`,
         };
       }
       return { ok: false, body: null, refused: false, message: `GitHub would not take the token for ${repo}.` };
