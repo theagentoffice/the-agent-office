@@ -9,7 +9,7 @@ Releases are cut from this repo. A `v*` tag runs `.github/workflows/desktop-rele
 
 One file holds a release's notes, `releases/<version>.md`, and three places show it:
 
-1. **theagentoffice.app/releases**, one section per version at `/releases#<version>`. The website is built from its own repo, which gets this repo's `releases/` folder through its hourly App sync.
+1. **theagentoffice.app/releases**, one section per version at `/releases#<version>`. The website is built from its own repo, which reads this repo's `releases/` folder from `main`. A change to `releases/` on `main` starts the website's deploy (`.github/workflows/site-deploy.yml`).
 2. **The GitHub release.** The *Write release notes* step strips the front matter, then adds a link to `/releases#<version>` and the install lines.
 3. **The update modal** in installed apps (`packages/ui/src/ui/update.ts`). The app reads the GitHub release body (cut at 1,500 characters in `packages/desktop/src/main.ts`) and shows its group labels and bullets. It leaves out the "Read it on …" line and the install section, and adds its own "See what's new in <version>" link.
 
@@ -87,13 +87,13 @@ Open the PR, get it reviewed, and merge it to `main`.
 
 ## 3. Get the notes onto the website before tagging
 
-The release email and the "Read it on" link both point at `theagentoffice.app/releases#<version>`, and the website only has the notes once its App sync has copied the merged PR and the site has deployed. The sync runs hourly; it can also be run by hand from the Actions tab of the website's repo. Check before tagging:
+The release email and the "Read it on" link both point at `theagentoffice.app/releases#<version>`. Merging the PR runs the Site deploy workflow, which starts the website's deploy; the notes are usually live a few minutes later. Check before tagging:
 
 ```bash
 curl -s https://theagentoffice.app/releases | grep -c "id=\"$version\""   # 1 once it's live
 ```
 
-If you can't reach the website's repo, ask the user to run the sync, or wait for the hour.
+If they don't show up, check that the Site deploy run passed, or run it again from the Actions tab (`gh workflow run site-deploy.yml --ref main`).
 
 ## 4. Tag `main`
 
@@ -121,7 +121,7 @@ The release should list `The-Agent-Office-mac-arm64.zip` and `.dmg`, and, once t
 
 - **"Missing release notes: write releases/<version>.md":** the notes file isn't on `main`. Add it in a PR, choose a new higher version, and tag that.
 - **"Tag vX does not match … version":** fix the version on `main`, choose a new higher version, and tag that.
-- **Notes need fixing after a release:** edit `releases/<version>.md` in a PR (that fixes the site after the next sync). For GitHub and the modal, ask the user first, because it changes a public page. Then:
+- **Notes need fixing after a release:** edit `releases/<version>.md` in a PR (merging it redeploys the site). For GitHub and the modal, ask the user first, because it changes a public page. Then:
 
   ```bash
   awk 'NR == 1 && $0 == "---" { fm = 1; next } fm && $0 == "---" { fm = 0; next } !fm' releases/$version.md > /tmp/notes.md

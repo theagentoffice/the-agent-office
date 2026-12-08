@@ -1,0 +1,35 @@
+name: Site deploy
+
+# The website, theagentoffice.app, is built in the private repo and reads its /releases page
+# from this repo's releases/. When a notes change reaches main, this starts the private repo's
+# Vercel deploy, which deploys the site with the new notes.
+#
+# Secrets live in the `release` environment, which only main and v* tags can use:
+# - PRIVATE_SITE_REPO names the website's repo. It's its own secret, not PRIVATE_VIDEO_REPO,
+#   though both name the same repo today, so moving video/ can't redirect this.
+# - SITE_DEPLOY_TOKEN is a fine-grained token for that one repo with only Actions: read and
+#   write. That's more than starting workflows: it can start any workflow there that has
+#   workflow_dispatch, and cancel, re-run or delete runs and their logs. It can't read or
+#   change code or secrets. Keep it to this job. It expires; when it does, this run fails and
+#   needs a new token. The private repo's Vercel deploy workflow says why this is a token and
+#   not a Vercel deploy hook.
+
+on:
+  push:
+    branches: [main]
+    paths: ['releases/**']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  deploy:
+    name: start the site deploy
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - name: Start the private repo's Vercel deploy
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DEPLOY_TOKEN }}
+          REPO: ${{ secrets.PRIVATE_SITE_REPO }}
+        run: gh workflow run vercel-deploy.yml --repo "$REPO" --ref main
