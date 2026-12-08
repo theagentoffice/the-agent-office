@@ -539,8 +539,8 @@ export class PrWatcher {
     const problems: PrProblem[] = [];
 
     // 2. Check for merge conflicts
-    if (this.config.triggers.conflicts && pr.mergeable === false && !state.reportedConflict) {
-      state.reportedConflict = true;
+    const newConflict = this.config.triggers.conflicts && pr.mergeable === false && !state.reportedConflict;
+    if (newConflict) {
       problems.push({ kind: 'conflict', conflictingFiles: [] });
     } else if (pr.mergeable === true) {
       state.reportedConflict = false;
@@ -652,6 +652,7 @@ export class PrWatcher {
     }
 
     if (!current()) return null;
+    if (newConflict) state.reportedConflict = true;
     if (state.heldBack.length) {
       problems.splice(0, problems.length, ...joinReviews([...state.heldBack, ...problems]));
       state.heldBack = [];

@@ -818,7 +818,7 @@ describe('PrWatcher', () => {
   describe('failed checks it skips', () => {
     const prUrl = 'https://github.com/acme/app/pull/1';
     const setup = (base: Array<{ name: string; conclusion: string }>) => {
-      const pull = { number: 1, state: 'open', merged: false, mergeable: true, head: { sha: 'h1', ref: 'fix-bug' }, base: { ref: 'main' }, user: { login: 'worker-bot' } };
+      const pull = { number: 1, state: 'open', merged: false, mergeable: true as boolean, head: { sha: 'h1', ref: 'fix-bug' }, base: { ref: 'main' }, user: { login: 'worker-bot' } };
       const responses: Record<string, unknown> = {
         '/repos/acme/app/pulls/1': pull,
         '/repos/acme/app/commits/main/check-runs?per_page=100': { check_runs: base.map((r, i) => ({ id: 900 + i, status: 'completed', html_url: null, ...r })) },
@@ -845,7 +845,7 @@ describe('PrWatcher', () => {
         return watcher.pollOne(state);
       };
       const sent = () => events.flatMap((e) => e.problems.map((p) => (p.kind === 'failed_check' ? p.checkName : p.kind)));
-      return { push, sent, fetched, failing };
+      return { push, sent, fetched, failing, pull };
     };
 
     it('skips a check that fails on the base branch too, and sends the rest', async () => {
@@ -854,13 +854,15 @@ describe('PrWatcher', () => {
       assert.deepEqual(s.sent(), ['lint']);
     });
 
-    it('sends a failed check once the base branch can be read again, after a read that failed', async () => {
+    it('sends a failed check and a conflict once the base branch can be read again, after a read that failed', async () => {
       const s = setup([]);
+      s.pull.mergeable = false;
       s.failing.add('/repos/acme/app/commits/main/check-runs?per_page=100');
       await assert.rejects(s.push('h1', [{ id: 1, name: 'lint', conclusion: 'failure' }]), /503/);
       assert.deepEqual(s.sent(), []);
       await s.push('h1', [{ id: 1, name: 'lint', conclusion: 'failure' }]);
-      assert.deepEqual(s.sent(), ['lint']);
+      await s.push('h1', [{ id: 1, name: 'lint', conclusion: 'failure' }]);
+      assert.deepEqual(s.sent(), ['conflict', 'lint']);
     });
 
     it("doesn't read the base branch when nothing new failed", async () => {
