@@ -294,7 +294,7 @@ function render(store: Store, body: HTMLElement, settings: Settings, tab: Settin
   cols.appendChild(editorSection(settings, reload));
   cols.appendChild(messageStyleSection(settings, reload));
   cols.appendChild(permissionsSection(store, settings, reload));
-  cols.appendChild(autoReviewSection(store, settings, reload));
+  cols.appendChild(autoReviewSection(store, settings));
   cols.appendChild(prFooterSection(settings, reload));
   cols.appendChild(autoWatchSection(settings, reload));
   cols.appendChild(newWorkersSection(store, settings));
@@ -1155,35 +1155,15 @@ const ON_OFF_CHOICES: Array<{ value: OnOff; label: string }> = [
   { value: 'off', label: 'Off' },
 ];
 
-function autoReviewSection(store: Store, settings: Settings, reload: () => Promise<void>): HTMLElement {
+function autoReviewSection(store: Store, settings: Settings): HTMLElement {
+  const repos = el('button', 'btn small', 'Open Settings → Repos');
+  repos.type = 'button';
+  repos.addEventListener('click', () => openWorkspaceRepos(store));
   const card = settingCard(
     'Automatic review',
-    settings.autoReview
-      ? 'When a worker opens a PR with a large diff, sensitive files or changed tests, the office hires a reviewer to check it before it reaches you.'
-      : "Workers' PRs go straight to you. You can still ask for a review from a worker's panel.",
-    choiceTabs(
-      'Automatic review',
-      ON_OFF_CHOICES,
-      settings.autoReview ? 'on' : 'off',
-      (value) => api.saveAutoReview(value === 'on'),
-      reload,
-    ),
+    "Which agent and model review workers' work. Review before the PR is turned on or off for each repo in Settings → Repos, where a repo can also pick a skill its reviewer follows. You can always ask for a review from a worker's panel.",
+    [repos],
   );
-  if (settings.autoReview) {
-    card.appendChild(subSetting(
-      'Review before the PR',
-      settings.reviewBeforePr
-        ? "Every worker's finished work is reviewed first. The worker opens its PR only after the reviewer approves."
-        : 'Workers open their PR as soon as the work is done, and only risky PRs get a reviewer.',
-      choiceTabs(
-        'Review before the PR',
-        ON_OFF_CHOICES,
-        settings.reviewBeforePr ? 'on' : 'off',
-        (value) => api.saveReviewBeforePr(value === 'on'),
-        reload,
-      ),
-    ));
-  }
   const reviewer = reviewerLines(store, settings);
   card.append(...reviewer.nodes);
   bindLive(store, card, reviewer.redraw);

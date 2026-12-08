@@ -335,10 +335,6 @@ export const api = {
     call<{ since: string | null }>('/api/settings/stepping-away', { method: 'PUT', body: JSON.stringify({ enabled }) }),
   saveAutoApprove: (enabled: boolean) =>
     call<{ enabled: boolean }>('/api/settings/auto-approve', { method: 'PUT', body: JSON.stringify({ enabled }) }),
-  saveAutoReview: (enabled: boolean) =>
-    call<{ enabled: boolean }>('/api/settings/auto-review', { method: 'PUT', body: JSON.stringify({ enabled }) }),
-  saveReviewBeforePr: (enabled: boolean) =>
-    call<{ enabled: boolean }>('/api/settings/review-before-pr', { method: 'PUT', body: JSON.stringify({ enabled }) }),
   /** An empty model lets the office pick one. */
   saveReviewer: (runner: ReviewerRunner, model: string) =>
     call<{ runner: ReviewerRunner; model: string }>('/api/settings/reviewer', { method: 'PUT', body: JSON.stringify({ runner, model }) }),

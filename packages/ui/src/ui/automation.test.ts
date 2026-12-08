@@ -48,12 +48,12 @@ const { automationRows, coverageSummary, SPEND_NOTE } = await import('./automati
 type ClaimWorker = import('./automation.js').ClaimWorker;
 
 const OFF: RepoAutomationSettings = {
-  qa: false, autoDev: false, autoMerge: false, readyLabel: 'ready for development', qaCommand: null, proposedQaCommand: null, maxFixAttempts: 2, maxOpenPrs: 3, paused: false, stopped: false, coverageCadence: 'day',
+  qa: false, autoDev: false, autoMerge: false, readyLabel: 'ready for development', qaCommand: null, proposedQaCommand: null, maxFixAttempts: 2, maxOpenPrs: 3, paused: false, stopped: false, coverageCadence: 'day', review: true, reviewSkill: null,
 };
 
 function view(settings: Partial<RepoAutomationSettings> = {}, extra: Partial<RepoAutomationView> = {}): RepoAutomationView {
   return {
-    path: '/code/app', name: 'app', github: 'acme/app', settings: { ...OFF, ...settings }, readyLabelExists: true, blocked: null,
+    path: '/code/app', name: 'app', github: 'acme/app', settings: { ...OFF, ...settings }, reviewSkills: [], reviewSkillMissing: false, readyLabelExists: true, blocked: null,
     runs: [], coverage: [], findings: [], claims: [], coverageRound: null, commitsSinceCoverage: null, ...extra,
   };
 }
@@ -112,8 +112,8 @@ describe('Settings → Repos automation', () => {
     const order = (v: RepoAutomationView) => render(v).row.all().filter((n) => n.tagName === 'INPUT').map((n) => n.attrs.get('aria-label'));
     const qa = 'The command that runs this repo’s end-to-end suite';
     const label = 'The label that lets Auto-development take an issue';
-    assert.deepEqual(order(view({ qa: true, autoDev: true })), ['Automatic QA', qa, 'Auto-development', label, 'Fix rounds after a failed verification or CI, shared with the PR watcher', 'Open PRs automation may hold in this repo at once', 'Auto-merge PRs']);
-    assert.deepEqual(order(view({ qa: true })), ['Automatic QA', qa, 'Auto-development', 'Auto-merge PRs']);
+    assert.deepEqual(order(view({ qa: true, autoDev: true })), ['Automatic QA', qa, 'Auto-development', label, 'Fix rounds after a failed verification or CI, shared with the PR watcher', 'Open PRs automation may hold in this repo at once', 'Review before the PR', 'Auto-merge PRs']);
+    assert.deepEqual(order(view({ qa: true })), ['Automatic QA', qa, 'Auto-development', 'Review before the PR', 'Auto-merge PRs']);
     assert.equal(render(view({ autoDev: true })).button('Run QA discovery'), undefined);
     assert.doesNotMatch(render(view({ qa: true, qaCommand: 'npm test' })).row.text(), /Needed before anything QA writes/);
   });
@@ -266,6 +266,42 @@ describe('Settings → Repos automation', () => {
     const line = busy.row.all().find((n) => n.className === 'automation-claim')!;
     assert.equal(line.children[0]!.className, 'spinner');
     assert.equal(render(view({ qa: true }, { coverage: [coverage[0]!] })).button('Close 0 gaps'), undefined);
+  });
+
+  it('turns Review before the PR on or off for the repo, on by default (issue #36)', () => {
+    const on = render(view());
+    assert.equal(on.input('Review before the PR').checked, true);
+    assert.match(on.row.text(), /Every worker's finished work in this repo is reviewed first/);
+    on.input('Review before the PR').checked = false;
+    on.input('Review before the PR').fire('change');
+    assert.deepEqual(on.saved, [{ review: false }]);
+    assert.match(render(view({ review: false })).row.text(), /open their PR as soon as the work is done\. You can still ask for a review/);
+  });
+
+  it('picks the review skill from the repo’s skills, or none (issue #36)', () => {
+    const skills = [
+      { id: 'checklist', name: 'App checklist', from: 'repo' as const },
+      { id: 'security', name: 'Security', from: 'committed' as const },
+      { id: 'style', name: 'Style', from: 'global' as const },
+    ];
+    const { saved, row } = render(view({}, { reviewSkills: skills }));
+    const select = row.all().find((n) => n.tagName === 'SELECT' && n.attrs.get('aria-label') === 'Review skill')!;
+    assert.deepEqual(select.children.map((o) => o.textContent), ['None', 'App checklist (this repo)', 'Security (in the repo)', 'Style (general)']);
+    assert.equal(select.value, '');
+    select.value = 'security';
+    select.fire('change');
+    select.value = '';
+    select.fire('change');
+    assert.deepEqual(saved, [{ reviewSkill: 'security' }, { reviewSkill: null }]);
+    assert.doesNotMatch(row.text(), /not found/);
+  });
+
+  it('says when the picked review skill is gone, and keeps it picked (issue #36)', () => {
+    const { row } = render(view({ reviewSkill: 'security' }, { reviewSkillMissing: true }));
+    const select = row.all().find((n) => n.tagName === 'SELECT' && n.attrs.get('aria-label') === 'Review skill')!;
+    assert.equal(select.value, 'security');
+    assert.equal(select.children.at(-1)!.textContent, 'security (not found)');
+    assert.match(row.text(), /Review skill not found/);
   });
 
   it('saves how often coverage is updated, from a dropdown of five', () => {

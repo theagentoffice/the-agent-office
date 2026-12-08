@@ -5576,33 +5576,11 @@ describe('office tools a runner asks to use', () => {
   });
 });
 
-describe('automatic review turned off', () => {
-  /** An office with automatic review off, where hiring a reviewer is only counted. */
-  function noAutoReview() {
-    const o = office(['Ada']);
-    o.manager.setAutoReview(false);
-    const hired: string[] = [];
-    o.manager.hireReviewer = async (workerId: string) => {
-      hired.push(workerId);
-      return null;
-    };
-    return { ...o, hired };
-  }
-
-  it('hires no reviewer when a worker finishes, however risky the work', async () => {
-    const { manager, id, hired } = noAutoReview();
-    // Diffs are not even looked at, so nothing here can trigger a review.
-    manager['shouldAutoReview'] = async () => assert.fail('the diff should not be checked');
-    await manager.maybeAutoReview(id);
-    assert.deepEqual(hired, []);
-  });
-
-  it('still hires one when the user asks for a review', async () => {
-    const { manager, id, hired } = noAutoReview();
-    await manager.requestReview(id);
-    assert.deepEqual(hired, [id]);
-  });
-});
+/** Turns Review before the PR off for one repo, as its row in Settings → Repos does. */
+function reviewOff(manager: AgentManager, repoPath: string): void {
+  const cfg = manager['cfg'];
+  cfg.repos = { ...cfg.repos, automation: { ...cfg.repos.automation, [repoPath]: { review: false } } };
+}
 
 describe('review before the PR', () => {
   const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -5659,34 +5637,42 @@ describe('review before the PR', () => {
     assert.deepEqual(hired, []);
   });
 
-  it('keeps today’s flow with the switch off', async () => {
+  it('keeps today’s flow with the switch off for the worker’s repo', async () => {
     const { manager, hired, reply, view } = onBranch();
-    manager.setReviewBeforePr(false);
+    reviewOff(manager, '/tmp/agent-office-test');
     reply('All done and committed.\nREADY_FOR_REVIEW: abc1234');
     await tick();
     assert.deepEqual(hired, []);
     assert.equal(view().status, 'idle');
   });
 
-  it('keeps today’s flow with automatic review off', async () => {
-    const { manager, hired, reply } = onBranch();
-    manager.setAutoReview(false);
+  it('goes by each worker’s own repo: on for one, off for another', async () => {
+    const { manager, id, live, hired, reply } = onBranch();
+    reviewOff(manager, '/tmp/agent-office-other');
     reply('READY_FOR_REVIEW: abc1234');
+    await tick();
+    assert.deepEqual(hired, [id]);
+
+    hired.length = 0;
+    live.record.repoPath = '/tmp/agent-office-other';
+    live.record.reviewerId = null;
+    reply('READY_FOR_REVIEW: def5678');
     await tick();
     assert.deepEqual(hired, []);
   });
 
-  it('skips the review on the PR when its commit was already approved', async () => {
-    const { manager, id, live, hired } = onBranch();
-    live.record.approvedSha = 'abc1234';
-    manager['worktreeHead'] = async () => 'abc1234';
-    manager['shouldAutoReview'] = async () => ({ trigger: true, reasons: ['Large diff'] });
-    await manager.maybeAutoReview(id);
-    assert.deepEqual(hired, []);
-
-    manager['worktreeHead'] = async () => 'def5678';
-    await manager.maybeAutoReview(id);
+  it('still reviews on request in a repo with the switch off', async () => {
+    const { manager, id, hired } = onBranch();
+    reviewOff(manager, '/tmp/agent-office-test');
+    await manager.requestReview(id);
     assert.deepEqual(hired, [id]);
+  });
+
+  it('hires no reviewer when a PR opens, however risky the work', async () => {
+    const { hired, reply } = onBranch();
+    reply('Opened https://github.com/acme/app/pull/9');
+    await tick();
+    assert.deepEqual(hired, []);
   });
 
   /** Ada's finished work, with no PR yet, under review by Rex. */
@@ -5697,6 +5683,7 @@ describe('review before the PR', () => {
     o.manager['live'].get(rex!.id)!.record.reviewingId = ada!.id;
     adaLive.record.reviewerId = rex!.id;
     adaLive.record.branch = 'ask-1-export';
+    adaLive.record.repoPath = '/tmp/agent-office-test';
     adaLive.reviewSha = 'abc1234def';
     o.manager['worktreeHead'] = async () => 'abc1234def';
     await ada!.runner.start();
@@ -5961,7 +5948,7 @@ describe('review before the PR', () => {
 
   it('only approves, without a prompt, with the switch off', async () => {
     const { manager, ada, rex } = await underReview();
-    manager.setReviewBeforePr(false);
+    reviewOff(manager, ada.view().repoPath!);
     await manager.dismissReviewer(rex.id, 'approved');
     await tick();
     await tick();
@@ -6058,7 +6045,6 @@ describe('a standing review', () => {
 
   it('ends when the reviewer approves, without waking the worker', async () => {
     const { manager, ada, rex, send, said } = await reviewed();
-    manager.setReviewBeforePr(false);
     assert.equal((await send({ outcome: 'approved' })).isError, undefined);
     assert.equal(ada.runner.prompts.length, 0);
     assert.ok(said().some((t) => t.includes('Approved. Nothing needs fixing.')));

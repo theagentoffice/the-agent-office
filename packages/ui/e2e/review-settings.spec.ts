@@ -23,9 +23,7 @@ test.beforeAll(async () => {
 });
 
 test.afterEach(async () => {
-  await call('PUT', '/api/settings/review-before-pr', { enabled: true });
   await call('PUT', '/api/settings/reviewer', { runner: 'different', model: '' });
-  await call('PUT', '/api/settings/auto-review', { enabled: true });
 });
 
 async function signedIn(page: Page): Promise<void> {
@@ -53,30 +51,16 @@ const openCard = async (page: Page) => {
   return page.locator('#autoReviewCard');
 };
 
-// ASK-275 / e598a2b4 card text: "Every worker's finished work is reviewed first. The worker opens its PR only after the reviewer approves."
-// and, when off: "Workers open their PR as soon as the work is done, and only risky PRs get a reviewer."
-test.describe('Settings → General → Automatic review → Review before the PR', () => {
-  test('is on by default, and Off says workers open their PR as soon as the work is done', async ({ page }) => {
+// Issue #36: Review before the PR is each repo's, in Settings → Repos. The General card keeps the reviewer and links there.
+test.describe('Settings → General → Automatic review', () => {
+  test('has no office-wide switches, and its button opens Settings → Repos', async ({ page }) => {
     await signedIn(page);
     const card = await openCard(page);
-    const tabs = card.getByRole('tablist', { name: 'Review before the PR' });
-    await expect(card).toContainText("Every worker's finished work is reviewed first. The worker opens its PR only after the reviewer approves.");
-    await expect(tabs.getByRole('tab', { name: 'On', exact: true })).toHaveAttribute('aria-selected', 'true');
-    await tabs.getByRole('tab', { name: 'Off', exact: true }).click();
-    await expect(card).toContainText('Workers open their PR as soon as the work is done, and only risky PRs get a reviewer.');
-    await expect.poll(async () => (await settings()).reviewBeforePr).toBe(false);
-    await page.reload();
-    await expect(page.locator('#signIn')).toBeHidden();
-    const again = await openCard(page);
-    await expect(again.getByRole('tablist', { name: 'Review before the PR' }).getByRole('tab', { name: 'Off', exact: true })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  test('is not offered while Automatic review is off', async ({ page }) => {
-    await call('PUT', '/api/settings/auto-review', { enabled: false });
-    await signedIn(page);
-    const card = await openCard(page);
-    await expect(card.getByRole('tablist', { name: 'Automatic review' }).getByRole('tab', { name: 'Off', exact: true })).toHaveAttribute('aria-selected', 'true');
-    await expect(card.getByRole('tablist', { name: 'Review before the PR' })).toHaveCount(0);
+    await expect(card).toContainText('Review before the PR is turned on or off for each repo in Settings → Repos');
+    await expect(card.getByRole('tablist')).toHaveCount(0);
+    await card.getByRole('button', { name: 'Open Settings → Repos' }).click();
+    await expect(page.getByRole('tab', { name: 'Repos', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#reposCard')).toBeVisible();
   });
 });
 
@@ -187,16 +171,12 @@ test.describe('Settings → General → Automatic review → a reviewer on one a
 // worker, Same as the worker, or an agent) and that a model is for "a reviewer on this agent". So these check the refusal (400), that its
 // message names the field, and that nothing was saved. ari-home answered the QUESTION on the exact wording by choosing to keep these checks and not pin the wording.
 test.describe('Review settings API refusals', () => {
-  test('Review before the PR refuses anything but true or false, and keeps the setting as it was', async () => {
-    await call('PUT', '/api/settings/review-before-pr', { enabled: true });
-    for (const body of [{}, { enabled: 'yes' }, { enabled: 1 }, { enabled: null }]) {
-      const refused = await call('PUT', '/api/settings/review-before-pr', body);
-      expect(refused.status, JSON.stringify(body)).toBe(400);
-      expect(String(refused.body.error)).toMatch(/enabled/);
+  test('the office-wide Review before the PR and Automatic review routes are gone', async () => {
+    for (const path of ['/api/settings/review-before-pr', '/api/settings/auto-review']) {
+      expect((await call('PUT', path, { enabled: false })).status, path).toBe(404);
     }
-    expect((await settings()).reviewBeforePr).toBe(true);
-    expect((await call('PUT', '/api/settings/review-before-pr', { enabled: false })).body).toEqual({ enabled: false });
-    expect((await settings()).reviewBeforePr).toBe(false);
+    expect(await settings()).not.toHaveProperty('reviewBeforePr');
+    expect(await settings()).not.toHaveProperty('autoReview');
   });
 
   test('the reviewer refuses a place that is not one of the six, a model that is not text, and a model for Different or Same', async () => {

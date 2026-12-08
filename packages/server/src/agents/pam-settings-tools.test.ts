@@ -12,7 +12,7 @@ const home = mkdtempSync(join(tmpdir(), 'agent-office-pam-settings-'));
 process.env.AGENT_OFFICE_HOME = home;
 delete process.env.AGENT_OFFICE_CONFIG;
 const { EventBus } = await import('../bus.js');
-const { DEFAULT_CONFIG } = await import('../config.js');
+const { DEFAULT_CONFIG, repoAutomation, saveRepoAutomation } = await import('../config.js');
 const { openDb, Repositories } = await import('../db/index.js');
 const { CAPABILITIES, RUNNER_CHOICES } = await import('../protocol.js');
 const { officeSettings, pamSettings } = await import('../http/office-settings.js');
@@ -32,6 +32,8 @@ function office() {
   manager.restoreFromDb();
   const settings = officeSettings({ cfg, bus, agents: manager, snapshot: () => ({}) as Snapshot, voiceSettings: () => ({ enabled: cfg.voice?.enabled === true, rewrite: cfg.voice?.rewrite === true }) as never,
     runnerHealth: () => Object.fromEntries(RUNNER_CHOICES.map((id) => [id, { status: 'ok', error: null, version: '1' }])) as never,
+    repos: async () => [{ name: 'app', path: '/code/app', baseBranch: 'main', isDefault: true }, { name: 'web', path: '/code/web', baseBranch: 'main', isDefault: false }],
+    saveRepoAutomation: async (path, patch) => saveRepoAutomation(cfg, path, patch),
   });
   manager.settings = pamSettings(cfg, settings);
   const tools = manager.officeTools(PAM_ID)!;
@@ -95,12 +97,12 @@ describe("Pam's setting tools", () => {
 
   it('refuses a bad value and leaves the setting as it was', async () => {
     const { cfg, call, saved, changed } = office();
-    for (const [id, value] of [['auto-review', 'maybe'], ['editor', 'notepad'], ['auto-compact', '10'], ['message-style', 'loud']]) {
-      const bad = await call('set_setting', { id, value });
+    for (const [id, value, part] of [['review-before-pr', 'maybe', 'app'], ['editor', 'notepad'], ['auto-compact', '10'], ['message-style', 'loud']]) {
+      const bad = await call('set_setting', { id, value, part });
       assert.equal(bad.error, true, id);
       assert.match(bad.text, /takes/, id);
     }
-    assert.equal(cfg.agents.autoReview, DEFAULT_CONFIG.agents.autoReview);
+    assert.equal(repoAutomation(cfg, '/code/app').review, true);
     assert.deepEqual(saved(), {});
     assert.deepEqual(changed(), []);
   });
@@ -146,8 +148,15 @@ describe("Pam's setting tools", () => {
 
   it('changes the review settings and the Workers order', async () => {
     const { cfg, call, saved } = office();
-    assert.equal((await call('set_setting', { id: 'review-before-pr', value: 'false' })).error, false);
-    assert.equal(saved().agents.review.beforePr, false);
+    // Review before the PR is each repo's own: Pam asks which one.
+    const unnamed = await call('set_setting', { id: 'review-before-pr', value: 'false' });
+    assert.equal(unnamed.error, true);
+    assert.match(unnamed.text, /Say which repo, as part: app, web\. Each repo has its own switch in Settings → Repos/);
+    assert.equal((await call('set_setting', { id: 'review-before-pr', value: 'false', part: 'app' })).error, false);
+    assert.equal(saved().repos.automation['/code/app'].review, false);
+    assert.equal(repoAutomation(cfg, '/code/web').review, true);
+    assert.match((await call('get_setting', { id: 'review-before-pr' })).text, /is \{"app":false,"web":true\}/);
+    assert.match((await call('set_setting', { id: 'review-before-pr', value: 'true', part: 'nowhere' })).text, /nowhere is not one of the office's repos/);
 
     const reviewer = await call('set_setting', { id: 'reviewer', value: 'claude opus' });
     assert.equal(reviewer.error, false, reviewer.text);

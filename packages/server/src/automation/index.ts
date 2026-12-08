@@ -2,8 +2,9 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { expandPath, PR_FOOTER, repoAutomation, reviewsBeforePr, saveRepoAutomation, type Config, type CoverageCadence, type RepoAutomation } from '../config.js';
 import type { AutomationStore, Repositories, StoredClaim, StoredRepro } from '../db/repositories.js';
-import type { Agent, AutomationRun, CoverageState, HireRequest, RepoAutomationView } from '../protocol.js';
+import type { Agent, AutomationRun, CoverageState, HireRequest, RepoAutomationView, ReviewSkillChoice } from '../protocol.js';
 import { displayKey, isMidTurn } from '../protocol.js';
+import { skillsFor } from '../skills/sync.js';
 import { run } from '../util.js';
 import type { AutomationHooks } from '../agents/manager.js';
 import { buildQaBrief } from '../sources/github/brief.js';
@@ -797,7 +798,7 @@ export class Automation implements AutomationHooks {
     }
 
     // passed, or existing failures only, with the fix itself checked apart from them.
-    if (reviewsBeforePr(this.cfg)) {
+    if (reviewsBeforePr(this.cfg, repo)) {
       const worker = this.deps.office.listAgents().find((x) => x.id === record.id) ?? record;
       if (worker.approvedSha !== sha) {
         this.store.advanceClaim(claim.issueKey, ['verification'], { detail: `Verified ${sha.slice(0, 7)}; waiting for a review before the PR.` });
@@ -918,7 +919,7 @@ export class Automation implements AutomationHooks {
     claim = this.store.getClaim(claim.issueKey)!;
     this.deps.onChange?.();
 
-    if (reviewsBeforePr(this.cfg) && record.approvedSha !== sha) {
+    if (reviewsBeforePr(this.cfg, repo) && record.approvedSha !== sha) {
       this.store.advanceClaim(claim.issueKey, ['verification'], { detail: `Publishing ${sha.slice(0, 7)} on your say-so once its review approves it.` });
       // A worker already in review: its reviewer's approval publishes this commit.
       if (!record.reviewerId) {
@@ -1040,11 +1041,14 @@ export class Automation implements AutomationHooks {
       : !github
         ? "This repo's origin isn't on GitHub."
         : null;
+    const reviewSkills = reviewSkillChoices(key);
     return {
       path: key,
       name: basename(key),
       github,
       settings,
+      reviewSkills,
+      reviewSkillMissing: !!settings.reviewSkill && !reviewSkills.some((s) => s.id === settings.reviewSkill),
       readyLabelExists,
       blocked,
       runs: this.store.listRuns(key, 10),
@@ -1054,6 +1058,15 @@ export class Automation implements AutomationHooks {
       coverageRound,
       commitsSinceCoverage,
     };
+  }
+}
+
+/** The skills a reviewer can follow in a repo, for its Review skill dropdown. */
+function reviewSkillChoices(path: string): ReviewSkillChoice[] {
+  try {
+    return skillsFor({ name: basename(path), path }).map((s) => ({ id: s.id, name: s.name, from: s.fromRepo ? 'committed' : s.scope === 'repo' ? 'repo' : 'global' }));
+  } catch {
+    return [];
   }
 }
 

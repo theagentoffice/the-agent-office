@@ -49,10 +49,10 @@ export interface BriefContext {
 export const START_WORK = 'START_WORK:';
 export const READY_FOR_REVIEW = 'READY_FOR_REVIEW:';
 
-/** The standing instructions, plus the review and PR footer rules while they are on. */
-export function houseRules(cfg: Config): string[] {
+/** The standing instructions, plus the review rule while it is on for the worker's repo, and the PR footer rule while it is on. */
+export function houseRules(cfg: Config, repoPath: string | null): string[] {
   const rules = [...whoYouWorkFor(), ...cfg.agents.standingInstructions];
-  if (reviewsBeforePr(cfg)) {
+  if (reviewsBeforePr(cfg, repoPath)) {
     rules.push(`When your change is done, commit it, print \`${READY_FOR_REVIEW} <commit sha>\` on its own line, and do not push or open a PR until the office says the review passed.`);
   }
   if (cfg.agents.prFooter !== false) rules.push(`End the PR description with the line \`${PR_FOOTER}\`.`);

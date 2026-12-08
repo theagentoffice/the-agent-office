@@ -51,6 +51,7 @@ import { emitTracking, factFromAgent } from '../tracking/emit.js';
 import { takeCrashes } from '../tracking/crashes.js';
 import { officeDay } from './day.js';
 import { repoPersonas } from '../skills/agents.js';
+import { skillsFor } from '../skills/sync.js';
 import { toolkitItemName } from '../skills/usage.js';
 import { runnerSettings } from '../agents/runner-settings.js';
 import { workerInstructions } from '../agents/worker-instructions.js';
@@ -189,7 +190,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
       post: (job, id, post) => slack.postJob(job, id, post),
       owner: (team) => slack.ownerName(team),
       autoPr: () => slack.autoPr,
-      reviewBeforePr: () => reviewsBeforePr(cfg),
+      reviewBeforePr: (repoPath) => reviewsBeforePr(cfg, repoPath),
       bus,
     });
     agents.onJob = (event) => jobs.onJobEvent(event);
@@ -365,6 +366,8 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     runnerHealth: () => deps.runnerHealth?.() ?? uncheckedRunners(),
     refreshCliHealth: deps.refreshCliHealth,
     recheckRunner: deps.recheckRunner,
+    repos: () => listRepos(cfg),
+    saveRepoAutomation: (path, patch) => automation.update(path, patch),
   });
   agents.settings = pamSettings(cfg, settings);
 
@@ -1940,8 +1943,6 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     editor: resolveEditor(cfg),
     ...runnerSettings(cfg),
     autoApprove: cfg.agents.autoApprove === true,
-    autoReview: cfg.agents.autoReview !== false,
-    reviewBeforePr: cfg.agents.review.beforePr !== false,
     reviewerRunner: cfg.agents.review.reviewerRunner,
     reviewerModel: cfg.agents.review.reviewerModel,
     prFooter: cfg.agents.prFooter !== false,
@@ -2070,24 +2071,6 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     const { enabled } = (req.body ?? {}) as { enabled?: unknown };
     try {
       return { enabled: settings.autoApprove(enabled) };
-    } catch (err) {
-      return refuse(reply, err);
-    }
-  });
-
-  app.put('/api/settings/auto-review', async (req, reply) => {
-    const { enabled } = (req.body ?? {}) as { enabled?: unknown };
-    try {
-      return { enabled: settings.autoReview(enabled) };
-    } catch (err) {
-      return refuse(reply, err);
-    }
-  });
-
-  app.put('/api/settings/review-before-pr', async (req, reply) => {
-    const { enabled } = (req.body ?? {}) as { enabled?: unknown };
-    try {
-      return { enabled: settings.reviewBeforePr(enabled) };
     } catch (err) {
       return refuse(reply, err);
     }
@@ -2224,6 +2207,9 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     if (typeof patch === 'string') return reply.code(400).send({ error: patch });
     const path = expandPath(body.path);
     if (!(await listRepos(cfg)).some((r) => r.path === path)) return reply.code(404).send({ error: `${path} is not one of the office's repos.` });
+    if (patch.reviewSkill && !skillsFor({ name: basename(path), path }).some((s) => s.id === patch.reviewSkill)) {
+      return reply.code(400).send({ error: `${patch.reviewSkill} is not one of this repo's skills.` });
+    }
     await automation.update(path, patch);
     return automation.view(path);
   });
@@ -3300,7 +3286,7 @@ async function worktreeFor(ticketKey: string, repoPath: string): Promise<boolean
 /** A Settings change to a repo's automation, checked; a string says what is wrong. */
 function automationPatch(body: Record<string, unknown>): Partial<RepoAutomation> | string {
   const patch: Partial<RepoAutomation> = {};
-  for (const key of ['qa', 'autoDev', 'autoMerge', 'paused', 'stopped'] as const) {
+  for (const key of ['qa', 'autoDev', 'autoMerge', 'paused', 'stopped', 'review'] as const) {
     if (body[key] === undefined) continue;
     if (typeof body[key] !== 'boolean') return `${key} must be true or false.`;
     patch[key] = body[key];
@@ -3322,6 +3308,10 @@ function automationPatch(body: Record<string, unknown>): Partial<RepoAutomation>
   if (body.coverageCadence !== undefined) {
     if (!COVERAGE_CADENCES.includes(body.coverageCadence as CoverageCadence)) return `coverageCadence must be one of ${COVERAGE_CADENCES.join(', ')}.`;
     patch.coverageCadence = body.coverageCadence as CoverageCadence;
+  }
+  if (body.reviewSkill !== undefined) {
+    if (body.reviewSkill !== null && (typeof body.reviewSkill !== 'string' || !body.reviewSkill.trim())) return 'reviewSkill must be a skill id or null.';
+    patch.reviewSkill = body.reviewSkill === null ? null : body.reviewSkill.trim();
   }
   return patch;
 }

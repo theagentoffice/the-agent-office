@@ -12,6 +12,7 @@ export interface RepoRule {
 /**
  * Automatic QA and Auto-development for one repo (issue #418). Both are off
  * until the user turns them on for that repo; a repo with no entry is off.
+ * Review before the PR is set here too, and is on until turned off (issue #36).
  */
 export interface RepoAutomation {
   qa: boolean;
@@ -34,6 +35,10 @@ export interface RepoAutomation {
   stopped: boolean;
   /** How often a QA worker brings the coverage map up to date with what changed on the base branch. */
   coverageCadence: CoverageCadence;
+  /** Every worker's finished work is reviewed before its PR is opened (issue #36). On for a new repo. */
+  review: boolean;
+  /** The id of the skill a reviewer follows in this repo, or null for none. */
+  reviewSkill: string | null;
 }
 
 export type CoverageCadence = 'commit' | 'day' | 'week' | 'month' | 'manual';
@@ -51,6 +56,8 @@ export const DEFAULT_REPO_AUTOMATION: RepoAutomation = {
   paused: false,
   stopped: false,
   coverageCadence: 'day',
+  review: true,
+  reviewSkill: null,
 };
 
 export interface Config {
@@ -192,11 +199,6 @@ export interface Config {
      */
     autoApprove: boolean;
     /**
-     * Hire a reviewer by itself when a worker's PR looks risky. Off, reviews
-     * only happen when the user asks for one.
-     */
-    autoReview: boolean;
-    /**
      * End every PR a worker opens with PR_FOOTER. The brief asks for it, and
      * the office adds it to the PR itself when the worker forgets.
      */
@@ -207,18 +209,12 @@ export interface Config {
       enabled: boolean;
       /** Max concurrent reviewers (don't take desks, but still use usage). */
       maxConcurrent: number;
-      /** Diff lines threshold to trigger automatic review. */
-      largeDiffThreshold: number;
-      /** File patterns that trigger automatic review (globs). */
+      /** File patterns whose changes Auto-development's verification hands to a person (globs). */
       sensitivePatterns: string[];
-      /** Whether to review when tests are changed or deleted. */
-      reviewTestChanges: boolean;
       /** Preferred runner for reviewers: 'different' uses a different runner from the worker. */
       reviewerRunner: ReviewerRunner;
       /** The model for a reviewer on `reviewerRunner` when that is an agent; empty lets the office pick. */
       reviewerModel: string;
-      /** While automatic review is on, every worker's finished work is reviewed before its PR is opened. */
-      beforePr: boolean;
     };
   };
   /** Kinds of worker to hire, managed in Settings. */
@@ -516,12 +512,10 @@ export const DEFAULT_CONFIG: Config = {
     adoptStatuses: ['in_progress'],
     resumeOnStart: true,
     autoApprove: true,
-    autoReview: true,
     prFooter: true,
     review: {
       enabled: true,
       maxConcurrent: 2,
-      largeDiffThreshold: 500,
       sensitivePatterns: [
         '**/auth/**',
         '**/payment*/**',
@@ -530,10 +524,8 @@ export const DEFAULT_CONFIG: Config = {
         '**/secrets/**',
         '**/config/prod*',
       ],
-      reviewTestChanges: true,
       reviewerRunner: 'different',
       reviewerModel: '',
-      beforePr: true,
     },
   },
   messageStyle: 'technical',
@@ -657,7 +649,7 @@ export function configPath(): string {
  * Raised, with a step in `migrateConfig`, whenever a default changes that
  * existing config.json files already have written into them.
  */
-const CONFIG_VERSION = 9;
+const CONFIG_VERSION = 10;
 
 /**
  * Reads the signed-in user's config.json over the defaults. A missing file is fine
@@ -762,9 +754,44 @@ function migrateConfig(file: unknown): boolean {
   }
   // Auto mode is on by default (ASK-326), for every office: Home's card says so and how to turn it off.
   if (from < 9 && isPlainObject(agents) && agents.autoApprove === false) agents.autoApprove = true;
+  // Review before the PR moved to each repo (issue #36): every repo the office knows keeps what the office-wide
+  // switches said. They stay in the file for one release, so an older office still reads them.
+  if (from < 10 && isPlainObject(agents)) {
+    const review = isPlainObject(agents.review) ? agents.review : {};
+    const on = agents.autoReview !== false && review.beforePr !== false;
+    const repos = isPlainObject(file.repos) ? file.repos : {};
+    const automation = isPlainObject(repos.automation) ? repos.automation : {};
+    for (const path of knownRepoPaths(repos)) {
+      const saved = automation[path];
+      automation[path] = { ...(isPlainObject(saved) ? saved : {}), review: on };
+    }
+    file.repos = { ...repos, automation };
+  }
 
   file.configVersion = CONFIG_VERSION;
   return true;
+}
+
+/** The repos a config file names, by checkout path: with automation settings, added by hand, and the Toolkit's repo library. */
+function knownRepoPaths(repos: Record<string, unknown>): string[] {
+  const rules = [repos.default, ...Object.values(isPlainObject(repos.byProject) ? repos.byProject : {}), ...(Array.isArray(repos.known) ? repos.known : [])];
+  const paths = [
+    ...Object.keys(isPlainObject(repos.automation) ? repos.automation : {}),
+    ...rules.flatMap((r) => (isPlainObject(r) && typeof r.path === 'string' ? [r.path] : [])),
+    ...libraryRepoPaths(),
+  ];
+  return [...new Set(paths.map(expandPath))];
+}
+
+/** The repos in the Toolkit's library, read from its state file without the skills code, which reads this config. */
+function libraryRepoPaths(): string[] {
+  try {
+    const state: unknown = JSON.parse(readFileSync(join(activeStateDir(), 'skills-state.json'), 'utf8'));
+    const paths = isPlainObject(state) ? state.libraryRepos : null;
+    return Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : [];
+  } catch {
+    return [];
+  }
 }
 
 function writeConfigFile(path: string, file: unknown): void {
@@ -861,9 +888,9 @@ export function enabledRunners(cfg: Config): RunnerChoice[] {
   return Array.isArray(saved) ? RUNNER_CHOICES.filter((id) => saved.includes(id)) : [...RUNNER_CHOICES];
 }
 
-/** Whether finished work is reviewed before its PR: the switch, and automatic review with reviewers on. */
-export function reviewsBeforePr(cfg: Config): boolean {
-  return cfg.agents.autoReview !== false && cfg.agents.review.enabled && cfg.agents.review.beforePr !== false;
+/** Whether finished work in a repo is reviewed before its PR: the repo's switch, with reviewers on. No repo, no PR. */
+export function reviewsBeforePr(cfg: Config, repoPath: string | null): boolean {
+  return !!repoPath && cfg.agents.review.enabled && repoAutomation(cfg, repoPath).review;
 }
 
 /** config.json is edited by hand too, so anything that is not a known editor means Cursor. */
@@ -881,6 +908,9 @@ export function repoAutomation(cfg: Config, repoPath: string): RepoAutomation {
     qa: merged.qa === true,
     autoDev: merged.autoDev === true,
     autoMerge: merged.autoMerge === true,
+    // On unless turned off: only a real `false` keeps a repo's work from waiting for its review.
+    review: merged.review !== false,
+    reviewSkill: typeof merged.reviewSkill === 'string' && merged.reviewSkill.trim() ? merged.reviewSkill.trim() : null,
     paused: merged.paused === true,
     stopped: merged.stopped === true,
     readyLabel: typeof merged.readyLabel === 'string' && merged.readyLabel.trim() ? merged.readyLabel.trim() : DEFAULT_REPO_AUTOMATION.readyLabel,

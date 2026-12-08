@@ -30,7 +30,7 @@ export function buildJiraBrief(cfg: Config, input: JiraBriefInput): string {
 
   if (note?.trim()) parts.push('', '## Note from the user', note.trim());
 
-  const rules = houseRules(cfg);
+  const rules = houseRules(cfg, input.repoPath);
   if (rules.length) {
     parts.push('', '## House rules', ...rules.map((s) => `- ${s}`));
   }

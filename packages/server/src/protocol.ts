@@ -2832,10 +2832,6 @@ export interface Settings {
   autoCompact: AutoCompact;
   /** Auto mode: every request is approved without asking. */
   autoApprove: boolean;
-  /** A reviewer is hired by itself when a worker's PR looks risky. */
-  autoReview: boolean;
-  /** With autoReview on, every worker's finished work is reviewed before its PR is opened. */
-  reviewBeforePr: boolean;
   /** The agent reviewers run on, and its model; an empty model lets the office pick. */
   reviewerRunner: ReviewerRunner;
   reviewerModel: string;
@@ -3695,6 +3691,18 @@ export interface RepoAutomationSettings {
   paused: boolean;
   stopped: boolean;
   coverageCadence: 'commit' | 'day' | 'week' | 'month' | 'manual';
+  /** Every worker's finished work is reviewed before its PR is opened (issue #36). */
+  review: boolean;
+  /** The id of the skill a reviewer follows here, or null for none. */
+  reviewSkill: string | null;
+}
+
+/** A skill a repo's reviewer can follow, as the Review skill dropdown lists it. */
+export interface ReviewSkillChoice {
+  id: string;
+  name: string;
+  /** The library's own, saved for the repo, or committed in it. */
+  from: 'global' | 'repo' | 'committed';
 }
 
 /** Where a piece of automated work is, as the status line names it. */
@@ -3780,6 +3788,10 @@ export interface RepoAutomationView {
   /** owner/repo, or null when the office can't tell which GitHub repo this is. */
   github: string | null;
   settings: RepoAutomationSettings;
+  /** The skills a reviewer can follow in this repo; a repo's own stands in for a global one with the same id. */
+  reviewSkills: ReviewSkillChoice[];
+  /** The picked review skill is no longer one of `reviewSkills`. */
+  reviewSkillMissing: boolean;
   /** Whether the repo has the Ready label: null when it could not be checked. */
   readyLabelExists: boolean | null;
   /** Why nothing can run right now, if something is missing. */

@@ -377,9 +377,7 @@ describe('a Slack job’s worker', () => {
         commit(o.web);
       }
       execFileSync('git', ['-C', o.web, 'update-ref', 'refs/remotes/origin/main', 'main']);
-      o.manager['cfg'].repos.automation = { [o.web]: { autoMerge } } as never;
-      // Only the reviews Auto-merge asks for, not the ones a PR opening asks for.
-      o.manager['cfg'].agents.autoReview = false;
+      o.manager['cfg'].repos.automation = { [o.web]: { autoMerge, review: false } } as never;
       const reviews: string[] = [];
       o.manager.hireReviewer = async (id: string) => (reviews.push(id), null);
       const job = opts.job !== false;
