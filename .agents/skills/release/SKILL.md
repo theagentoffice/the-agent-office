@@ -115,7 +115,7 @@ gh run watch "$(gh run list --repo theagentoffice/the-agent-office --workflow de
 gh release view "v$version" --repo theagentoffice/the-agent-office
 ```
 
-The release should list `The-Agent-Office-mac-arm64.zip` and `.dmg`, and, once the Linux job finishes, the AppImage, `.deb` and `latest-linux.yml`. Its notes should be your bullets followed by the "Read it on theagentoffice.app/releases" link and the install section. The send to every user waits for approval on the `release-email` environment; check the test email first.
+The release should list `The-Agent-Office-mac-arm64.zip` and `.dmg`, and, once the Linux job finishes, the AppImage, `.deb` and `latest-linux.yml`. Its notes should be your bullets followed by the "Read it on theagentoffice.app/releases" link and the install section. The email goes out on its own: the test to the internal list, then the send to every user right after, with no approval step. Get the notes right before you tag, because there's no chance to stop the email once the Mac release publishes. To stop a release's email, cancel the run before the Mac job finishes.
 
 ## When it fails
 

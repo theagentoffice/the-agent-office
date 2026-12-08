@@ -306,8 +306,9 @@ jobs:
 
   # Release email (#592). These run after the release is published, so a failed
   # email never takes the release down. The test goes to the internal list in
-  # RELEASE_EMAIL_TEST_TO; the send to every user waits for approval on the
-  # release-email environment (Settings > Environments, with required reviewers).
+  # RELEASE_EMAIL_TEST_TO; the send to every user follows right after, with no
+  # approval step. Its secret lives in the release-email environment, which only
+  # main and v* tags can use. To hold a send back, add required reviewers there.
   release-email-test:
     needs: build-mac
     runs-on: ubuntu-latest
