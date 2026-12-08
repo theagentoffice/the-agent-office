@@ -30,9 +30,10 @@ function office() {
   bus.subscribe((e) => events.push(e));
   const manager = new AgentManager(cfg, new Repositories(openDb(':memory:')), {} as WorkSources, bus, { onAnswer() {} } as unknown as Game);
   manager.restoreFromDb();
+  const repoList = [{ name: 'app', path: '/code/app', baseBranch: 'main', isDefault: true }, { name: 'web', path: '/code/web', baseBranch: 'main', isDefault: false }];
   const settings = officeSettings({ cfg, bus, agents: manager, snapshot: () => ({}) as Snapshot, voiceSettings: () => ({ enabled: cfg.voice?.enabled === true, rewrite: cfg.voice?.rewrite === true }) as never,
     runnerHealth: () => Object.fromEntries(RUNNER_CHOICES.map((id) => [id, { status: 'ok', error: null, version: '1' }])) as never,
-    repos: async () => [{ name: 'app', path: '/code/app', baseBranch: 'main', isDefault: true }, { name: 'web', path: '/code/web', baseBranch: 'main', isDefault: false }],
+    repos: async () => repoList,
     saveRepoAutomation: async (path, patch) => saveRepoAutomation(cfg, path, patch),
   });
   manager.settings = pamSettings(cfg, settings);
@@ -53,7 +54,7 @@ function office() {
     await manager.answerPermission(PAM_ID, request.id, allow);
     return { request, ...(await pending) };
   };
-  return { cfg, call, saved, changed, card, answer };
+  return { cfg, call, saved, changed, card, answer, repoList };
 }
 
 describe("Pam's setting tools", () => {
@@ -147,7 +148,7 @@ describe("Pam's setting tools", () => {
   });
 
   it('changes the review settings and the Workers order', async () => {
-    const { cfg, call, saved } = office();
+    const { cfg, call, saved, repoList } = office();
     // Review before the PR is each repo's own: Pam asks which one.
     const unnamed = await call('set_setting', { id: 'review-before-pr', value: 'false' });
     assert.equal(unnamed.error, true);
@@ -156,6 +157,9 @@ describe("Pam's setting tools", () => {
     assert.equal(saved().repos.automation['/code/app'].review, false);
     assert.equal(repoAutomation(cfg, '/code/web').review, true);
     assert.match((await call('get_setting', { id: 'review-before-pr' })).text, /is \{"app":false,"web":true\}/);
+    // Two repos with one name are told apart by path.
+    repoList.push({ name: 'web', path: '/src/web', baseBranch: 'main', isDefault: false });
+    assert.match((await call('get_setting', { id: 'review-before-pr' })).text, /is \{"app":false,"\/code\/web":true,"\/src\/web":true\}/);
     assert.match((await call('set_setting', { id: 'review-before-pr', value: 'true', part: 'nowhere' })).text, /nowhere is not one of the office's repos/);
 
     const reviewer = await call('set_setting', { id: 'reviewer', value: 'claude opus' });

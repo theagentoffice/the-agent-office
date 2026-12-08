@@ -62,10 +62,13 @@ export function officeSettings(d: SettingsDeps) {
       return enabled as boolean;
     },
 
-    /** Whether finished work in a repo, by its name or path, is reviewed before its PR; every repo's without one. */
+    /** Whether finished work in a repo, by its name or path, is reviewed before its PR; every repo's without one, by name. */
     async repoReview(repo: string | undefined): Promise<boolean | Record<string, boolean>> {
       if (repo) return repoAutomation(cfg, (await needRepo(d, repo)).path).review;
-      return Object.fromEntries((await d.repos?.() ?? []).map((r) => [r.name, repoAutomation(cfg, r.path).review]));
+      const all = (await d.repos?.()) ?? [];
+      // By name, or by path for a name two repos share, so neither hides the other.
+      const key = (r: RepoChoice) => (all.filter((o) => o.name === r.name).length > 1 ? r.path : r.name);
+      return Object.fromEntries(all.map((r) => [key(r), repoAutomation(cfg, r.path).review]));
     },
 
     /** Turns Review before the PR on or off for one repo, as its row in Settings → Repos does. */

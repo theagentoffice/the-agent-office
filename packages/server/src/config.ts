@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, isAbsolute } from 'node:path';
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { DEFAULT_PORT, EDITORS, RUNNER_CHOICES, WORKERS_SORTS } from './protocol.js';
+import { reposUnder } from './git/repos.js';
 import type { AutoCompact, Editor, MessageStyle, PermissionLevel, Persona, RepoChoice, ReviewerRunner, RunnerChoice, RunnerMode, RunnerSetup, SlackScope, SourceId, TrackerId, WorkersSort } from './protocol.js';
 
 export interface RepoRule {
@@ -754,7 +755,7 @@ function migrateConfig(file: unknown): boolean {
   }
   // Auto mode is on by default (ASK-326), for every office: Home's card says so and how to turn it off.
   if (from < 9 && isPlainObject(agents) && agents.autoApprove === false) agents.autoApprove = true;
-  // Review before the PR moved to each repo (issue #36): every repo the office knows keeps what the office-wide
+  // Review before the PR moved to each repo (issue #36): every repo the office knows or finds keeps what the office-wide
   // switches said. They stay in the file for one release, so an older office still reads them.
   if (from < 10 && isPlainObject(agents)) {
     const review = isPlainObject(agents.review) ? agents.review : {};
@@ -772,12 +773,17 @@ function migrateConfig(file: unknown): boolean {
   return true;
 }
 
-/** The repos a config file names, by checkout path: with automation settings, added by hand, and the Toolkit's repo library. */
+/**
+ * The repos a config file names or finds, by checkout path: with automation settings, added by hand,
+ * found under its repo folders, and the Toolkit's repo library.
+ */
 function knownRepoPaths(repos: Record<string, unknown>): string[] {
+  const roots = Array.isArray(repos.roots) ? repos.roots.filter((r): r is string => typeof r === 'string') : DEFAULT_CONFIG.repos.roots;
   const rules = [repos.default, ...Object.values(isPlainObject(repos.byProject) ? repos.byProject : {}), ...(Array.isArray(repos.known) ? repos.known : [])];
   const paths = [
     ...Object.keys(isPlainObject(repos.automation) ? repos.automation : {}),
     ...rules.flatMap((r) => (isPlainObject(r) && typeof r.path === 'string' ? [r.path] : [])),
+    ...reposUnder(roots),
     ...libraryRepoPaths(),
   ];
   return [...new Set(paths.map(expandPath))];

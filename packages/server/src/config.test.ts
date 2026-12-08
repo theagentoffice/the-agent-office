@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
@@ -362,10 +362,15 @@ describe('repo automation (issue #418)', () => {
 
 describe('review before the PR, per repo (issue #36)', () => {
   const library = join(home, 'skills-state.json');
+  // A repo the office only finds by looking in its repo folders, one level down, and one two levels down.
+  const root = join(home, 'code');
+  const found = join(root, 'found');
+  const nested = join(root, 'org', 'nested');
+  for (const dir of [found, nested]) mkdirSync(join(dir, '.git'), { recursive: true });
   const old = (agents: Record<string, unknown>) => write({
     configVersion: 9,
     agents,
-    repos: { automation: { '/code/app': { qa: true } }, known: [{ path: '/code/known', baseBranch: 'main' }] },
+    repos: { roots: [root], automation: { '/code/app': { qa: true } }, known: [{ path: '/code/known', baseBranch: 'main' }] },
   });
   beforeEach(() => writeFileSync(library, JSON.stringify({ libraryRepos: ['/code/lib'] })));
   after(() => rmSync(library, { force: true }));
@@ -373,7 +378,7 @@ describe('review before the PR, per repo (issue #36)', () => {
   it('turns it off for every repo the office knows when automatic review was off', () => {
     old({ autoReview: false });
     const cfg = loadConfig();
-    for (const path of ['/code/app', '/code/known', '/code/lib']) assert.equal(repoAutomation(cfg, path).review, false, path);
+    for (const path of ['/code/app', '/code/known', '/code/lib', found, nested]) assert.equal(repoAutomation(cfg, path).review, false, path);
     assert.equal(repoAutomation(cfg, '/code/app').qa, true);
     // Kept for a release, so an older office reads the same.
     assert.equal(onDisk().agents.autoReview, false);

@@ -27,13 +27,7 @@ export async function listRepos(cfg: Config, opts: { refresh?: boolean } = {}): 
   for (const rule of Object.values(cfg.repos.byProject)) remember(rule);
   for (const rule of cfg.repos.known) remember(rule);
 
-  const paths = new Set(configured.keys());
-  for (const root of cfg.repos.roots) {
-    const folder = expandPath(root);
-    // A folder that is a repo itself counts too: picking the repo is the natural thing to do.
-    if (isCheckout(folder)) paths.add(folder);
-    else for (const path of findRepos(folder, 1)) paths.add(path);
-  }
+  const paths = new Set([...configured.keys(), ...reposUnder(cfg.repos.roots)]);
 
   const hidden = new Set(cfg.repos.hidden.map(expandPath));
   const repos = await Promise.all(
@@ -54,6 +48,18 @@ export async function listRepos(cfg: Config, opts: { refresh?: boolean } = {}): 
   repos.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
   cache = { at: Date.now(), repos };
   return repos;
+}
+
+/** The checkouts found under the repo folders, two levels deep. */
+export function reposUnder(roots: string[]): string[] {
+  const paths: string[] = [];
+  for (const root of roots) {
+    const folder = expandPath(root);
+    // A folder that is a repo itself counts too: picking the repo is the natural thing to do.
+    if (isCheckout(folder)) paths.push(folder);
+    else paths.push(...findRepos(folder, 1));
+  }
+  return paths;
 }
 
 /** Folders in the home folder that macOS guards: even looking inside makes it ask permission. */
