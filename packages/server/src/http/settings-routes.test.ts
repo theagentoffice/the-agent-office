@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -23,8 +24,6 @@ const ROUTES: Array<[string, unknown, unknown]> = [
   ['/api/settings/editor', { editor: 'vscode' }, { editor: 'notepad' }],
   ['/api/settings/message-style', { style: 'plain' }, { style: 'loud' }],
   ['/api/settings/auto-approve', { enabled: true }, { enabled: 'yes' }],
-  ['/api/settings/auto-review', { enabled: false }, { enabled: 'yes' }],
-  ['/api/settings/review-before-pr', { enabled: false }, { enabled: 'yes' }],
   ['/api/settings/reviewer', { runner: 'different' }, { runner: 'nobody' }],
   ['/api/settings/pr-footer', { enabled: false }, { enabled: 'yes' }],
   ['/api/settings/auto-watch', { enabled: true }, { enabled: 'yes' }],
@@ -36,9 +35,10 @@ const ROUTES: Array<[string, unknown, unknown]> = [
 ];
 
 describe('the settings routes Pam shares', () => {
-  const start = async () => {
+  const start = async (setup?: (cfg: typeof DEFAULT_CONFIG) => void) => {
     const cfg = structuredClone(DEFAULT_CONFIG);
     cfg.port = 0;
+    setup?.(cfg);
     const noop = () => undefined;
     const app = await buildServer({
       cfg,
@@ -48,7 +48,7 @@ describe('the settings routes Pam shares', () => {
       // Just enough of the office for its setters and a snapshot.
       agents: {
         listAgents: () => [], listSpaces: () => [], listPrevious: () => [], limits: {}, queueView: () => [], reviewQueueView: () => [], modelMenu: CLAUDE_MODEL_MENU,
-        setAutoApprove: noop, setAutoReview: noop, setReviewBeforePr: noop, setReviewer: noop, setPrFooter: noop, setAutoWatch: noop, moveOffRunner: async () => undefined,
+        setAutoApprove: noop, setReviewer: noop, setPrFooter: noop, setAutoWatch: noop, moveOffRunner: async () => undefined,
         fillSetup: (setup: unknown) => setup, menuFor: () => CLAUDE_MODEL_MENU,
       } as never,
       pollers: [],
@@ -59,7 +59,7 @@ describe('the settings routes Pam shares', () => {
     });
     const put = (url: string, body: unknown) =>
       app.inject({ method: 'PUT', url, headers: { [SESSION_HEADER]: token, 'content-type': 'application/json' }, payload: JSON.stringify(body) });
-    return { app, put };
+    return { app, put, cfg };
   };
 
   it('refuses a bad value as the caller’s mistake', async () => {
@@ -96,6 +96,36 @@ describe('the settings routes Pam shares', () => {
         assert.equal(res.statusCode, 500, `${url} ${res.body}`);
         assert.match(res.json().message, /not valid JSON, so settings were not saved/, url);
       }
+    } finally {
+      rmSync(join(home, 'config.json'), { force: true });
+      await app.close();
+    }
+  });
+
+  it("saves a repo's Review before the PR and review skill, and refuses a skill it doesn't have (issue #36)", async () => {
+    const repo = join(home, 'app');
+    mkdirSync(join(repo, '.claude', 'skills', 'security'), { recursive: true });
+    writeFileSync(join(repo, '.claude', 'skills', 'security', 'SKILL.md'), '---\nname: Security\ndescription: Security checks\n---\nCheck it.\n');
+    execFileSync('git', ['init', '--quiet', repo]);
+    const { app, put, cfg } = await start((c) => {
+      c.repos.roots = [];
+      c.repos.known = [{ path: repo, baseBranch: 'main' }];
+    });
+    writeFileSync(join(home, 'config.json'), '{}');
+    try {
+      const saved = await put('/api/automation', { path: repo, review: false, reviewSkill: 'security' });
+      assert.equal(saved.statusCode, 200, saved.body);
+      assert.equal(saved.json().settings.review, false);
+      assert.equal(saved.json().settings.reviewSkill, 'security');
+      assert.deepEqual(saved.json().reviewSkills, [{ id: 'security', name: 'Security', from: 'committed' }]);
+      assert.equal(saved.json().reviewSkillMissing, false);
+
+      for (const bad of [{ reviewSkill: 'nowhere' }, { reviewSkill: 7 }, { reviewSkill: '  ' }, { review: 'yes' }]) {
+        const refused = await put('/api/automation', { path: repo, ...bad });
+        assert.equal(refused.statusCode, 400, JSON.stringify(bad));
+      }
+      assert.equal(cfg.repos.automation[repo]?.reviewSkill, 'security');
+      assert.equal((await put('/api/automation', { path: repo, reviewSkill: null })).json().settings.reviewSkill, null);
     } finally {
       rmSync(join(home, 'config.json'), { force: true });
       await app.close();

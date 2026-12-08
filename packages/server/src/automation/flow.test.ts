@@ -153,8 +153,7 @@ async function setup(automation: { qa: boolean; autoDev: boolean; maxFixAttempts
   await git(dir, 'push', '--quiet', 'origin', 'main');
 
   const cfg = structuredClone(DEFAULT_CONFIG);
-  cfg.repos.automation = { [dir]: { ...automation, qaCommand: SUITE } };
-  cfg.agents.review.beforePr = opts.reviewFirst ?? false;
+  cfg.repos.automation = { [dir]: { ...automation, qaCommand: SUITE, review: opts.reviewFirst ?? false } };
   const repos = new Repositories(openDb(':memory:'));
   const github = new FakeGitHub(dir, origin);
   const office = new FakeOffice(dir);

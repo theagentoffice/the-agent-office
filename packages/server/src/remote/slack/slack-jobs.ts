@@ -98,8 +98,8 @@ export interface SlackJobsDeps {
   /** The owner's name in the workspace, for "waiting on <owner>". */
   owner(team: string): string;
   autoPr?: () => boolean;
-  /** Whether finished work is reviewed before its PR, so the worker waits for the review to pass. */
-  reviewBeforePr?: () => boolean;
+  /** Whether finished work in a repo is reviewed before its PR, so the worker waits for the review to pass. */
+  reviewBeforePr?: (repoPath: string | null) => boolean;
   bus: Pick<EventBus, 'subscribe'>;
   now?: () => number;
   /** Waits before a post is tried again or a worker is called stuck; tests don't. */
@@ -243,7 +243,7 @@ export class SlackJobs {
       if (!ticket) return;
       try {
         const worker = await this.deps.agents.hire(
-          { ticketKey: ticket.key, repo: repoPath, note: featureNote(this.autoPr(), this.reviewFirst()), kind: 'ticket' },
+          { ticketKey: ticket.key, repo: repoPath, note: featureNote(this.autoPr(), this.reviewFirst(repoPath)), kind: 'ticket' },
           { autoStart: true },
         );
         job.agentId = worker.id;
@@ -258,7 +258,7 @@ export class SlackJobs {
     }
     try {
       const worker = await this.deps.agents.hire(
-        { task: reportFor(idea, job.reporter), repo: repoPath, kind: 'ask', note: verifyNote(this.autoPr(), this.reviewFirst()) },
+        { task: reportFor(idea, job.reporter), repo: repoPath, kind: 'ask', note: verifyNote(this.autoPr(), this.reviewFirst(repoPath)) },
         { worktree: true, autoStart: true },
       );
       job.agentId = worker.id;
@@ -599,7 +599,7 @@ export class SlackJobs {
   private async finished(job: SlackJobRecord, agentId: string, name: string, approved: boolean): Promise<void> {
     const worker = this.deps.agents.get(agentId);
     if (!this.autoPr() || worker?.prUrl || worker?.reviewerId) return;
-    const reviewing = this.reviewFirst() && !approved;
+    const reviewing = this.reviewFirst(worker?.repoPath ?? job.repo) && !approved;
     const counter = reviewing ? 'auto-pr-review' : 'auto-pr';
     const asked = job.counters[counter] ?? 0;
     if (asked >= 2) return;
@@ -617,8 +617,8 @@ export class SlackJobs {
     return this.deps.autoPr?.() === true;
   }
 
-  private reviewFirst(): boolean {
-    return this.deps.reviewBeforePr?.() === true;
+  private reviewFirst(repoPath: string | null): boolean {
+    return this.deps.reviewBeforePr?.(repoPath) === true;
   }
 
   private expired(job: SlackJobRecord): boolean {

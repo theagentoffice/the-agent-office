@@ -149,7 +149,7 @@ export function buildAskBrief(cfg: Config, input: AskBriefInput): string {
   // half of them contradict a research job: "work only inside this worktree"
   // forbids reading the very code it was sent to look at, and two of them ask
   // for a PR that cannot exist. Research gets rules that match the job.
-  const rules = research ? researchRules(cfg, worktreePath, repoPath, extraRepos) : houseRules(cfg);
+  const rules = research ? researchRules(cfg, worktreePath, repoPath, extraRepos) : houseRules(cfg, repoPath);
   if (rules.length) {
     parts.push('', '## House rules', ...rules.map((s) => `- ${s}`));
   }

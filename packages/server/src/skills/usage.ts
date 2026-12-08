@@ -218,6 +218,11 @@ export class ToolkitUsage {
     this.count(worker, () => [{ kind: 'mcp', itemKey: serverKey }]);
   }
 
+  /** A skill the office's brief told a worker to follow, such as a repo's review skill, by its key. */
+  briefed(worker: Worker, itemKey: string): void {
+    this.count(worker, () => [{ kind: 'skill', itemKey }]);
+  }
+
   /** The worker's turn is over: what it uses next counts again. */
   endTurn(workerId: string): void {
     this.turns.delete(workerId);

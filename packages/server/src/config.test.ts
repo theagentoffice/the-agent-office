@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, beforeEach, describe, it } from 'node:test';
@@ -10,7 +10,7 @@ process.env.AGENT_OFFICE_HOME = home;
 delete process.env.AGENT_OFFICE_CONFIG;
 const {
   DEFAULT_CONFIG, DEFAULT_REPO_AUTOMATION, accountDir, adoptSharedState, authDir, configPath, factoryOrgUrl, loadConfig, notesRoot, rememberRepo,
-  previewPorts, repoAutomation, resolveEditor, saveConfigFields, saveConfigValue, savePreviewPort, saveRepoAutomation, setActiveAccount, uploadsRoot,
+  previewPorts, repoAutomation, resolveEditor, reviewsBeforePr, saveConfigFields, saveConfigValue, savePreviewPort, saveRepoAutomation, setActiveAccount, uploadsRoot,
 } = await import('./config.js');
 
 const file = join(home, 'config.json');
@@ -40,10 +40,10 @@ describe('saving a setting', () => {
     });
   });
 
-  it('saves automatic review without touching the rest of the agents section', () => {
+  it('saves the PR footer without touching the rest of the agents section', () => {
     write({ agents: { autoApprove: true, review: { maxConcurrent: 3 } } });
-    saveConfigFields('agents', { autoReview: false });
-    assert.deepEqual(onDisk(), { agents: { autoApprove: true, review: { maxConcurrent: 3 }, autoReview: false } });
+    saveConfigFields('agents', { prFooter: false });
+    assert.deepEqual(onDisk(), { agents: { autoApprove: true, review: { maxConcurrent: 3 }, prFooter: false } });
   });
 
   it('keeps a repo remembered since the office started when the repo folders are saved', () => {
@@ -70,7 +70,7 @@ describe('loading the config', () => {
   it('starts in auto mode, and keeps it off where it was turned off since', () => {
     write({});
     assert.equal(loadConfig().agents.autoApprove, true);
-    write({ configVersion: 9, agents: { autoApprove: false } });
+    write({ configVersion: 10, agents: { autoApprove: false } });
     assert.equal(loadConfig().agents.autoApprove, false);
   });
 
@@ -78,7 +78,7 @@ describe('loading the config', () => {
     write({ configVersion: 8, agents: { ...DEFAULT_CONFIG.agents, autoApprove: false } });
     assert.equal(loadConfig().agents.autoApprove, true);
     assert.equal(onDisk().agents.autoApprove, true);
-    assert.equal(onDisk().configVersion, 9);
+    assert.equal(onDisk().configVersion, 10);
     assert.equal(onDisk().agents.runnerMode, DEFAULT_CONFIG.agents.runnerMode);
 
     const chosen = onDisk();
@@ -129,7 +129,7 @@ describe('loading the config', () => {
       suggestionsRule,
     ]);
     assert.deepEqual(onDisk().agents.standingInstructions, rules);
-    assert.equal(onDisk().configVersion, 9);
+    assert.equal(onDisk().configVersion, 10);
   });
 
   it('gives a new install the rule to share screenshots of a visible change before the PR', () => {
@@ -159,7 +159,7 @@ describe('loading the config', () => {
     const rules = loadConfig().agents.standingInstructions;
     assert.deepEqual(rules, ['Stay in the worktree.', defaultRule, suggestionsRule, 'Print the PR URL.', apiCheckRule]);
     assert.deepEqual(onDisk().agents.standingInstructions, rules);
-    assert.equal(onDisk().configVersion, 9);
+    assert.equal(onDisk().configVersion, 10);
     assert.deepEqual(loadConfig().agents.standingInstructions, rules);
   });
 
@@ -178,7 +178,7 @@ describe('loading the config', () => {
     write({ configVersion: 5, agents: { standingInstructions: ['Stay in the worktree.', shots, 'Print the PR URL.'] } });
     const rules = loadConfig().agents.standingInstructions;
     assert.deepEqual(rules, ['Stay in the worktree.', shots, apiCheckRule, 'Print the PR URL.']);
-    assert.equal(onDisk().configVersion, 9);
+    assert.equal(onDisk().configVersion, 10);
     assert.deepEqual(loadConfig().agents.standingInstructions, rules);
   });
 
@@ -189,7 +189,7 @@ describe('loading the config', () => {
     const rules = loadConfig().agents.standingInstructions;
     assert.deepEqual(rules, ['Stay in the worktree.', questionRule, edited]);
     assert.match(questionRule, /\(A\)/);
-    assert.equal(onDisk().configVersion, 9);
+    assert.equal(onDisk().configVersion, 10);
     assert.deepEqual(loadConfig().agents.standingInstructions, rules);
   });
 
@@ -209,7 +209,7 @@ describe('loading the config', () => {
     assert.equal(factory.projectId, null);
     assert.deepEqual(factory.headers, { 'X-Other': 'kept' });
     assert.equal(factory.filter.limit, 60);
-    assert.equal(onDisk().configVersion, 9);
+    assert.equal(onDisk().configVersion, 10);
   });
 
   it('keeps an 8090 organization connection that is already set up', () => {
@@ -318,13 +318,13 @@ describe('each signed-in user', () => {
 
 describe('repo automation (issue #418)', () => {
   it('is off for every repo in a config from before it existed, and the file is left alone', () => {
-    write({ configVersion: 9, repos: { roots: ['~/src'] } });
+    write({ configVersion: 10, repos: { roots: ['~/src'] } });
     const cfg = loadConfig();
     assert.deepEqual(cfg.repos.automation, {});
     assert.deepEqual(repoAutomation(cfg, '/code/app'), DEFAULT_REPO_AUTOMATION);
     assert.equal(DEFAULT_REPO_AUTOMATION.qa, false);
     assert.equal(DEFAULT_REPO_AUTOMATION.autoDev, false);
-    assert.deepEqual(onDisk(), { configVersion: 9, repos: { roots: ['~/src'] } });
+    assert.deepEqual(onDisk(), { configVersion: 10, repos: { roots: ['~/src'] } });
   });
 
   it('saves one repo at a time, keeps the rest of repos, and survives a reload', () => {
@@ -357,5 +357,62 @@ describe('repo automation (issue #418)', () => {
     assert.equal(a.autoDev, false);
     assert.equal(a.maxFixAttempts, DEFAULT_REPO_AUTOMATION.maxFixAttempts);
     assert.equal(a.readyLabel, DEFAULT_REPO_AUTOMATION.readyLabel);
+  });
+});
+
+describe('review before the PR, per repo (issue #36)', () => {
+  const library = join(home, 'skills-state.json');
+  // A repo the office only finds by looking in its repo folders, one level down, and one two levels down.
+  const root = join(home, 'code');
+  const found = join(root, 'found');
+  const nested = join(root, 'org', 'nested');
+  for (const dir of [found, nested]) mkdirSync(join(dir, '.git'), { recursive: true });
+  const old = (agents: Record<string, unknown>) => write({
+    configVersion: 9,
+    agents,
+    repos: { roots: [root], automation: { '/code/app': { qa: true } }, known: [{ path: '/code/known', baseBranch: 'main' }] },
+  });
+  beforeEach(() => writeFileSync(library, JSON.stringify({ libraryRepos: ['/code/lib'] })));
+  after(() => rmSync(library, { force: true }));
+
+  it('turns it off for every repo the office knows when automatic review was off', () => {
+    old({ autoReview: false });
+    const cfg = loadConfig();
+    for (const path of ['/code/app', '/code/known', '/code/lib', found, nested]) assert.equal(repoAutomation(cfg, path).review, false, path);
+    assert.equal(repoAutomation(cfg, '/code/app').qa, true);
+    // Kept for a release, so an older office reads the same.
+    assert.equal(onDisk().agents.autoReview, false);
+    assert.equal(onDisk().configVersion, 10);
+  });
+
+  it('turns it off for them when review before the PR was off', () => {
+    old({ review: { beforePr: false } });
+    assert.equal(repoAutomation(loadConfig(), '/code/known').review, false);
+  });
+
+  it('keeps it on for them when both were on, and once moved, never moves it again', () => {
+    old({ autoReview: true });
+    const cfg = loadConfig();
+    for (const path of ['/code/app', '/code/known', '/code/lib']) assert.equal(repoAutomation(cfg, path).review, true, path);
+    saveRepoAutomation(cfg, '/code/app', { review: false });
+    assert.equal(repoAutomation(loadConfig(), '/code/app').review, false);
+  });
+
+  it('starts a new repo on, with no review skill', () => {
+    old({ autoReview: false });
+    const cfg = loadConfig();
+    assert.equal(repoAutomation(cfg, '/code/new').review, true);
+    assert.equal(repoAutomation(cfg, '/code/new').reviewSkill, null);
+    assert.equal(DEFAULT_REPO_AUTOMATION.review, true);
+  });
+
+  it('reviews before the PR only in a repo with the switch on and reviewers on, and never without a repo', () => {
+    write({ configVersion: 10, repos: { automation: { '/code/off': { review: false } } } });
+    const cfg = loadConfig();
+    assert.equal(reviewsBeforePr(cfg, '/code/on'), true);
+    assert.equal(reviewsBeforePr(cfg, '/code/off'), false);
+    assert.equal(reviewsBeforePr(cfg, null), false);
+    cfg.agents.review.enabled = false;
+    assert.equal(reviewsBeforePr(cfg, '/code/on'), false);
   });
 });

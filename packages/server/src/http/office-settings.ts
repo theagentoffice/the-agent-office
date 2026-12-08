@@ -1,5 +1,5 @@
-import { AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, EDITORS, PERMISSION_LEVELS, REVIEWER_RUNNERS, RUNNER_CHOICES, WORKER_INSTRUCTIONS, WORKERS_SORTS, compactPercent, runnerLabel, type AutoCompact, type Editor, type MessageStyle, type ReviewerRunner, type RunnerChoice, type RunnerHealth, type Snapshot, type VoiceSettings, type WorkerInstructionId, type WorkerSetup, type WorkersSort } from '../protocol.js';
-import { enabledRunners, resolveEditor, resolveRunnerChoice, saveConfigFields, saveConfigValue, saveReviewFields, type Config } from '../config.js';
+import { AUTO_COMPACT_MAX, AUTO_COMPACT_MIN, EDITORS, PERMISSION_LEVELS, REVIEWER_RUNNERS, RUNNER_CHOICES, WORKER_INSTRUCTIONS, WORKERS_SORTS, compactPercent, runnerLabel, type AutoCompact, type Editor, type MessageStyle, type ReviewerRunner, type RunnerChoice, type RunnerHealth, type Snapshot, type RepoChoice, type VoiceSettings, type WorkerInstructionId, type WorkerSetup, type WorkersSort } from '../protocol.js';
+import { enabledRunners, expandPath, repoAutomation, resolveEditor, resolveRunnerChoice, saveConfigFields, saveConfigValue, saveReviewFields, type Config, type RepoAutomation } from '../config.js';
 import type { EventBus } from '../bus.js';
 import { checkSetup, type AgentManager } from '../agents/manager.js';
 import { autoCompact, chooseRunner, runnerDefault, runnerDefaults, runnerSettings, saveAutoCompact, saveRunnerDefault, setRunnerEnabled, type RunnerSettings } from '../agents/runner-settings.js';
@@ -17,6 +17,9 @@ export interface SettingsDeps {
   runnerHealth: () => Record<RunnerChoice, RunnerHealth>;
   refreshCliHealth?: () => void;
   recheckRunner?: (id: RunnerChoice) => void;
+  /** The office's repos, and a save of one's switches as Settings → Repos makes it, for Review before the PR. */
+  repos?: () => Promise<RepoChoice[]>;
+  saveRepoAutomation?: (path: string, patch: Partial<RepoAutomation>) => Promise<RepoAutomation>;
 }
 
 /** A value a setting does not take. Its Settings route answers 400 with the message. */
@@ -59,16 +62,21 @@ export function officeSettings(d: SettingsDeps) {
       return enabled as boolean;
     },
 
-    autoReview(enabled: unknown): boolean {
-      agents.setAutoReview(onOff(enabled));
-      saveConfigFields('agents', { autoReview: enabled as boolean });
-      return enabled as boolean;
+    /** Whether finished work in a repo, by its name or path, is reviewed before its PR; every repo's without one, by name. */
+    async repoReview(repo: string | undefined): Promise<boolean | Record<string, boolean>> {
+      if (repo) return repoAutomation(cfg, (await needRepo(d, repo)).path).review;
+      const all = (await d.repos?.()) ?? [];
+      // By name, or by path for a name two repos share, so neither hides the other.
+      const key = (r: RepoChoice) => (all.filter((o) => o.name === r.name).length > 1 ? r.path : r.name);
+      return Object.fromEntries(all.map((r) => [key(r), repoAutomation(cfg, r.path).review]));
     },
 
-    reviewBeforePr(enabled: unknown): boolean {
-      agents.setReviewBeforePr(onOff(enabled));
-      saveReviewFields({ beforePr: enabled as boolean });
-      return enabled as boolean;
+    /** Turns Review before the PR on or off for one repo, as its row in Settings → Repos does. */
+    async setRepoReview(repo: string | undefined, enabled: unknown): Promise<boolean> {
+      const on = onOff(enabled);
+      const { path } = await needRepo(d, repo);
+      if (!d.saveRepoAutomation) throw new SettingError('Repos can only be changed in Settings → Repos.');
+      return (await d.saveRepoAutomation(path, { review: on })).review;
     },
 
     /** The agent new reviewers run on, and its model: none for the agent's own. */
@@ -203,13 +211,24 @@ export type OfficeSettings = ReturnType<typeof officeSettings>;
 export interface PamSetting {
   /** What it takes, for her and for an error. */
   takes: string;
-  now(part?: string): unknown;
+  now(part?: string): unknown | Promise<unknown>;
   /**
    * For a setting marked `confirm`: refuses a value it won't take before the
    * user is asked about it, and gives the new value as their card shows it.
    */
   check?(value: unknown, part?: string): string;
   change(value: unknown, part?: string): unknown | Promise<unknown>;
+}
+
+/** One of the office's repos, by its name or checkout path. */
+async function needRepo(d: SettingsDeps, repo: string | undefined): Promise<RepoChoice> {
+  const all = (await d.repos?.()) ?? [];
+  const names = all.map((r) => r.name).join(', ') || 'none yet';
+  if (!repo) throw new SettingError(`Say which repo, as part: ${names}. Each repo has its own switch in Settings → Repos.`);
+  const found = all.filter((r) => r.path === expandPath(repo) || r.name === repo);
+  if (found.length === 1) return found[0]!;
+  if (found.length > 1) throw new SettingError(`More than one repo is called ${repo}. Give its path: ${found.map((r) => r.path).join(', ')}.`);
+  throw new SettingError(`${repo} is not one of the office's repos: ${names}.`);
 }
 
 /** A value as Pam's tool sends it, text, read as the setting takes it; anything else is left for the setting to refuse. */
@@ -256,8 +275,11 @@ export function pamSettings(cfg: Config, settings: OfficeSettings): Record<strin
       },
       change: (v) => settings.autoApprove(asOnOff(v)),
     },
-    'auto-review': { takes: 'true or false', now: () => cfg.agents.autoReview !== false, change: (v) => settings.autoReview(asOnOff(v)) },
-    'review-before-pr': { takes: 'true or false', now: () => cfg.agents.review.beforePr !== false, change: (v) => settings.reviewBeforePr(asOnOff(v)) },
+    'review-before-pr': {
+      takes: 'true or false, with part set to the repo, by its name or path. Ask the user which repo first',
+      now: (part) => settings.repoReview(part),
+      change: (v, part) => settings.setRepoReview(part, asOnOff(v)),
+    },
     reviewer: {
       takes: `${REVIEWER_RUNNERS.join(', ')}, then a model for one agent when wanted, such as "claude opus"`,
       now: () => [cfg.agents.review.reviewerRunner, cfg.agents.review.reviewerModel].filter(Boolean).join(' '),

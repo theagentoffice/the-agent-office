@@ -4,8 +4,10 @@
  * repo's confirmed suite on each new base-branch commit and files the bugs it
  * confirms; Auto-development takes issues carrying the Ready label. Nothing
  * is merged unless Auto-merge PRs is on for the repo too (issue #574).
+ * Review before the PR, and the skill its reviewer follows, are set here
+ * per repo too (issue #36).
  */
-import { isMidTurn, type AgentStatus, type AutomationStage, type AutoClaim, type CoverageRow, type CoverageState, type RepoAutomationSettings, type RepoAutomationView } from '@shared';
+import { isMidTurn, type AgentStatus, type AutomationStage, type AutoClaim, type CoverageRow, type CoverageState, type RepoAutomationSettings, type RepoAutomationView, type ReviewSkillChoice } from '@shared';
 import { api } from '../net/client.js';
 import type { Store } from '../state/store.js';
 import { bindLive } from './offices.js';
@@ -191,11 +193,38 @@ function repoRow(r: RepoAutomationView, actions: AutomationActions): HTMLElement
   if (dev && devState) dev.appendChild(devState);
   const devPart = dev ?? devState;
   if (devPart) row.appendChild(devPart);
+  const reviewToggle = toggle('Review before the PR', s.review, (on, input) => actions.save(r.path, { review: on }, input));
+  reviewToggle.className += ' automation-divider';
+  row.append(reviewToggle, reviewGroup(r, actions));
   const mergeToggle = toggle('Auto-merge PRs', s.autoMerge, (on, input) => actions.save(r.path, { autoMerge: on }, input));
   mergeToggle.className += ' automation-divider';
   row.append(mergeToggle, el('p', 'm automation-note', MERGE_NOTE));
   if (s.qa || s.autoDev || s.autoMerge) row.appendChild(el('p', 'm automation-note', OFF_NOTE));
   return row;
+}
+
+const SKILL_FROM: Record<ReviewSkillChoice['from'], string> = { global: 'general', repo: 'this repo', committed: 'in the repo' };
+
+/** Under Review before the PR: what it does here, and the skill the repo's reviewer follows, if any (issue #36). */
+function reviewGroup(r: RepoAutomationView, actions: AutomationActions): HTMLElement {
+  const s = r.settings;
+  const group = el('div', 'automation-group');
+  group.appendChild(el('p', 'm automation-note', s.review
+    ? "Every worker's finished work in this repo is reviewed first. The worker opens its PR only after the reviewer approves."
+    : "Workers here open their PR as soon as the work is done. You can still ask for a review from a worker's panel."));
+  const options = [
+    { value: '', label: 'None' },
+    ...r.reviewSkills.map((k) => ({ value: k.id, label: `${k.name} (${SKILL_FROM[k.from]})` })),
+    ...(r.reviewSkillMissing && s.reviewSkill ? [{ value: s.reviewSkill, label: `${s.reviewSkill} (not found)` }] : []),
+  ];
+  const line = el('label', 'automation-field');
+  line.appendChild(el('span', 'settings-label', 'Review skill'));
+  const select: HTMLSelectElement = dropdown(options, s.reviewSkill ?? '', 'Review skill', (value) => actions.save(r.path, { reviewSkill: value || null }, select));
+  line.appendChild(select);
+  group.appendChild(line);
+  if (r.reviewSkillMissing) group.appendChild(warning('Review skill not found. Reviews here run without it until you pick another or it is back.'));
+  group.appendChild(el('p', 'm automation-note', 'A skill the reviewer follows for every review in this repo, asked for or not, such as a review checklist or security guide. None gives the usual review.'));
+  return group;
 }
 
 function qaGroup(r: RepoAutomationView, actions: AutomationActions): HTMLElement {

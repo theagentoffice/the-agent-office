@@ -62,7 +62,7 @@ describe('worker instructions in Settings', () => {
   it('saves house rules one per line, and empty puts the defaults back', () => {
     saveWorkerInstruction(cfg, 'houseRules', 'Ask one question at a time.\n\n  Never force push.  \n');
     assert.deepEqual(saved().standingInstructions, ['Ask one question at a time.', 'Never force push.']);
-    assert.deepEqual(houseRules(cfg), ['Ask one question at a time.', 'Never force push.', ...houseRules(DEFAULT_CONFIG).slice(-3)]);
+    assert.deepEqual(houseRules(cfg, '/r'), ['Ask one question at a time.', 'Never force push.', ...houseRules(DEFAULT_CONFIG, '/r').slice(-3)]);
     for (const reset of ['', DEFAULT_CONFIG.agents.standingInstructions.join('\n')]) {
       saveWorkerInstruction(cfg, 'houseRules', 'Never force push.');
       saveWorkerInstruction(cfg, 'houseRules', reset);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
-import { DEFAULT_CONFIG, PR_FOOTER, WORKER_MARK, hasWorkerMark, setActiveUsername, type Config } from '../config.js';
+import { DEFAULT_CONFIG, DEFAULT_REPO_AUTOMATION, PR_FOOTER, WORKER_MARK, hasWorkerMark, setActiveUsername, type Config } from '../config.js';
 import { CLAUDE_MODEL_MENU } from '../protocol.js';
 import { buildAskBrief } from '../agents/ask-brief.js';
 import { buildGitHubBrief } from './github/brief.js';
@@ -36,7 +36,7 @@ function askBrief(cfg: Config, kind: 'ask' | 'research'): string {
 describe('signing GitHub comments', () => {
   it('asks every worker to sign what it posts, footer or not', () => {
     for (const on of [true, false]) {
-      assert.equal(houseRules(config(on)).at(-1), workerMarkRule());
+      assert.equal(houseRules(config(on), '/r').at(-1), workerMarkRule());
       assert.ok(githubBrief(config(on)).includes(WORKER_MARK));
     }
   });
@@ -58,15 +58,15 @@ describe('signing GitHub comments', () => {
 
 describe('PR footer house rule', () => {
   it('is on by default and comes right after the standing instructions', () => {
-    const rules = houseRules(DEFAULT_CONFIG);
+    const rules = houseRules(DEFAULT_CONFIG, '/r');
     assert.equal(rules.length, DEFAULT_CONFIG.agents.standingInstructions.length + 3);
     assert.equal(rules.at(-2), `End the PR description with the line \`${PR_FOOTER}\`.`);
   });
 
   it('is left out when the setting is off', () => {
     const cfg = config(false);
-    cfg.agents.review.beforePr = false;
-    assert.deepEqual(houseRules(cfg), [...DEFAULT_CONFIG.agents.standingInstructions, workerMarkRule()]);
+    cfg.repos.automation = { '/r': { review: false } };
+    assert.deepEqual(houseRules(cfg, '/r'), [...DEFAULT_CONFIG.agents.standingInstructions, workerMarkRule()]);
   });
 
   it('reaches ticket briefs only while it is on', () => {
@@ -85,22 +85,25 @@ describe('PR footer house rule', () => {
 });
 
 describe('review before the PR house rule', () => {
-  const reviewRule = (cfg: Config) => houseRules(cfg).find((r) => r.includes(READY_FOR_REVIEW));
+  const reviewRule = (cfg: Config) => houseRules(cfg, '/r').find((r) => r.includes(READY_FOR_REVIEW));
 
   it('is on by default, and asks for a commit and the ready line with no push until the review passes', () => {
-    assert.equal(DEFAULT_CONFIG.agents.review.beforePr, true);
+    assert.equal(DEFAULT_REPO_AUTOMATION.review, true);
     assert.match(reviewRule(DEFAULT_CONFIG) ?? '', /commit it, print `READY_FOR_REVIEW: <commit sha>` on its own line, and do not push or open a PR until the office says the review passed/);
     assert.ok(githubBrief(config(true)).includes(READY_FOR_REVIEW));
     assert.ok(askBrief(config(true), 'ask').includes(READY_FOR_REVIEW));
   });
 
-  it('is left out with the switch off, or automatic review off', () => {
+  it("is left out with the switch off for the worker's repo, and only that repo", () => {
     const off = config(true);
-    off.agents.review.beforePr = false;
+    off.repos.automation = { '/r': { review: false } };
     assert.equal(reviewRule(off), undefined);
-    const noAuto = config(true);
-    noAuto.agents.autoReview = false;
-    assert.equal(reviewRule(noAuto), undefined);
+    assert.ok(!githubBrief(off).includes(READY_FOR_REVIEW));
+    assert.ok(houseRules(off, '/other').some((r) => r.includes(READY_FOR_REVIEW)));
+  });
+
+  it('is left out for work with no repo, which opens no PR', () => {
+    assert.ok(!houseRules(DEFAULT_CONFIG, null).some((r) => r.includes(READY_FOR_REVIEW)));
   });
 
   it('never reaches a research brief, which opens no PR', () => {
@@ -119,19 +122,19 @@ describe('who the worker works for', () => {
 
   it('opens the house rules with the signed-in username', () => {
     setActiveUsername('sebastian');
-    assert.equal(houseRules(DEFAULT_CONFIG)[0], line);
+    assert.equal(houseRules(DEFAULT_CONFIG, '/r')[0], line);
     assert.ok(githubBrief(DEFAULT_CONFIG).includes(line));
     assert.ok(askBrief(DEFAULT_CONFIG, 'ask').includes(line));
     assert.ok(askBrief(DEFAULT_CONFIG, 'research').includes(line));
   });
 
   it('is left out when nobody is signed in with a username', () => {
-    assert.equal(houseRules(DEFAULT_CONFIG)[0], DEFAULT_CONFIG.agents.standingInstructions[0]);
+    assert.equal(houseRules(DEFAULT_CONFIG, '/r')[0], DEFAULT_CONFIG.agents.standingInstructions[0]);
     assert.ok(!askBrief(DEFAULT_CONFIG, 'research').includes('You work for'));
   });
 
   it('never names the user in the default rules', () => {
-    assert.ok(!houseRules(DEFAULT_CONFIG).some((rule) => /\bTom\b/.test(rule)));
+    assert.ok(!houseRules(DEFAULT_CONFIG, '/r').some((rule) => /\bTom\b/.test(rule)));
   });
 });
 

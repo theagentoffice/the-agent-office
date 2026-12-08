@@ -499,11 +499,11 @@ export function syncRepoSkillsToWorktree(repoName: string, worktreePath: string)
 }
 
 /**
- * The skills marked "Always for workers" for work in a repo, or the global
- * ones alone without a repo. A repo's skill stands in for a global one with
- * the same id, and one committed in the repo for the library's.
+ * Every skill for work in a repo, or the global ones alone without a repo,
+ * by name. A repo's skill stands in for a global one with the same id, and
+ * one committed in the repo for the library's.
  */
-export function alwaysSkillsFor(repo: RepoCheckout | null): Skill[] {
+export function skillsFor(repo: RepoCheckout | null): Skill[] {
   const byId = new Map<string, Skill>();
   const layers = repo
     ? [listGlobalSkills(), listRepoSkills(repo.name), listCommittedRepoSkills(repo)]
@@ -511,7 +511,12 @@ export function alwaysSkillsFor(repo: RepoCheckout | null): Skill[] {
   for (const layer of layers) {
     for (const skill of layer) byId.set(skill.id, skill);
   }
-  return [...byId.values()].filter((s) => s.required).sort((a, b) => a.name.localeCompare(b.name));
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The skills marked "Always for workers" for work in a repo, as `skillsFor` layers them. */
+export function alwaysSkillsFor(repo: RepoCheckout | null): Skill[] {
+  return skillsFor(repo).filter((s) => s.required);
 }
 
 /** Checks if any skill files have changed since the last sync. */

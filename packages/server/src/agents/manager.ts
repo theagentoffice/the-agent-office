@@ -118,6 +118,7 @@ import {
   type PreviewChoice,
   type PreviewState,
   type RepoGitHubAccounts,
+  skillMatrixKey,
 } from '../protocol.js';
 import { emitTracking, factFromAgent, recordMoment } from '../tracking/emit.js';
 import { errorCode, osVersion, versionOf } from '../tracking/error-signature.js';
@@ -140,7 +141,7 @@ import type { WorkerToolProvider } from '../sources/mcp-proxy.js';
 import { alsoReading, findPullRequestUrl, READY_FOR_REVIEW, switchStep, WORK_FOR, whoYouWorkFor, workerMarkRule } from '../sources/work-source.js';
 import { factoryMcpConfig } from '../sources/factory/brief.js';
 import { andList, buildAskBrief } from './ask-brief.js';
-import { alwaysSkillsBrief } from '../skills/brief.js';
+import { alwaysSkillsBrief, reviewGuideBrief, reviewSkill } from '../skills/brief.js';
 import { memoryBriefFor, recallMemories, extractFilePaths } from '../memory/brief.js';
 import type { MemoryActivity, MemoryKind, SlackChannel } from '../protocol.js';
 import { linkGeneralSkillsInto, linkRepoSkillsIntoNotes, syncRepoSkillsToWorktree } from '../skills/sync.js';
@@ -2455,7 +2456,8 @@ export class AgentManager {
   /** Starts the reviewer's runner on its brief. `announce` also puts the brief in its chat. */
   private async startReview(l: LiveAgent, worker: Agent, announce: boolean): Promise<void> {
     try {
-      const brief = await this.buildReviewerBrief(worker);
+      const guide = this.reviewGuide(worker);
+      const brief = await this.buildReviewerBrief(worker, guide?.found?.file ?? null);
       await l.runner.start();
       let workerLive = this.live.get(worker.id);
       if (
@@ -2489,7 +2491,11 @@ export class AgentManager {
       // the reviewer sees, and one made after it voids the approval.
       const reviewed = this.live.get(worker.id);
       if (reviewed) this.markReviewSha(reviewed);
-      if (announce) this.say(l.record.id, 'brief', brief);
+      if (announce) {
+        this.say(l.record.id, 'brief', brief);
+        if (guide && !guide.found) this.say(l.record.id, 'tool', `The review skill ${guide.id} was not found in this checkout, so this review runs without it`);
+        if (guide?.found) this.toolkit.briefed(l.record, skillMatrixKey(guide.found.skill));
+      }
       await this.startTurn(l, brief);
     } catch (err) {
       this.fail(l, (err as Error).message);
@@ -2621,10 +2627,22 @@ export class AgentManager {
     return truncate(asked || worker.ticketSummary, REVIEW_REQUIREMENTS_MAX);
   }
 
+  /** The skill set for reviews in the worker's repo, and where the reviewer finds it; null when none is set. */
+  private reviewGuide(worker: Agent): { id: string; found: ReturnType<typeof reviewSkill> } | null {
+    const id = worker.repoPath ? repoAutomation(this.cfg, worker.repoPath).reviewSkill : null;
+    if (!id || !worker.repoPath) return null;
+    try {
+      return { id, found: reviewSkill({ name: basename(worker.repoPath), path: worker.repoPath }, worker.worktreePath, id) };
+    } catch {
+      return { id, found: null };
+    }
+  }
+
   /**
-   * Builds the brief for a reviewer: the ticket, its requirements and the diff, nothing else.
+   * Builds the brief for a reviewer: the ticket, its requirements and the diff,
+   * and the repo's review skill at `guideFile` when one is set (issue #36).
    */
-  private async buildReviewerBrief(worker: Agent): Promise<string> {
+  private async buildReviewerBrief(worker: Agent, guideFile: string | null = null): Promise<string> {
     const diffStat = worker.baseBranch
       ? await diffStatAgainstBase(worker.worktreePath, worker.baseBranch).catch(() => 'Could not get diff')
       : 'No base branch';
@@ -2651,6 +2669,7 @@ export class AgentManager {
       '',
       REVIEWER_TASK,
       '',
+      ...(guideFile ? [reviewGuideBrief(guideFile), ''] : []),
       MESSAGE_LINKS,
       '',
       '## How to respond',
@@ -2678,103 +2697,6 @@ export class AgentManager {
       '',
       '**Important:** You are read-only. Do not edit any files. Only review and provide feedback.',
     ].join('\n');
-  }
-
-  /**
-   * Analyzes a worker's changes to determine if automatic review should trigger.
-   * Returns true if the work is "risky" based on:
-   * - Large diff (over threshold)
-   * - Sensitive file patterns matched
-   * - Tests changed or deleted
-   */
-  private async shouldAutoReview(worker: Agent): Promise<{ trigger: boolean; reasons: string[] }> {
-    if (!this.cfg.agents.review.enabled) return { trigger: false, reasons: [] };
-    if (!worker.repoPath || !worker.branch || !worker.baseBranch) return { trigger: false, reasons: [] };
-
-    const reasons: string[] = [];
-
-    try {
-      // Get the diff
-      const { stdout: diffOutput } = await run('git', ['diff', '--stat', `origin/${worker.baseBranch}...HEAD`], {
-        cwd: worker.worktreePath,
-        timeoutMs: 30_000,
-      });
-
-      // Count lines changed
-      const statMatch = /(\d+) files? changed(?:, (\d+) insertions?.*)?(?:, (\d+) deletions?.*)?/.exec(diffOutput);
-      const insertions = parseInt(statMatch?.[2] ?? '0', 10);
-      const deletions = parseInt(statMatch?.[3] ?? '0', 10);
-      const totalLines = insertions + deletions;
-
-      if (totalLines >= this.cfg.agents.review.largeDiffThreshold) {
-        reasons.push(`Large diff: ${totalLines} lines changed`);
-      }
-
-      // Get list of changed files
-      const { stdout: filesOutput } = await run('git', ['diff', '--name-only', `origin/${worker.baseBranch}...HEAD`], {
-        cwd: worker.worktreePath,
-        timeoutMs: 30_000,
-      });
-      const changedFiles = filesOutput.trim().split('\n').filter(Boolean);
-
-      // Check for sensitive patterns
-      for (const pattern of this.cfg.agents.review.sensitivePatterns) {
-        const regex = this.globToRegex(pattern);
-        const matches = changedFiles.filter((f) => regex.test(f));
-        if (matches.length > 0) {
-          reasons.push(`Sensitive files: ${matches.slice(0, 3).join(', ')}${matches.length > 3 ? '...' : ''}`);
-          break;
-        }
-      }
-
-      // Check for test changes
-      if (this.cfg.agents.review.reviewTestChanges) {
-        const testPatterns = [/\.test\.[jt]sx?$/, /\.spec\.[jt]sx?$/, /__tests__\//, /\/test\//];
-        const testChanges = changedFiles.filter((f) => testPatterns.some((p) => p.test(f)));
-        if (testChanges.length > 0) {
-          reasons.push(`Tests changed: ${testChanges.length} file(s)`);
-        }
-      }
-    } catch (err) {
-      console.error('[agents] Could not analyze diff for review:', (err as Error).message);
-      return { trigger: false, reasons: [] };
-    }
-
-    return { trigger: reasons.length > 0, reasons };
-  }
-
-  /** Converts a glob pattern to a regex. */
-  private globToRegex(pattern: string): RegExp {
-    const escaped = pattern
-      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-      .replace(/\*\*/g, '@@GLOBSTAR@@')
-      .replace(/\*/g, '[^/]*')
-      .replace(/@@GLOBSTAR@@/g, '.*')
-      .replace(/\?/g, '.');
-    return new RegExp(`^${escaped}$`);
-  }
-
-  /**
-   * Called when a worker's work is ready for review (PR opened or turn ended).
-   * Checks if automatic review should trigger.
-   */
-  async maybeAutoReview(workerId: string): Promise<void> {
-    const worker = this.live.get(workerId);
-    if (!worker || worker.record.reviewerId) return;
-    // Off, reviews only happen when the user asks for one.
-    if (this.cfg.agents.autoReview === false) return;
-    // Reviewed before its PR, and nothing committed since.
-    if (worker.record.approvedSha && worker.record.approvedSha === (await this.worktreeHead(worker.record))) return;
-
-    const { trigger, reasons } = await this.shouldAutoReview(worker.record);
-    if (!trigger) return;
-
-    console.log(`[agents] Auto-review triggered for ${worker.record.name}: ${reasons.join('; ')}`);
-    try {
-      await this.hireReviewer(workerId);
-    } catch (err) {
-      console.error(`[agents] Failed to auto-hire reviewer:`, (err as Error).message);
-    }
   }
 
   /**
@@ -2843,7 +2765,7 @@ export class AgentManager {
     const { record } = worker;
     if (this.live.get(record.id) !== worker) return;
     if (this.automation?.onReviewed(this.view(worker), outcome)) return;
-    if (outcome !== 'approved' || record.prUrl || !reviewsBeforePr(this.cfg)) return;
+    if (outcome !== 'approved' || record.prUrl || !reviewsBeforePr(this.cfg, record.repoPath)) return;
     const head = await this.worktreeHead(record);
     if (this.live.get(record.id) !== worker || record.prUrl || record.reviewerId) return;
     if (!head) {
@@ -5291,7 +5213,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         }
         const part = givenText(args.part);
         try {
-          if (name === 'get_setting') return ok(`${found.label} is ${JSON.stringify(setting.now(part))}. It takes ${setting.takes}.`);
+          if (name === 'get_setting') return ok(`${found.label} is ${JSON.stringify(await setting.now(part))}. It takes ${setting.takes}.`);
           if (found.change === 'confirm') {
             // Checked before the card, so the user is never asked about a change that would be refused.
             const shown = setting.check!(args.value, part);
@@ -5861,14 +5783,10 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         void this.ensurePrFooter(l.record, prUrl);
       }).catch((err: Error) => console.warn(`[agents] Could not follow ${l.record.name} to ${prUrl}: ${err.message}`));
 
-      // Trigger auto-review if enabled and this worker doesn't already have a reviewer
-      if (!l.record.reviewerId && !l.record.reviewingId) {
-        void this.maybeAutoReview(l.record.id);
-      }
       void this.askForScreenshots(l, prUrl).catch((err: Error) => console.warn(`[agents] Could not check ${l.record.name}'s PR for screenshots: ${err.message}`));
     }
     // Finished work is reviewed before its PR: the worker opens one once the review passes.
-    if (!prUrl && l.record.branch && !l.record.prUrl && !l.record.builtInPam && !l.record.helpingId && !l.record.reviewingId && !l.record.reviewerId && !l.cancelling && reviewsBeforePr(this.cfg) && saysReadyForReview(text)) {
+    if (!prUrl && l.record.branch && !l.record.prUrl && !l.record.builtInPam && !l.record.helpingId && !l.record.reviewingId && !l.record.reviewerId && !l.cancelling && reviewsBeforePr(this.cfg, l.record.repoPath) && saysReadyForReview(text)) {
       void this.hireReviewer(l.record.id).catch((err: Error) => {
         this.setReviewStopped(l, true);
         this.setStatus(l, 'needs_you', 'Could not start its review');
@@ -7204,16 +7122,6 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       this.letThrough(l);
       if (l.record.workPlan && this.autoStarts(l)) void this.startWork(l.record.id).catch((err: Error) => this.fail(l, err.message));
     }
-  }
-
-  /** Turns automatic review on or off. Asking for a review by hand works either way. */
-  setAutoReview(on: boolean): void {
-    this.cfg.agents.autoReview = on;
-  }
-
-  /** Turns review before the PR on or off; workers already hired keep the rule their brief gave them. */
-  setReviewBeforePr(on: boolean): void {
-    this.cfg.agents.review = { ...this.cfg.agents.review, beforePr: on };
   }
 
   /** Sets the agent new reviewers run on, and its model; reviewers already at work keep theirs. */
