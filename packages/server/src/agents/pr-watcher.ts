@@ -9,7 +9,6 @@ import { PR_FOOTER, WORKER_MARK, hasWorkerMark } from '../config.js';
 export interface PrWatchConfig {
   enabled: boolean;
   pollSeconds: number;
-  maxFixAttempts: number;
   triggers: {
     failedChecks: boolean;
     conflicts: boolean;
@@ -20,7 +19,6 @@ export interface PrWatchConfig {
 export const DEFAULT_PR_WATCH_CONFIG: PrWatchConfig = {
   enabled: true,
   pollSeconds: 120,
-  maxFixAttempts: 3,
   triggers: {
     failedChecks: true,
     conflicts: true,
@@ -53,9 +51,8 @@ export interface PrWatchStore {
 }
 
 /**
- * What a watch has reported and how many fix attempts it has started, saved
- * as it goes so a restart neither sends a worker the same feedback again nor
- * gives it its attempts back.
+ * What a watch has reported, saved as it goes so a restart doesn't send a
+ * worker the same feedback again.
  */
 interface SavedPrWatch {
   /** The worker the watch is for. A watch saved before this was kept has none. */
@@ -65,9 +62,8 @@ interface SavedPrWatch {
   seenReviewIds: number[];
   seenIssueCommentIds: number[];
   reportedConflict: boolean;
-  fixAttempts: number;
-  /** What was found with no fix attempts left, sent once the attempts are reset. */
-  heldBack: PrProblem[];
+  sentChecks: string[];
+  heldBack?: PrProblem[];
 }
 
 export interface PrEvent {
@@ -82,8 +78,6 @@ export interface PrEvent {
   branch: string | null;
   /** Everything new on the PR since the last poll, so the worker hears once. */
   problems: PrProblem[];
-  /** The attempt this event would be: fix attempts so far, plus one. Over the cap, nobody is sent to fix it. */
-  attemptNumber: number;
 }
 
 export interface PrClosedEvent {
@@ -147,9 +141,7 @@ interface PrState {
   seenIssueCommentIds: Set<number>;
   /** Whether we've reported the current conflict state. */
   reportedConflict: boolean;
-  /** How many fix attempts we've triggered. */
-  fixAttempts: number;
-  /** Problems found with no fix attempts left, so they aren't lost once seen. */
+  sentChecks: Set<string>;
   heldBack: PrProblem[];
   /** The watch as last saved, so a poll that finds nothing new writes nothing. */
   savedJson: string | null;
@@ -279,7 +271,7 @@ export class PrWatcher {
       seenReviewIds: new Set(saved.seenReviewIds),
       seenIssueCommentIds: new Set(saved.seenIssueCommentIds),
       reportedConflict: saved.reportedConflict ?? false,
-      fixAttempts: saved.fixAttempts ?? 0,
+      sentChecks: new Set(saved.sentChecks),
       heldBack: saved.heldBack ?? [],
       savedJson,
       lastPoll: 0,
@@ -330,32 +322,6 @@ export class PrWatcher {
     if (state && this.running) void this.check(state);
   }
 
-  /** Returns the current fix attempt count for a PR. */
-  getAttempts(prUrl: string): number {
-    return this.watching.get(prUrl)?.fixAttempts ?? 0;
-  }
-
-  /** Increments the fix attempt count. Called after rehiring/messaging. */
-  incrementAttempts(prUrl: string): void {
-    const state = this.watching.get(prUrl);
-    if (!state) return;
-    state.fixAttempts += 1;
-    this.save(state);
-  }
-
-  /** The problems found past the attempt cap and not sent yet. */
-  heldBack(prUrl: string): PrProblem[] {
-    return this.watching.get(prUrl)?.heldBack ?? [];
-  }
-
-  /** Gives a PR its fix attempts back, so the next poll sends what was held back. */
-  resetAttempts(prUrl: string): void {
-    const state = this.watching.get(prUrl);
-    if (!state) return;
-    state.fixAttempts = 0;
-    this.save(state);
-  }
-
   /** The worker a PR's saved watch is for, or null when nothing says. */
   savedOwner(prUrl: string): string | null {
     return this.restore(this.store?.load(prUrl) ?? null).agentId ?? null;
@@ -379,8 +345,7 @@ export class PrWatcher {
       seenReviewIds: [...state.seenReviewIds],
       seenIssueCommentIds: [...state.seenIssueCommentIds],
       reportedConflict: state.reportedConflict,
-      fixAttempts: state.fixAttempts,
-      heldBack: state.heldBack,
+      sentChecks: [...state.sentChecks],
     };
     const json = JSON.stringify(saved);
     if (json === state.savedJson) return;
@@ -570,12 +535,12 @@ export class PrWatcher {
       return { kind: 'dropped', reason: 'closed' };
     }
 
-    // Everything new on the PR goes in one event, so one poll costs one fix attempt.
+    // Everything new on the PR goes in one event, so the worker hears once.
     const problems: PrProblem[] = [];
 
     // 2. Check for merge conflicts
-    if (this.config.triggers.conflicts && pr.mergeable === false && !state.reportedConflict) {
-      state.reportedConflict = true;
+    const newConflict = this.config.triggers.conflicts && pr.mergeable === false && !state.reportedConflict;
+    if (newConflict) {
       problems.push({ kind: 'conflict', conflictingFiles: [] });
     } else if (pr.mergeable === true) {
       state.reportedConflict = false;
@@ -588,19 +553,25 @@ export class PrWatcher {
     );
     const runs = checks?.check_runs ?? [];
     if (this.config.triggers.failedChecks) {
+      const failed: Array<GhCheckRun & { conclusion: string }> = [];
       for (const run of runs) {
-        if (state.seenCheckRunIds.has(run.id)) continue;
-        // Only report completed failures
         if (run.status !== 'completed') continue;
-        if (failedCheck(run.conclusion)) {
-          state.seenCheckRunIds.add(run.id);
-          problems.push({
-            kind: 'failed_check',
-            checkName: run.name,
-            checkUrl: run.html_url,
-            conclusion: run.conclusion,
-          });
-        }
+        if (PASSED_CONCLUSIONS.has(run.conclusion ?? '')) state.sentChecks.delete(run.name);
+        if (state.seenCheckRunIds.has(run.id) || !failedCheck(run.conclusion)) continue;
+        if (state.sentChecks.has(run.name)) state.seenCheckRunIds.add(run.id);
+        else failed.push({ ...run, conclusion: run.conclusion });
+      }
+      const failingOnBase = failed.length ? await this.failingChecks(state.repo, pr.base?.ref) : new Set<string>();
+      for (const run of failed) {
+        state.seenCheckRunIds.add(run.id);
+        if (failingOnBase.has(run.name)) continue;
+        state.sentChecks.add(run.name);
+        problems.push({
+          kind: 'failed_check',
+          checkName: run.name,
+          checkUrl: run.html_url,
+          conclusion: run.conclusion,
+        });
       }
     }
 
@@ -681,12 +652,8 @@ export class PrWatcher {
     }
 
     if (!current()) return null;
-    // Past the attempt cap the event is still sent, with an attempt number over
-    // the cap, so the manager can say a person is needed instead of going quiet.
-    // What it found is held back too, and sent with the next poll that has an attempt.
-    if (state.fixAttempts >= this.config.maxFixAttempts) {
-      state.heldBack = joinReviews([...state.heldBack, ...problems]);
-    } else if (state.heldBack.length) {
+    if (newConflict) state.reportedConflict = true;
+    if (state.heldBack.length) {
       problems.splice(0, problems.length, ...joinReviews([...state.heldBack, ...problems]));
       state.heldBack = [];
     }
@@ -712,9 +679,14 @@ export class PrWatcher {
       number: state.number,
       branch: state.branch,
       problems,
-      attemptNumber: state.fixAttempts + 1,
     });
     return { kind: 'found', problems };
+  }
+
+  private async failingChecks(repo: string, ref: string | undefined): Promise<Set<string>> {
+    if (!ref) return new Set();
+    const checks = await this.api.fetch<GhCheckRunsResponse>(`/repos/${repo}/commits/${encodeURIComponent(ref)}/check-runs?per_page=100`);
+    return new Set((checks?.check_runs ?? []).filter((r) => r.status === 'completed' && failedCheck(r.conclusion)).map((r) => r.name));
   }
 
   private emit(event: PrEvent | PrClosedEvent): void {
@@ -845,7 +817,6 @@ export function reviewLessonNote(threads: ReviewThread[]): string {
   ].join('\n');
 }
 
-/** Problems with their review feedback as one review, as one poll would have found it. */
 function joinReviews(problems: PrProblem[]): PrProblem[] {
   const reviews = problems.filter((p): p is Extract<PrProblem, { kind: 'review' }> => p.kind === 'review');
   if (reviews.length < 2) return problems;
@@ -854,7 +825,6 @@ function joinReviews(problems: PrProblem[]): PrProblem[] {
     authors: [...new Set(reviews.flatMap((r) => r.authors))],
     comments: reviews.reduce((n, r) => n + r.comments, 0),
     changesRequested: reviews.some((r) => r.changesRequested),
-    // The files page only while every one of them was on the code.
     url: reviews.every((r) => r.url === reviews[0]!.url) ? reviews[0]!.url : reviews.find((r) => !r.url.endsWith('/files'))!.url,
     threads: reviews.flatMap((r) => r.threads),
   };

@@ -274,7 +274,7 @@ function toAgent(row: AgentRow): Agent {
     needsBrief: row.needs_brief === 1,
     prOwned: row.pr_owned === 1,
     discuss: row.discuss === 1,
-    prWatch: { on: row.pr_watch === 1, checking: false, lastCheckedAt: null, lastResult: null, unsent: null },
+    prWatch: { on: row.pr_watch === 1, checking: false, lastCheckedAt: null, lastResult: null },
     commands: commandList(row.commands),
     kind: row.kind as AgentKind,
     workPlan: row.work_plan,

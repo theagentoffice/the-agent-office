@@ -616,8 +616,6 @@ export interface AutomationHooks {
   onTurnEnd(record: Agent, text: string): void;
   /** False while its repo's automation is stopped, so a restart doesn't pick the work back up. */
   mayResume(record: Agent): boolean;
-  /** The fix rounds an automated worker has left, shared by verification and the PR watcher. */
-  fixBudget(agentId: string): { max: number; used: number; take(): void } | null;
   /** A worker was fired or marked done: the work it held is let go at once. */
   onWorkerLeft(agentId: string, how: 'fired' | 'done'): void;
   /** Hears a reviewer's verdict. True when automation, not the worker, publishes that worker's work. */
@@ -1076,8 +1074,6 @@ export class AgentManager {
     if (record.prUrl) {
       if (on) {
         this.prWatcher?.watch(record.id, record.name, record.prUrl, record.branch);
-        // Turning it on gives the worker its fix attempts back, so this check sends what was held back.
-        this.prWatcher?.resetAttempts(record.prUrl);
         this.prWatcher?.checkNow(record.prUrl);
       } else {
         this.prWatcher?.unwatch(record.prUrl, record.id);
@@ -1191,7 +1187,6 @@ export class AgentManager {
         lastResult: result.kind === 'found' ? { kind: 'found', what: listPhrases(result.problems.map(problemNoun)) }
           : result.kind === 'error' ? { kind: 'error', message: result.message, failures }
           : { kind: result.kind },
-        unsent: listPhrases((this.prWatcher?.heldBack(report.prUrl) ?? []).map(problemNoun)) || null,
       };
       // Once per run of failures, as the check keeps going on its own.
       if (result.kind === 'error' && failures === PR_WATCH_FAILING) {
@@ -9441,31 +9436,14 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     }
 
     const prEvent = event as PrEvent;
-    const { agentId, agentName, prUrl, branch, problems, attemptNumber } = prEvent;
+    const { agentId, agentName, prUrl, branch, problems } = prEvent;
     // Turned off, the worker left, or it moved to another PR, while the poll ran.
     const watching = this.live.get(agentId)?.record;
     if (!watching?.prWatch?.on || watching.prUrl !== prUrl) return;
 
-    // An automated worker's rounds are one budget with verification's, not a second one stacked on it.
-    const budget = this.automation?.fixBudget(agentId) ?? null;
-    const maxAttempts = budget ? budget.max : this.cfg.prWatch.maxFixAttempts;
-    const attempt = budget ? budget.used + 1 : attemptNumber;
-    // Past the cap the watcher still reports new problems, once per poll, so the user hears of them.
-    if (attempt > maxAttempts) {
-      this.bus.toast(
-        `${agentName}'s PR has had ${maxAttempts} fix attempts. Manual intervention needed.`,
-        'needs_you',
-        agentId,
-      );
-      this.onJob?.({ kind: 'problems', agentId, problems, sent: false });
-      return;
-    }
-
     try {
-      await this.sendMessage(agentId, prFixMessage(problems, branch, attempt, maxAttempts));
+      await this.sendMessage(agentId, prFixMessage(problems, branch));
       this.noteReviewThreads(agentId, problems);
-      this.prWatcher?.incrementAttempts(prUrl);
-      budget?.take();
       this.onJob?.({ kind: 'problems', agentId, problems, sent: true });
     } catch (err) {
       console.warn(`PR watcher: failed to message ${agentName}:`, (err as Error).message);
@@ -9876,13 +9854,12 @@ function slug(name: string): string {
 }
 
 /** What a worker is sent to fix its PR: every problem, then the branch to push to. */
-export function prFixMessage(problems: PrProblem[], branch: string | null, attemptNumber: number, maxAttempts: number): string {
+export function prFixMessage(problems: PrProblem[], branch: string | null): string {
   const problemDesc = problems.map(describeProblem).join('\n\n');
   const branchNote = branch ? `\n\nBranch: \`${branch}\`` : '';
-  const attemptNote = attemptNumber > 1 ? ` (attempt ${attemptNumber}/${maxAttempts})` : '';
   const lessons = reviewLessonNote(problems.flatMap((p) => (p.kind === 'review' ? p.threads : [])));
   const lessonNote = lessons ? `\n\n${lessons}` : '';
-  return `Your PR needs attention${attemptNote}:\n\n${problemDesc}${branchNote}\n\nPlease fix this and push to the same branch. ${workerMarkRule()}${lessonNote}`;
+  return `Your PR needs attention:\n\n${problemDesc}${branchNote}\n\nPlease fix this and push to the same branch. ${workerMarkRule()}${lessonNote}`;
 }
 
 /** "PR #123", for the PR watch's toasts and errors. */
@@ -9893,7 +9870,7 @@ function prName(prUrl: string): string {
 
 /** A worker's PR watch while it is off. */
 function offPrWatch(): PrWatchStatus {
-  return { on: false, checking: false, lastCheckedAt: null, lastResult: null, unsent: null };
+  return { on: false, checking: false, lastCheckedAt: null, lastResult: null };
 }
 
 /**

@@ -414,7 +414,7 @@ describe('Watch PR', () => {
     ada.prOwned = true;
     const off = (await phone.answer(await phone.request('worker.messages', { id: 'a-ada' }))).result.worker.prWatch;
     assert.deepEqual(off, { on: false, line: null });
-    ada.prWatch = { on: true, checking: true, lastCheckedAt: null, lastResult: null, unsent: null };
+    ada.prWatch = { on: true, checking: true, lastCheckedAt: null, lastResult: null };
     const on = (await phone.answer(await phone.request('worker.messages', { id: 'a-ada' }))).result.worker.prWatch;
     assert.deepEqual(on, { on: true, line: 'Checking PR #12 for comments, conflicts and failed checks…' });
   });
@@ -429,10 +429,10 @@ describe('Watch PR', () => {
 
   it('tells the phone when the watch changed, and not for every other update', async () => {
     const { phone, bus, ada } = await office();
-    bus.emit({ type: 'agent.updated', agent: { ...ada, prWatch: { on: true, checking: true, lastCheckedAt: null, lastResult: null, unsent: null } } });
+    bus.emit({ type: 'agent.updated', agent: { ...ada, prWatch: { on: true, checking: true, lastCheckedAt: null, lastResult: null } } });
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.deepEqual(await phone.inbox(), [{ event: 'worker.changed', id: 'a-ada' }]);
-    bus.emit({ type: 'agent.updated', agent: { ...ada, bubble: 'Reading', prWatch: { on: true, checking: true, lastCheckedAt: null, lastResult: null, unsent: null } } });
+    bus.emit({ type: 'agent.updated', agent: { ...ada, bubble: 'Reading', prWatch: { on: true, checking: true, lastCheckedAt: null, lastResult: null } } });
     await new Promise((resolve) => setTimeout(resolve, 500));
     assert.deepEqual(await phone.inbox(), []);
   });

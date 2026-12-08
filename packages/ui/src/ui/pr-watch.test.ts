@@ -7,7 +7,7 @@ const NOW = Date.UTC(2026, 10, 2, 12, 0, 0);
 const ada = (patch: Partial<Agent> = {}): Agent =>
   ({ name: 'Ada', prUrl: 'https://github.com/acme/app/pull/123', branch: 'fix-x', prOwned: true, reviewingId: null, builtInPam: false, ...patch }) as Agent;
 const watching = (patch: Partial<NonNullable<Agent['prWatch']>>): Agent =>
-  ada({ prWatch: { on: true, checking: false, lastCheckedAt: null, lastResult: null, unsent: null, ...patch } });
+  ada({ prWatch: { on: true, checking: false, lastCheckedAt: null, lastResult: null, ...patch } });
 
 describe('Watch PR', () => {
   it('is offered only on a worker with a PR of its own', () => {
@@ -36,7 +36,7 @@ describe('Watch PR', () => {
 
   it('says nothing while off', () => {
     assert.equal(prWatchLine(ada(), NOW), null);
-    assert.equal(prWatchLine(ada({ prWatch: { on: false, checking: false, lastCheckedAt: null, lastResult: null, unsent: null } }), NOW), null);
+    assert.equal(prWatchLine(ada({ prWatch: { on: false, checking: false, lastCheckedAt: null, lastResult: null } }), NOW), null);
   });
 
   it('says what it is checking while a check runs', () => {
@@ -75,13 +75,5 @@ describe('Watch PR', () => {
       );
     }
     assert.equal(prWatchFailing(watching({ on: false, lastResult: failed(4).prWatch!.lastResult })), false);
-  });
-
-  it('says what was found and not sent once the fix attempts are used up', () => {
-    const at = new Date(NOW - 20_000).toISOString();
-    assert.equal(
-      prWatchLine(watching({ lastCheckedAt: at, lastResult: { kind: 'clear' }, unsent: '3 new review comments' }), NOW),
-      'Watching PR #123 · last checked just now · not sent to Ada: 3 new review comments (fix attempts used up; turn Watch PR off and on to send)',
-    );
   });
 });

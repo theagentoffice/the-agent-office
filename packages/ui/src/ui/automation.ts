@@ -296,7 +296,7 @@ function devGroup(r: RepoAutomationView, actions: AutomationActions): HTMLElemen
   if (r.readyLabelExists === false) {
     group.appendChild(warning(`${r.github ?? 'This repo'} has no "${s.readyLabel}" label, so no issue can carry it. Create it on GitHub, or name one the repo has.`));
   }
-  group.appendChild(field('Fix attempts', String(s.maxFixAttempts), 'Fix rounds after a failed verification or CI, shared with the PR watcher', (value, input) => {
+  group.appendChild(field('Fix attempts', String(s.maxFixAttempts), 'Fix rounds after a failed verification', (value, input) => {
     const n = Number(value);
     if (Number.isInteger(n) && n >= 0) actions.save(r.path, { maxFixAttempts: n }, input);
   }));

@@ -265,8 +265,6 @@ export interface Config {
     enabled: boolean;
     /** Seconds between polls for each PR (default 120). */
     pollSeconds: number;
-    /** Max automatic fix attempts before asking the human. */
-    maxFixAttempts: number;
     /** Watch each PR a worker opens from the moment it opens, without the Watch PR switch. Off until turned on. */
     autoWatch: boolean;
     /** Which triggers to act on. */
@@ -605,7 +603,6 @@ export const DEFAULT_CONFIG: Config = {
   prWatch: {
     enabled: true,
     pollSeconds: 120,
-    maxFixAttempts: 3,
     autoWatch: false,
     triggers: {
       failedChecks: true,
