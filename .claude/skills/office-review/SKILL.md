@@ -71,6 +71,7 @@ Read `APPROVAL_POLICY.md`. A change under `.github/`, `packages/desktop/scripts/
 
 - **The description ends with the Risk Assessment table from `AGENTS.md`** (Blast radius, User impact, Complexity, Reversibility, Test coverage) and an `Overall Risk` line, filled in even when everything is Low. It also has `Fixes <issue>` when there is an issue.
 - **An endpoint change was checked against a running server with bad input**, and the PR says how.
+- **A change people can see or use was tried for real in the sandbox office**, as `.agents/skills/verify-feature/SKILL.md` describes (port 4318, never the user's own office), and the PR says what was tried. Don't run it yourself: check the PR's account of it. Case: a new button whose unit tests pass, but which never shows because the state it waits for never happens.
 
 ## Required checks for the requirements checklist
 
