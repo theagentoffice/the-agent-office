@@ -1048,6 +1048,12 @@ export interface Agent {
    * so View PR waits for this.
    */
   prOwned?: boolean;
+  /**
+   * Why the office couldn't check the PR is its own, as GitHub answered, such
+   * as no account here being able to read the repo. Shown beside Watch PR,
+   * whose switch checks again. Null once it is checked, or for a new PR.
+   */
+  prCheckError?: string | null;
   /** Hired with Discuss, and its plan not yet approved. Auto mode never starts it. */
   discuss?: boolean;
   /**
@@ -1211,10 +1217,11 @@ const mayOwnPr = (agent: Agent): boolean => !!agent.prUrl && !!agent.branch && !
 
 /**
  * Whether a worker's panel offers Watch PR: once the office has checked the
- * PR is on its branch, or while it is on, so it can still be turned off.
+ * PR is on its branch, while it is on, so it can still be turned off, or when
+ * GitHub wouldn't let it check, so the switch can say why and try again.
  */
 export function canWatchPr(agent: Agent): boolean {
-  return mayOwnPr(agent) && (!!agent.prOwned || !!agent.prWatch?.on);
+  return mayOwnPr(agent) && (!!agent.prOwned || !!agent.prWatch?.on || !!agent.prCheckError);
 }
 
 /** Mark done is for a PR that is up or merged, not one still waiting for or in review. */
@@ -1269,21 +1276,23 @@ function ago(at: number, now: number): string {
 /** Checks in a row that fail before a PR watch says it is broken. */
 export const PR_WATCH_FAILING = 3;
 
-/** Whether a worker's PR watch has failed enough checks in a row to show as broken. */
-export function prWatchFailing(agent: Pick<Agent, 'prWatch'>): boolean {
-  const result = agent.prWatch?.on ? agent.prWatch.lastResult : null;
+/** Whether a worker's PR watch has failed enough checks in a row to show as broken, or, while off, GitHub wouldn't let the PR be checked. */
+export function prWatchFailing(agent: Pick<Agent, 'prWatch' | 'prCheckError'>): boolean {
+  if (!agent.prWatch?.on) return !!agent.prCheckError;
+  const result = agent.prWatch.lastResult;
   return result?.kind === 'error' && result.failures >= PR_WATCH_FAILING;
 }
 
 /**
- * The line beside the Watch PR toggle, or null while it is off. Says what
+ * The line beside the Watch PR toggle. While it is off, only why GitHub
+ * wouldn't let the office check the PR, else null. While on, says what
  * is being checked while a check runs, and when the last one was and what it
  * found between them. Once checks keep failing, it says so first.
  */
 export function prWatchLine(agent: Agent, now: number): string | null {
   const watch = agent.prWatch;
-  if (!watch?.on) return null;
   const pr = prName(agent.prUrl);
+  if (!watch?.on) return agent.prCheckError ? `Couldn't check ${pr} on GitHub: ${agent.prCheckError.replace(/\.$/, '')}` : null;
   const result = watch.lastResult;
   const reason = result?.kind === 'error' ? result.message.replace(/\.$/, '') : '';
   if (result?.kind === 'error' && prWatchFailing(agent)) {
@@ -1989,10 +1998,17 @@ export interface RepoGitHubAccounts {
   workers: (GitHubAccountCheck & { access: boolean; via: 'gh' | 'ssh'; alias: string | null }) | null;
   /**
    * The account the PR watcher reads PR comments, checks and conflicts as:
-   * one connected with Connect to GitHub, or one `gh` is signed in as. Null
-   * when there is none here, or without a GitHub remote.
+   * the first of the connected one and those `gh` is signed in as that can
+   * read the repo, else the first tried. Null when there is none here, or
+   * without a GitHub remote.
    */
-  watcher: (GitHubAccountCheck & { via: 'connected' | 'gh' }) | null;
+  watcher: (GitHubAccountCheck & { via: 'connected' | 'gh'; orgBlocked?: OrgBlocked }) | null;
+}
+
+/** A connected account the repo's organisation keeps out, as it has not approved The Agent Office (OAuth App access restrictions). */
+export interface OrgBlocked {
+  org: string;
+  login: string;
 }
 
 /* ---------- remote control (issue #420) ---------- */

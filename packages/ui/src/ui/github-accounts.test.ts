@@ -121,6 +121,23 @@ describe('Settings → Repos GitHub accounts', () => {
     assert.ok(button(lonely, 'Connect to GitHub'));
   });
 
+  it("says when the repo's organisation blocks The Agent Office, and which account reads it instead", () => {
+    const orgBlocked = { org: 'ey-org', login: 'ari-corp' };
+    const instead: RepoGitHubAccounts = { ...repos[1]!, watcher: { login: 'ari-corp', access: true, via: 'gh', orgBlocked } };
+    const [row] = rows([instead]);
+    assert.match(row!.text(), /PR watcher: ari-corp \(gh\)/);
+    assert.equal(
+      warningOf(row!)?.text(),
+      "ey-org hasn't approved The Agent Office, so ari-corp's Connect to GitHub sign-in can't read this repo. The PR watcher reads it as ari-corp through gh meanwhile. Once an owner of ey-org approves the office, Connect to GitHub again.",
+    );
+    assert.equal(button(row!, 'Connect to GitHub'), undefined);
+
+    const stuck: RepoGitHubAccounts = { ...repos[1]!, watcher: { login: 'ari-corp', access: false, via: 'connected', orgBlocked } };
+    const [none] = rows([stuck]);
+    assert.match(warningOf(none!)!.text(), /No account gh is signed in as can either, so PR comments, checks and conflicts won't reach workers until an owner of ey-org approves it\.$/);
+    assert.ok(button(none!, 'Connect to GitHub'));
+  });
+
   it("suggests the workers' account to GitHub only when it can read the repo", () => {
     assert.equal(suggestedLogin(repos[1]!), 'ari-corp');
     const denied: RepoGitHubAccounts = { ...repos[1]!, workers: { ...repos[1]!.workers!, access: false } };

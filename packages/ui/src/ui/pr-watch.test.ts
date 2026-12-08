@@ -25,6 +25,15 @@ describe('Watch PR', () => {
     assert.equal(canWatchPr({ ...watching({}), prOwned: false, branch: null }), false);
   });
 
+  it("is offered, in red, with GitHub's reason while the office couldn't check the PR is the worker's", () => {
+    const blocked = ada({ prOwned: false, prCheckError: "ey-org hasn't approved The Agent Office for ari-corp." });
+    assert.equal(canWatchPr(blocked), true);
+    assert.equal(prWatchFailing(blocked), true);
+    assert.equal(prWatchLine(blocked, NOW), "Couldn't check PR #123 on GitHub: ey-org hasn't approved The Agent Office for ari-corp");
+    assert.equal(canWatchPr({ ...blocked, builtInPam: true }), false);
+    assert.equal(prWatchFailing(ada({ prCheckError: null })), false);
+  });
+
   it('says nothing while off', () => {
     assert.equal(prWatchLine(ada(), NOW), null);
     assert.equal(prWatchLine(ada({ prWatch: { on: false, checking: false, lastCheckedAt: null, lastResult: null, unsent: null } }), NOW), null);

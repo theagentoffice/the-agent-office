@@ -126,6 +126,80 @@ describe('GET /api/repos/github-accounts', () => {
     await app.close();
   });
 
+  it("says when the repo's organisation blocks The Agent Office, and reads the repo as a gh account that can", async () => {
+    const root = join(home, 'org');
+    const path = join(root, 'sap-flow');
+    mkdirSync(path, { recursive: true });
+    execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: path });
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/ey-org/sap-flow.git'], { cwd: path });
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.port = 0;
+    cfg.repos = { ...cfg.repos, default: null, byProject: {}, known: [], roots: [root] };
+    cfg.github.apiUrl = 'http://github.test';
+    forgetRepoCache();
+
+    // gh is signed in as ari-home, active, and ari-corp, which ey-org shares sap-flow with. ey-org has not approved the office's app.
+    const fakeGitHub = (async (url: string | URL, init?: RequestInit) => {
+      const u = new URL(String(url));
+      if (u.pathname === '/functions/v1/github-oauth') {
+        const body = JSON.parse(String(init?.body)) as { action: string; code?: string };
+        return Response.json(body.action === 'client' ? { clientId: 'Iv1.abc' } : { accessToken: body.code, scope: 'repo' });
+      }
+      const token = String((init?.headers as Record<string, string>).authorization).replace('Bearer ', '');
+      if (u.pathname === '/user') return Response.json({ login: { 'office-token': 'ari-corp', 'home-token': 'ari-home' }[token] });
+      if (token === 'office-token') {
+        const message = 'Although you appear to have the correct authorization credentials, the `ey-org` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.';
+        return Response.json({ message }, { status: 403 });
+      }
+      return token === 'corp-token' ? Response.json({ full_name: 'ey-org/sap-flow' }) : Response.json({ message: 'Not Found' }, { status: 404 });
+    }) as typeof fetch;
+    const fakeRun: typeof run = async (cmd, args, opts) => {
+      if (cmd === 'gh' && args[1] === 'status') return { stdout: 'ari-home\nari-corp\n', stderr: '', code: 0 };
+      if (cmd === 'gh' && args[1] === 'token') return { stdout: args.includes('ari-corp') ? 'corp-token\n' : 'home-token\n', stderr: '', code: 0 };
+      if (cmd === 'gh' && args[1] === 'user') return { stdout: 'ari-home\n', stderr: '', code: 0 };
+      if (cmd === 'gh') throw new Error('HTTP 404');
+      return run(cmd, args, opts);
+    };
+    const issues = new GitHubAuth(cfg, { fetch: fakeGitHub, dir: join(home, 'org-auth-github') });
+    let githubAccounts: InstanceType<typeof GitHubAccounts>;
+    const repoGitHub = new RepoGitHub(cfg, issues, async (repo) => githubAccounts.workersLogin(repo, [{ name: 'sap-flow', path, baseBranch: 'main', isDefault: false }]), {
+      fetch: fakeGitHub,
+      run: fakeRun,
+      dir: join(home, 'org-auth-github-repos'),
+    });
+    githubAccounts = new GitHubAccounts(cfg, repoGitHub, { run: fakeRun });
+    const token = 'test-token';
+    const app = await buildServer({
+      cfg,
+      repos: new Repositories(openDb(':memory:')),
+      bus: new EventBus(),
+      game: {} as never,
+      agents: {} as never,
+      pollers: [],
+      factory: {} as never,
+      factoryPoller: {} as never,
+      token,
+      health: () => ({}) as never,
+      githubAccounts,
+      repoGitHub,
+    });
+    const headers = { [SESSION_HEADER]: token };
+    const connect = await app.inject({
+      method: 'POST', url: '/api/repos/github/connect', headers: { ...headers, 'content-type': 'application/json' },
+      payload: JSON.stringify({ repo: 'ey-org/sap-flow', session: 'jwt' }),
+    });
+    const state = new URL((connect.json() as { url: string }).url).searchParams.get('state');
+    const back = await app.inject({ method: 'GET', url: `/auth/github/callback?code=office-token&state=${state}` });
+    assert.match(back.body, /signed in to GitHub as ari-corp, but the ey-org organization has to approve The Agent Office/);
+    assert.match(back.body, /the office reads ey-org\/sap-flow as ari-corp, an account gh is signed in as that can/);
+
+    const res = await app.inject({ method: 'GET', url: '/api/repos/github-accounts', headers });
+    const [row] = (res.json() as { repos: RepoGitHubAccounts[] }).repos;
+    assert.deepEqual(row!.workers, { login: 'ari-home', access: false, via: 'gh', alias: null });
+    assert.deepEqual(row!.watcher, { login: 'ari-corp', access: true, via: 'gh', orgBlocked: { org: 'ey-org', login: 'ari-corp' } });
+    await app.close();
+  });
+
   it('removes a repo from the office, and Add repo brings it back', async () => {
     const root = join(home, 'remove');
     const path = join(root, 'old');

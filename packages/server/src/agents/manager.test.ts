@@ -8,7 +8,7 @@ import { EventBus } from '../bus.js';
 import { DEFAULT_CONFIG, setActiveUsername } from '../config.js';
 import { openDb, Repositories } from '../db/index.js';
 import type { Game } from '../game/index.js';
-import { autoWorkerName, CLAUDE_MODEL_MENU, INTER_WORKER_LIMITS, isMidTurn, MAX_SPACES, type Agent, type ServerEvent, type BackgroundAgent, type ModelMenu, type PreviewState, type QuestionAnswers, type QuestionRequest, type RunnerMode, type SlashCommand, type Ticket, type WorkerSetup, reviewActions, viewPrUrl } from '../protocol.js';
+import { autoWorkerName, CLAUDE_MODEL_MENU, INTER_WORKER_LIMITS, isMidTurn, MAX_SPACES, type Agent, type ServerEvent, type BackgroundAgent, type ModelMenu, type PreviewState, type QuestionAnswers, type QuestionRequest, type RunnerMode, type SlashCommand, type Ticket, type WorkerSetup, canWatchPr, prWatchLine, reviewActions, viewPrUrl } from '../protocol.js';
 import type { WorkSources } from '../sources/work-source.js';
 import { makePermissionRequest, NO_WORKTREE_YET, sessionRuleForToolCall, type RunnerEvent } from './events.js';
 import { AgentManager, type JobEvent, checkPersonas, checkSetup, CODEX_QUESTIONS, HireError, MESSAGE_LINKS, namedModels, officeToolName, PAM_BRIEF, PAM_ID, PLAIN_AUDIENCE, personaName, PR_STUDY_CHIP, REVIEWER_TASK } from './manager.js';
@@ -16,6 +16,7 @@ import { CHECKPOINT_PROMPT, COMPACT_PROMPT } from './compact.js';
 import { officeSecrets } from '../secrets.js';
 import { CLI_SHAPES, type CliShape } from './process-tree.js';
 import { AcpRunner, claudeAgent } from './acp-runner.js';
+import { GitHubNoAnswer } from './pr-watcher.js';
 import { BaseRunner, type RunnerOptions, type RunnerProbe } from './runner.js';
 import { SecretStore } from '../secrets.js';
 import { DriveError, NO_DESKTOP, OffAppError, type DriveAsk, type DriveResult } from '../preview-drive.js';
@@ -4453,9 +4454,77 @@ describe('PR watcher integration', () => {
   it("refuses to watch an unconfirmed PR while GitHub can't say whose branch it is on", async () => {
     const { manager, id, view } = await adaWithPr({ fetch: async () => null, patch: async <T>() => ({}) as T }, false);
     try {
-      await assert.rejects(() => manager.setPrWatch(id, true), /GitHub couldn't say whose branch PR #3 is on yet/);
+      await assert.rejects(() => manager.setPrWatch(id, true), /Couldn't check PR #3 on GitHub: GitHub says it isn't there for the account acme\/app is read as/);
       assert.equal(view().prWatch?.on ?? false, false);
       assert.deepEqual(manager['prWatcher']!.watchedPrs, []);
+    } finally {
+      manager.stopPrWatcher();
+    }
+  });
+
+  it("shows why GitHub wouldn't let the office check a PR beside Watch PR, whose switch checks again", async () => {
+    const { manager, runner, view, id } = office();
+    manager['live'].get(id)!.record.branch = 'fix-x';
+    let github: 'refuses' | 'down' | 'reads' = 'refuses';
+    const reads = githubOn('fix-x');
+    manager.initPrWatcher({
+      ...reads,
+      fetch: async <T>(path: string) => {
+        if (github === 'refuses') throw new Error('No GitHub account here can read acme/app. Connect it in Settings → Repos.');
+        if (github === 'down') throw new GitHubNoAnswer('GitHub did not answer GET /repos/acme/app/pulls/3.');
+        return reads.fetch<T>(path);
+      },
+    });
+    try {
+      runner.send({ kind: 'text_delta', text: `Done! PR is at ${PR3}` });
+      runner.send({ kind: 'turn_end', text: 'end_turn' });
+      await until(() => !!view().prCheckError);
+      assert.equal(view().prOwned, false);
+      assert.equal(viewPrUrl(view()), null);
+      assert.equal(canWatchPr(view()), true);
+      assert.equal(prWatchLine(view(), Date.now()), "Couldn't check PR #3 on GitHub: No GitHub account here can read acme/app. Connect it in Settings → Repos");
+
+      // Still blocked: the switch says so again, and stays off.
+      await assert.rejects(() => manager.setPrWatch(id, true), /Couldn't check PR #3 on GitHub: No GitHub account here can read acme\/app/);
+      assert.equal(view().prWatch?.on ?? false, false);
+
+      // GitHub giving no answer says nothing new about the account, so the reason stays as it was.
+      github = 'down';
+      await manager['confirmPrOwner'](manager['live'].get(id)!, PR3);
+      assert.match(view().prCheckError ?? '', /No GitHub account here can read acme\/app/);
+
+      github = 'reads';
+      await manager.setPrWatch(id, true);
+      assert.equal(view().prCheckError, null);
+      assert.equal(view().prOwned, true);
+      assert.equal(viewPrUrl(view()), PR3);
+      assert.equal(view().prWatch?.on, true);
+    } finally {
+      manager.stopPrWatcher();
+    }
+  });
+
+  it("shows nothing beside Watch PR when GitHub only gave no answer, as in an outage", async () => {
+    const { manager, runner, view, id } = office();
+    manager['live'].get(id)!.record.branch = 'fix-x';
+    manager.initPrWatcher({
+      fetch: async () => {
+        throw new GitHubNoAnswer('GitHub did not answer GET /repos/acme/app/pulls/3.');
+      },
+      patch: async <T>() => ({}) as T,
+    });
+    let checked: Promise<void> | null = null;
+    const confirm = manager['confirmPrOwner'].bind(manager);
+    manager['confirmPrOwner'] = (l, url) => (checked = confirm(l, url));
+    try {
+      runner.send({ kind: 'text_delta', text: `Done! PR is at ${PR3}` });
+      runner.send({ kind: 'turn_end', text: 'end_turn' });
+      await until(() => checked !== null);
+      await checked;
+      assert.equal(view().prCheckError, null);
+      assert.equal(canWatchPr(view()), false);
+      await assert.rejects(() => manager.setPrWatch(id, true), { message: "GitHub didn't answer about PR #3. Try again in a moment." });
+      assert.equal(view().prCheckError, null);
     } finally {
       manager.stopPrWatcher();
     }
