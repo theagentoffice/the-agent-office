@@ -69,7 +69,7 @@ Node 20 or later.
 ## Release
 
 1. Bump `version` in `packages/desktop/package.json` and write `releases/<version>.md` (see `releases/_README.md`). Merge.
-2. Tag `v<version>` on `main` and push the tag. The Desktop release workflow builds, signs and notarizes the Mac app, builds the Linux app, publishes both as a release in this repo, and sends the release email (the send to everyone waits for approval).
+2. Tag `v<version>` on `main` and push the tag. The Desktop release workflow builds, signs and notarizes the Mac app, builds the Linux app, publishes both as a release in this repo, and sends the release email: a test to the internal list, then to everyone, with no approval step.
 
 ## Free, open source, and how we keep the lights on
 

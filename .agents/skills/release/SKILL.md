@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut a desktop release of The Agent Office. Bump the version, write the user-facing notes in releases/<version>.md (they become the theagentoffice.app/releases What's new page, the GitHub release notes and the in-app update modal), then tag and watch CI. Use when asked to release, cut, ship or bump the desktop app, or to write or fix release notes.
+description: Cut a desktop release of The Agent Office. Bump the version, write the user-facing notes in releases/<version>.md (they become the theagentoffice.app/releases What's new page, the GitHub release notes, the in-app update modal and the release email), show them to the user for approval, then tag and watch CI. Use when asked to release, cut, ship or bump the desktop app, or to write or fix release notes.
 ---
 
 # Cut a desktop release
@@ -83,7 +83,20 @@ Pam finds settings and answers "what's new?" from her list in `packages/server/s
 
 Then run `npx tsx --test src/ui/capabilities.test.ts` in `packages/ui`. It fails when a Settings card has no entry.
 
-Open the PR, get it reviewed, and merge it to `main`.
+### Show the user the notes and wait for their OK
+
+Before you open the PR, show the user the release notes exactly as they'll be published, and wait for them to approve them. Don't open, merge or tag until they say so. Merging puts the notes on the website, and the tag sends the email to every user with no other approval step, so this is the last chance to change them.
+
+Show, in your reply:
+
+- The version and why it's that number (which rule from step 1 applied).
+- The email's subject line: `The Agent Office <version>: <title>`.
+- The `notice`, if there is one.
+- The full notes body, as it will read: groups and bullets.
+
+Then ask plainly, for example: "Publish these notes for 0.20.0?" If they ask for changes, make them and show the whole notes again; don't publish on an earlier approval after the text changed.
+
+Once they've approved, open the PR, get it reviewed, and merge it to `main`.
 
 ## 3. Get the notes onto the website before tagging
 
@@ -115,7 +128,7 @@ gh run watch "$(gh run list --repo theagentoffice/the-agent-office --workflow de
 gh release view "v$version" --repo theagentoffice/the-agent-office
 ```
 
-The release should list `The-Agent-Office-mac-arm64.zip` and `.dmg`, and, once the Linux job finishes, the AppImage, `.deb` and `latest-linux.yml`. Its notes should be your bullets followed by the "Read it on theagentoffice.app/releases" link and the install section. The send to every user waits for approval on the `release-email` environment; check the test email first.
+The release should list `The-Agent-Office-mac-arm64.zip` and `.dmg`, and, once the Linux job finishes, the AppImage, `.deb` and `latest-linux.yml`. Its notes should be your bullets followed by the "Read it on theagentoffice.app/releases" link and the install section. The email goes out on its own: the test to the internal list, then the send to every user right after, with no approval step. Get the notes right before you tag, because there's no chance to stop the email once the Mac release publishes. To stop a release's email, cancel the run before the Mac job finishes.
 
 ## When it fails
 
