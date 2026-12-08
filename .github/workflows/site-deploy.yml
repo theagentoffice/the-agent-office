@@ -6,7 +6,8 @@ name: Site deploy
 #
 # Secrets live in the `release` environment, which only main and v* tags can use:
 # PRIVATE_VIDEO_REPO names the private repo, and SITE_DEPLOY_TOKEN is a fine-grained token
-# for that one repo that can only start its workflows (Actions: read and write).
+# for that one repo that can only start its workflows (Actions: read and write). The private
+# repo's Vercel deploy workflow says why this is a token and not a Vercel deploy hook.
 
 on:
   push:
