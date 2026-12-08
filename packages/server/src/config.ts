@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve, isAbsolute } from 'node:path';
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { DEFAULT_PORT, EDITORS, RUNNER_CHOICES, WORKERS_SORTS } from './protocol.js';
-import { reposUnder } from './git/repos.js';
+import { reposUnder } from './git/scan.js';
 import type { AutoCompact, Editor, MessageStyle, PermissionLevel, Persona, RepoChoice, ReviewerRunner, RunnerChoice, RunnerMode, RunnerSetup, SlackScope, SourceId, TrackerId, WorkersSort } from './protocol.js';
 
 export interface RepoRule {
@@ -783,7 +783,7 @@ function knownRepoPaths(repos: Record<string, unknown>): string[] {
   const paths = [
     ...Object.keys(isPlainObject(repos.automation) ? repos.automation : {}),
     ...rules.flatMap((r) => (isPlainObject(r) && typeof r.path === 'string' ? [r.path] : [])),
-    ...reposUnder(roots),
+    ...reposUnder(roots.map(expandPath)),
     ...libraryRepoPaths(),
   ];
   return [...new Set(paths.map(expandPath))];

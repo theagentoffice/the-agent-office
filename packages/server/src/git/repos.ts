@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { expandPath, type Config, type RepoRule } from '../config.js';
 import type { RepoChoice } from '../protocol.js';
 import { run } from '../util.js';
+import { findRepos, isCheckout, reposUnder } from './scan.js';
 
 /** Discovery shells out to git per repo, so the answer is held briefly. */
 const TTL_MS = 60_000;
@@ -27,7 +28,7 @@ export async function listRepos(cfg: Config, opts: { refresh?: boolean } = {}): 
   for (const rule of Object.values(cfg.repos.byProject)) remember(rule);
   for (const rule of cfg.repos.known) remember(rule);
 
-  const paths = new Set([...configured.keys(), ...reposUnder(cfg.repos.roots)]);
+  const paths = new Set([...configured.keys(), ...reposUnder(cfg.repos.roots.map(expandPath))]);
 
   const hidden = new Set(cfg.repos.hidden.map(expandPath));
   const repos = await Promise.all(
@@ -48,18 +49,6 @@ export async function listRepos(cfg: Config, opts: { refresh?: boolean } = {}): 
   repos.sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.name.localeCompare(b.name));
   cache = { at: Date.now(), repos };
   return repos;
-}
-
-/** The checkouts found under the repo folders, two levels deep. */
-export function reposUnder(roots: string[]): string[] {
-  const paths: string[] = [];
-  for (const root of roots) {
-    const folder = expandPath(root);
-    // A folder that is a repo itself counts too: picking the repo is the natural thing to do.
-    if (isCheckout(folder)) paths.push(folder);
-    else paths.push(...findRepos(folder, 1));
-  }
-  return paths;
 }
 
 /** Folders in the home folder that macOS guards: even looking inside makes it ask permission. */
@@ -98,45 +87,6 @@ export function codeFolders(searched: string[]): Array<{ path: string; label: st
 /** Drops the cache so a repo added from the hire panel shows up at once. */
 export function forgetRepoCache(): void {
   cache = null;
-}
-
-/**
- * Directories containing a `.git`, at most two levels under `root`.
- *
- * Deliberately shallow. It reaches both `~/Development/foo` and
- * `~/Development/org/foo` without descending into node_modules, vendored
- * checkouts, or every worktree on the machine.
- */
-function isCheckout(path: string): boolean {
-  try {
-    return statSync(join(path, '.git')).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-function findRepos(root: string, depth: number): string[] {
-  if (depth < 0 || !existsSync(root)) return [];
-  let entries: string[];
-  try {
-    entries = readdirSync(root);
-  } catch {
-    return [];
-  }
-
-  const out: string[] = [];
-  for (const name of entries) {
-    if (name.startsWith('.')) continue;
-    const path = join(root, name);
-    try {
-      if (!statSync(path).isDirectory()) continue;
-    } catch {
-      continue;
-    }
-    if (isCheckout(path)) out.push(path);
-    else out.push(...findRepos(path, depth - 1));
-  }
-  return out;
 }
 
 /**
