@@ -63,6 +63,7 @@ interface SavedPrWatch {
   seenIssueCommentIds: number[];
   reportedConflict: boolean;
   sentChecks: string[];
+  heldBack?: PrProblem[];
 }
 
 export interface PrEvent {
@@ -141,6 +142,7 @@ interface PrState {
   /** Whether we've reported the current conflict state. */
   reportedConflict: boolean;
   sentChecks: Set<string>;
+  heldBack: PrProblem[];
   /** The watch as last saved, so a poll that finds nothing new writes nothing. */
   savedJson: string | null;
   /** Last poll time. */
@@ -270,6 +272,7 @@ export class PrWatcher {
       seenIssueCommentIds: new Set(saved.seenIssueCommentIds),
       reportedConflict: saved.reportedConflict ?? false,
       sentChecks: new Set(saved.sentChecks),
+      heldBack: saved.heldBack ?? [],
       savedJson,
       lastPoll: 0,
     });
@@ -555,11 +558,12 @@ export class PrWatcher {
         if (run.status !== 'completed') continue;
         if (PASSED_CONCLUSIONS.has(run.conclusion ?? '')) state.sentChecks.delete(run.name);
         if (state.seenCheckRunIds.has(run.id) || !failedCheck(run.conclusion)) continue;
-        state.seenCheckRunIds.add(run.id);
-        if (!state.sentChecks.has(run.name)) failed.push({ ...run, conclusion: run.conclusion });
+        if (state.sentChecks.has(run.name)) state.seenCheckRunIds.add(run.id);
+        else failed.push({ ...run, conclusion: run.conclusion });
       }
       const failingOnBase = failed.length ? await this.failingChecks(state.repo, pr.base?.ref) : new Set<string>();
       for (const run of failed) {
+        state.seenCheckRunIds.add(run.id);
         if (failingOnBase.has(run.name)) continue;
         state.sentChecks.add(run.name);
         problems.push({
@@ -648,6 +652,10 @@ export class PrWatcher {
     }
 
     if (!current()) return null;
+    if (state.heldBack.length) {
+      problems.splice(0, problems.length, ...joinReviews([...state.heldBack, ...problems]));
+      state.heldBack = [];
+    }
     this.save(state);
     if (!problems.length) {
       return {
@@ -806,6 +814,20 @@ export function reviewLessonNote(threads: ReviewThread[]): string {
     '',
     ...lines,
   ].join('\n');
+}
+
+function joinReviews(problems: PrProblem[]): PrProblem[] {
+  const reviews = problems.filter((p): p is Extract<PrProblem, { kind: 'review' }> => p.kind === 'review');
+  if (reviews.length < 2) return problems;
+  const joined: PrProblem = {
+    kind: 'review',
+    authors: [...new Set(reviews.flatMap((r) => r.authors))],
+    comments: reviews.reduce((n, r) => n + r.comments, 0),
+    changesRequested: reviews.some((r) => r.changesRequested),
+    url: reviews.every((r) => r.url === reviews[0]!.url) ? reviews[0]!.url : reviews.find((r) => !r.url.endsWith('/files'))!.url,
+    threads: reviews.flatMap((r) => r.threads),
+  };
+  return [...problems.filter((p) => p.kind !== 'review'), joined];
 }
 
 function listNames(names: string[]): string {

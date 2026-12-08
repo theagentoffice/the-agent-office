@@ -768,7 +768,7 @@ describe('PrWatcher', () => {
       '/repos/acme/app/pulls/1/comments?per_page=100&sort=created&direction=desc': comments,
       '/repos/acme/app/pulls/1/reviews?per_page=100': [],
     });
-    const saved = new Map<string, string>([[prUrl, JSON.stringify({ agentId: 'agent-1', fixAttempts: 9, heldBack: [{ kind: 'conflict', conflictingFiles: [] }] })]]);
+    const saved = new Map<string, string>([[prUrl, JSON.stringify({ agentId: 'agent-1', fixAttempts: 9 })]]);
     const watcher = new PrWatcher(testConfig, api, { load: (url) => saved.get(url) ?? null, save: (url, json) => saved.set(url, json), drop: (url) => saved.delete(url) });
     const events: PrEvent[] = [];
     watcher.onEvent((e) => events.push(e as PrEvent));
@@ -788,6 +788,33 @@ describe('PrWatcher', () => {
     assert.equal(JSON.parse(saved.get(prUrl)!).fixAttempts, undefined);
   });
 
+  it('sends what a watch saved before this held back past the old cap, once', async () => {
+    const prUrl = 'https://github.com/acme/app/pull/1';
+    const api = makeMockApi({
+      '/repos/acme/app/pulls/1': { number: 1, state: 'open', merged: false, mergeable: false, head: { sha: 'abc', ref: 'fix-bug' }, user: { login: 'worker-bot' } },
+      '/repos/acme/app/commits/abc/check-runs?per_page=100': { check_runs: [] },
+      '/repos/acme/app/pulls/1/comments?per_page=100&sort=created&direction=desc': [{ id: 200, user: { login: 'bo' }, body: 'Rename this', html_url: `${prUrl}#discussion_r200` }],
+      '/repos/acme/app/pulls/1/reviews?per_page=100': [],
+    });
+    const review = { kind: 'review', authors: ['bo'], comments: 1, changesRequested: false, url: `${prUrl}/files`, threads: [{ reviewer: 'bo', url: `${prUrl}#discussion_r200` }] };
+    const saved = new Map<string, string>([[prUrl, JSON.stringify({
+      agentId: 'agent-1', seenCommentIds: [200], reportedConflict: true, fixAttempts: 3,
+      heldBack: [{ kind: 'conflict', conflictingFiles: [] }, review],
+    })]]);
+    const watcher = new PrWatcher(testConfig, api, { load: (url) => saved.get(url) ?? null, save: (url, json) => saved.set(url, json), drop: (url) => saved.delete(url) });
+    const events: PrEvent[] = [];
+    watcher.onEvent((e) => events.push(e as PrEvent));
+    watcher.watch('agent-1', 'Ada', prUrl, 'fix-bug');
+    const state = watcher['watching'].get(prUrl)!;
+
+    await watcher.pollOne(state);
+    await watcher.pollOne(state);
+
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0]!.problems, [{ kind: 'conflict', conflictingFiles: [] }, review]);
+    assert.equal(JSON.parse(saved.get(prUrl)!).heldBack, undefined);
+  });
+
   describe('failed checks it skips', () => {
     const prUrl = 'https://github.com/acme/app/pull/1';
     const setup = (base: Array<{ name: string; conclusion: string }>) => {
@@ -799,9 +826,14 @@ describe('PrWatcher', () => {
         '/repos/acme/app/pulls/1/reviews?per_page=100': [],
       };
       const fetched: string[] = [];
+      const failing = new Set<string>();
       const api = makeMockApi(responses);
       const fetch = api.fetch.bind(api);
-      api.fetch = async <T>(path: string) => (fetched.push(path), fetch<T>(path));
+      api.fetch = async <T>(path: string) => {
+        fetched.push(path);
+        if (failing.delete(path)) throw new Error('GitHub 503');
+        return fetch<T>(path);
+      };
       const watcher = new PrWatcher(testConfig, api);
       const events: PrEvent[] = [];
       watcher.onEvent((e) => events.push(e as PrEvent));
@@ -813,12 +845,21 @@ describe('PrWatcher', () => {
         return watcher.pollOne(state);
       };
       const sent = () => events.flatMap((e) => e.problems.map((p) => (p.kind === 'failed_check' ? p.checkName : p.kind)));
-      return { push, sent, fetched };
+      return { push, sent, fetched, failing };
     };
 
     it('skips a check that fails on the base branch too, and sends the rest', async () => {
       const s = setup([{ name: 'e2e', conclusion: 'failure' }, { name: 'lint', conclusion: 'success' }]);
       await s.push('h1', [{ id: 1, name: 'e2e', conclusion: 'failure' }, { id: 2, name: 'lint', conclusion: 'failure' }]);
+      assert.deepEqual(s.sent(), ['lint']);
+    });
+
+    it('sends a failed check once the base branch can be read again, after a read that failed', async () => {
+      const s = setup([]);
+      s.failing.add('/repos/acme/app/commits/main/check-runs?per_page=100');
+      await assert.rejects(s.push('h1', [{ id: 1, name: 'lint', conclusion: 'failure' }]), /503/);
+      assert.deepEqual(s.sent(), []);
+      await s.push('h1', [{ id: 1, name: 'lint', conclusion: 'failure' }]);
       assert.deepEqual(s.sent(), ['lint']);
     });
 
