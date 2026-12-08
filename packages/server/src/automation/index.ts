@@ -404,21 +404,6 @@ export class Automation implements AutomationHooks {
     return canWrite(this.cfg, claim.repo, flowOf(claim), 'commit').ok;
   }
 
-  fixBudget(agentId: string): { max: number; used: number; take(): void } | null {
-    const claim = this.store.claimForAgent(agentId);
-    if (!claim) return null;
-    const max = repoAutomation(this.cfg, claim.repo).maxFixAttempts;
-    if (claim.fixAttempts >= max) this.needsYou(claim, `Used all ${max} fix attempts.`);
-    return {
-      max,
-      used: claim.fixAttempts,
-      take: () => {
-        const now = this.store.getClaim(claim.issueKey);
-        if (now) this.store.advanceClaim(now.issueKey, [now.stage], { fixAttempts: now.fixAttempts + 1 });
-      },
-    };
-  }
-
   /** Its PR stays the repo's to count against the cap; anything earlier is let go. */
   onWorkerLeft(agentId: string, how: 'fired' | 'done'): void {
     let moved = false;

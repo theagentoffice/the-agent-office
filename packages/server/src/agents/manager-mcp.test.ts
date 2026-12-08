@@ -591,12 +591,12 @@ describe("a worker's memory activity", () => {
         kind: 'review' as const, authors: ['lead'], comments: 1, changesRequested: false, url: 'https://github.com/acme/app/pull/1/files',
         threads: [{ reviewer: 'lead', url: 'https://github.com/acme/app/pull/1#discussion_r9' }],
       };
-      const message = prFixMessage([review], 'fix-bug', 1, 3);
+      const message = prFixMessage([review], 'fix-bug');
       assert.match(message, /`remember`/);
       assert.match(message, /- lead: https:\/\/github\.com\/acme\/app\/pull\/1#discussion_r9/);
-      assert.doesNotMatch(prFixMessage([{ ...review, threads: [] }], 'fix-bug', 1, 3), /`remember`/);
-      assert.match(prFixMessage([{ kind: 'conflict', conflictingFiles: [] }], 'fix-bug', 1, 3), /<!-- agent-office -->/);
-      assert.doesNotMatch(prFixMessage([{ kind: 'conflict', conflictingFiles: [] }], 'fix-bug', 1, 3), /`remember`/);
+      assert.doesNotMatch(prFixMessage([{ ...review, threads: [] }], 'fix-bug'), /`remember`/);
+      assert.match(prFixMessage([{ kind: 'conflict', conflictingFiles: [] }], 'fix-bug'), /<!-- agent-office -->/);
+      assert.doesNotMatch(prFixMessage([{ kind: 'conflict', conflictingFiles: [] }], 'fix-bug'), /`remember`/);
 
       assert.match(manager['briefFor'](live.record, 'Do the ticket'), /`thread_url`/);
     } finally {

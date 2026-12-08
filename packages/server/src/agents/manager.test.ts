@@ -1888,7 +1888,7 @@ describe('picking workers back up after a restart', () => {
       { name: 'Bo', status: 'working' },
     ]);
     const ada = manager.listAgents().find((a) => a.name === 'Ada')!;
-    manager.automation = { autoStarts: () => false, onTurnEnd: () => undefined, fixBudget: () => null, mayResume: (r) => r.id !== ada.id, onWorkerLeft: () => undefined, onReviewed: () => false, jobHold: () => null, publishNow: async () => ({ prUrl: null }) };
+    manager.automation = { autoStarts: () => false, onTurnEnd: () => undefined, mayResume: (r) => r.id !== ada.id, onWorkerLeft: () => undefined, onReviewed: () => false, jobHold: () => null, publishNow: async () => ({ prUrl: null }) };
     await manager.resumeCrashed();
     assert.deepEqual(started, ['Bo']);
   });
@@ -1897,7 +1897,7 @@ describe('picking workers back up after a restart', () => {
     const { manager } = reopened([{ name: 'Ada', status: 'idle' }]);
     const ada = manager.listAgents().find((a) => a.name === 'Ada')!;
     const left: string[] = [];
-    manager.automation = { autoStarts: () => false, onTurnEnd: () => undefined, fixBudget: () => null, mayResume: () => true, onWorkerLeft: (id, how) => void left.push(`${id}:${how}`), onReviewed: () => false, jobHold: () => null, publishNow: async () => ({ prUrl: null }) };
+    manager.automation = { autoStarts: () => false, onTurnEnd: () => undefined, mayResume: () => true, onWorkerLeft: (id, how) => void left.push(`${id}:${how}`), onReviewed: () => false, jobHold: () => null, publishNow: async () => ({ prUrl: null }) };
     await manager.fire(ada.id, { removeWorktree: false });
     assert.deepEqual(left, [`${ada.id}:fired`]);
   });
@@ -2533,7 +2533,7 @@ describe('analyzing before a worktree exists', () => {
   it('starts straight away for a job that authorised the work: automation, or a Slack job', async () => {
     for (const hire of ['automation', 'slack'] as const) {
       const { finish, view, manager, l } = analyzing();
-      if (hire === 'automation') manager.automation = { autoStarts: () => true, onTurnEnd: () => undefined, fixBudget: () => null, mayResume: () => true, onWorkerLeft: () => undefined, onReviewed: () => false, jobHold: () => null, publishNow: async () => ({ prUrl: null }) };
+      if (hire === 'automation') manager.automation = { autoStarts: () => true, onTurnEnd: () => undefined, mayResume: () => true, onWorkerLeft: () => undefined, onReviewed: () => false, jobHold: () => null, publishNow: async () => ({ prUrl: null }) };
       else l.record.autoStart = true;
       finish('START_WORK: fix it');
       // A real `git worktree add`, which takes longer on a busy machine.
@@ -3304,7 +3304,7 @@ describe('marking a worker done', () => {
   it('tells automation the worker was marked done, so the work it held is let go', async () => {
     const { manager, id } = closingOffice(async () => {});
     const left: string[] = [];
-    manager.automation = { autoStarts: () => false, onTurnEnd: () => undefined, fixBudget: () => null, mayResume: () => true, onWorkerLeft: (agent, how) => void left.push(`${agent}:${how}`), onReviewed: () => false, jobHold: () => null, publishNow: async () => ({ prUrl: null }) };
+    manager.automation = { autoStarts: () => false, onTurnEnd: () => undefined, mayResume: () => true, onWorkerLeft: (agent, how) => void left.push(`${agent}:${how}`), onReviewed: () => false, jobHold: () => null, publishNow: async () => ({ prUrl: null }) };
     await manager.markDone(id);
     assert.deepEqual(left, [`${id}:done`]);
   });
@@ -4334,7 +4334,7 @@ describe('PR watcher integration', () => {
 
       await manager.setPrWatch(id, false);
       assert.deepEqual(manager['prWatcher']!.watchedPrs, []);
-      assert.deepEqual(view().prWatch, { on: false, checking: false, lastCheckedAt: null, lastResult: null, unsent: null });
+      assert.deepEqual(view().prWatch, { on: false, checking: false, lastCheckedAt: null, lastResult: null });
       assert.equal(manager['repos'].getAgent(id)?.prWatch?.on, false);
     } finally {
       manager.stopPrWatcher();
@@ -4764,7 +4764,6 @@ describe('PR watcher integration', () => {
 
       assert.equal(runner.prompts.length, 1);
       assert.match(runner.prompts[0]!, /reviewer left 3 review comments\. Please review them: https:\/\/github\.com\/acme\/app\/pull\/3\/files/);
-      assert.equal(manager['prWatcher']!.getAttempts(PR3), 1);
       assert.deepEqual(toasts, []);
       const pam = manager.listAgents().find((a) => a.id === PAM_ID)!;
       assert.deepEqual(manager['repos'].listMessages(pam.conversationId), []);
@@ -4838,18 +4837,16 @@ describe('PR watcher integration', () => {
     const after = await boot();
     try {
       assert.deepEqual(after.manager['prWatcher']!.watchedPrs, []);
-      assert.equal(JSON.parse(repos.getPrWatch(PR3)!).fixAttempts, 1);
+      assert.deepEqual(JSON.parse(repos.getPrWatch(PR3)!).seenCommentIds, [1, 2]);
       await after.manager.setPrWatch(record.id, true);
       await pollAll(after.manager);
       assert.deepEqual(after.runner.prompts, []);
-      // Turning watching on gives the attempts back.
-      assert.equal(after.manager['prWatcher']!.getAttempts(PR3), 0);
     } finally {
       after.manager.stopPrWatcher();
     }
   });
 
-  it('sends one message and uses one attempt for every problem in a poll, and says a person is needed past the cap', async () => {
+  it('sends one message for every problem in a poll, and keeps sending new ones with no cap', async () => {
     let comments = 1;
     const { manager, runner, id, view, toasts } = await adaWithPr({
       fetch: async <T>(path: string): Promise<T | null> => {
@@ -4871,65 +4868,42 @@ describe('PR watcher integration', () => {
       await new Promise((r) => setImmediate(r));
       assert.equal(runner.prompts.length, 1);
       assert.match(runner.prompts[0]!, /merge conflicts[\s\S]*CI 1[\s\S]*CI 2[\s\S]*reviewer left a review comment/);
-      assert.equal(manager['prWatcher']!.getAttempts(PR3), 1);
       assert.deepEqual(manager['live'].get(id)!.record.prWatch?.lastResult, {
         kind: 'found',
         what: 'merge conflicts, a failed check, "CI 1", a failed check, "CI 2" and a new review comment',
       });
 
-      // Two more rounds of comments use the other two attempts.
-      for (const round of [2, 3]) {
+      for (const round of [2, 3, 4, 5, 6]) {
         comments += 1;
         await pollAll(manager);
         assert.equal(runner.prompts.length, round);
-        assert.match(runner.prompts.at(-1)!, new RegExp(`attempt ${round}/3`));
+        assert.match(runner.prompts.at(-1)!, /reviewer left a review comment/);
+        assert.doesNotMatch(runner.prompts.at(-1)!, /attempt/);
       }
-
-      // A fourth round is not sent to Ada, but the user hears of it once, on her.
-      toasts.length = 0;
-      comments += 1;
       await pollAll(manager);
-      await pollAll(manager);
-      assert.equal(runner.prompts.length, 3);
-      assert.deepEqual(toasts, ["Ada's PR has had 3 fix attempts. Manual intervention needed."]);
-      // What it found stays on her watch, rather than "nothing new" after the next check.
+      assert.equal(runner.prompts.length, 6);
       assert.deepEqual(view().prWatch?.lastResult, { kind: 'clear' });
-      assert.equal(view().prWatch?.unsent, 'a new review comment');
-
-      // Turning watching off and on gives her the attempts back and sends it, with anything new.
-      comments += 1;
-      await manager.setPrWatch(id, false);
-      await manager.setPrWatch(id, true);
-      await new Promise((r) => setImmediate(r));
-      assert.equal(runner.prompts.length, 4);
-      assert.match(runner.prompts.at(-1)!, /reviewer left 2 review comments/);
-      assert.doesNotMatch(runner.prompts.at(-1)!, /attempt \d\/3/);
-      assert.equal(view().prWatch?.unsent, null);
+      assert.deepEqual(toasts, []);
     } finally {
       manager.stopPrWatcher();
     }
   });
 
-  it("draws an automated worker's PR fixes from the budget it shares with verification", async () => {
+  it("sends an automated worker's PR problems every time, with no budget", async () => {
     const { manager, runner, id, live, toasts } = await adaWithPr();
-    let used = 1;
     manager.automation = {
       autoStarts: () => false, onTurnEnd: () => undefined, mayResume: () => true,
-      fixBudget: () => ({ max: 2, used, take: () => void used++ }),
       onWorkerLeft: () => undefined,
       onReviewed: () => false,
       jobHold: () => null,
       publishNow: async () => ({ prUrl: null }),
     };
     try {
-      live.record.prWatch = { on: true, checking: false, lastCheckedAt: null, lastResult: null, unsent: null };
-      const event = { agentId: id, agentName: 'Ada', prUrl: PR3, repo: 'acme/app', number: 3, branch: 'fix-x', problems: [{ kind: 'conflict' as const, conflictingFiles: [] }], attemptNumber: 1 };
-      await manager['handlePrEvent'](event);
-      assert.match(runner.prompts.at(-1)!, /attempt 2\/2/);
-      assert.equal(used, 2);
-      await manager['handlePrEvent']({ ...event, attemptNumber: 2 });
-      assert.equal(runner.prompts.length, 1, 'verification already used the rest');
-      assert.deepEqual(toasts.slice(-1), ["Ada's PR has had 2 fix attempts. Manual intervention needed."]);
+      live.record.prWatch = { on: true, checking: false, lastCheckedAt: null, lastResult: null };
+      const event = { agentId: id, agentName: 'Ada', prUrl: PR3, repo: 'acme/app', number: 3, branch: 'fix-x', problems: [{ kind: 'conflict' as const, conflictingFiles: [] }] };
+      for (let i = 0; i < 5; i++) await manager['handlePrEvent'](event);
+      assert.equal(runner.prompts.length, 5);
+      assert.deepEqual(toasts, []);
     } finally {
       manager.stopPrWatcher();
     }
@@ -4938,10 +4912,10 @@ describe('PR watcher integration', () => {
   it('sends nothing for a poll that ends after watching was turned off', async () => {
     const { manager, runner, id } = await adaWithPr();
     try {
-      manager['live'].get(id)!.record.prWatch = { on: false, checking: false, lastCheckedAt: null, lastResult: null, unsent: null };
+      manager['live'].get(id)!.record.prWatch = { on: false, checking: false, lastCheckedAt: null, lastResult: null };
       await manager['handlePrEvent']({
         agentId: id, agentName: 'Ada', prUrl: PR3, repo: 'acme/app', number: 3, branch: 'fix-x',
-        problems: [{ kind: 'conflict', conflictingFiles: [] }], attemptNumber: 1,
+        problems: [{ kind: 'conflict', conflictingFiles: [] }],
       });
       assert.deepEqual(runner.prompts, []);
     } finally {
@@ -5906,7 +5880,7 @@ describe('review before the PR', () => {
   it('leaves publishing to automation when it holds the work', async () => {
     const { manager, ada, rex } = await underReview();
     const heard: string[] = [];
-    manager.automation = { autoStarts: () => false, onTurnEnd: () => undefined, fixBudget: () => null, mayResume: () => true, onWorkerLeft: () => undefined, onReviewed: (_r, outcome) => (heard.push(outcome), true), jobHold: () => null, publishNow: async () => ({ prUrl: null }) };
+    manager.automation = { autoStarts: () => false, onTurnEnd: () => undefined, mayResume: () => true, onWorkerLeft: () => undefined, onReviewed: (_r, outcome) => (heard.push(outcome), true), jobHold: () => null, publishNow: async () => ({ prUrl: null }) };
     await manager.dismissReviewer(rex.id, 'approved');
     await tick();
     await tick();
@@ -5919,7 +5893,7 @@ describe('review before the PR', () => {
     let hold: string | null = null;
     const published: string[] = [];
     manager.automation = {
-      autoStarts: () => false, onTurnEnd: () => undefined, fixBudget: () => null, mayResume: () => true, onWorkerLeft: () => undefined, onReviewed: () => true,
+      autoStarts: () => false, onTurnEnd: () => undefined, mayResume: () => true, onWorkerLeft: () => undefined, onReviewed: () => true,
       jobHold: () => hold,
       publishNow: async (id) => (published.push(id), { prUrl: null }),
     };

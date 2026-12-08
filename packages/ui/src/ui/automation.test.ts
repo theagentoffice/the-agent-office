@@ -112,7 +112,7 @@ describe('Settings → Repos automation', () => {
     const order = (v: RepoAutomationView) => render(v).row.all().filter((n) => n.tagName === 'INPUT').map((n) => n.attrs.get('aria-label'));
     const qa = 'The command that runs this repo’s end-to-end suite';
     const label = 'The label that lets Auto-development take an issue';
-    assert.deepEqual(order(view({ qa: true, autoDev: true })), ['Automatic QA', qa, 'Auto-development', label, 'Fix rounds after a failed verification or CI, shared with the PR watcher', 'Open PRs automation may hold in this repo at once', 'Review before the PR', 'Auto-merge PRs']);
+    assert.deepEqual(order(view({ qa: true, autoDev: true })), ['Automatic QA', qa, 'Auto-development', label, 'Fix rounds after a failed verification', 'Open PRs automation may hold in this repo at once', 'Review before the PR', 'Auto-merge PRs']);
     assert.deepEqual(order(view({ qa: true })), ['Automatic QA', qa, 'Auto-development', 'Review before the PR', 'Auto-merge PRs']);
     assert.equal(render(view({ autoDev: true })).button('Run QA discovery'), undefined);
     assert.doesNotMatch(render(view({ qa: true, qaCommand: 'npm test' })).row.text(), /Needed before anything QA writes/);
@@ -120,7 +120,7 @@ describe('Settings → Repos automation', () => {
 
   it('saves the fix attempts as a number, and ignores anything else', () => {
     const { saved, input } = render(view({ autoDev: true }));
-    const attempts = input('Fix rounds after a failed verification or CI, shared with the PR watcher');
+    const attempts = input('Fix rounds after a failed verification');
     attempts.value = 'lots';
     attempts.fire('change');
     attempts.value = '3';

@@ -1204,8 +1204,6 @@ export interface PrWatchStatus {
    * a row have failed.
    */
   lastResult: { kind: 'clear' } | { kind: 'found'; what: string } | { kind: 'error'; message: string; failures: number } | null;
-  /** What was found with no fix attempts left and not sent to the worker, as "3 new review comments"; null when nothing is. */
-  unsent: string | null;
 }
 
 /**
@@ -1300,9 +1298,7 @@ export function prWatchLine(agent: Agent, now: number): string | null {
   }
   if (watch.checking) return `Checking ${pr} for comments, conflicts and failed checks…`;
   if (!watch.lastCheckedAt) return `Watching ${pr} · waiting for the first check`;
-  const found = watch.unsent
-    ? `not sent to ${agent.name}: ${watch.unsent} (fix attempts used up; turn Watch PR off and on to send)`
-    : result?.kind === 'found' ? `found ${result.what}` : result?.kind === 'error' ? `couldn't reach GitHub: ${reason}` : 'nothing new';
+  const found = result?.kind === 'found' ? `found ${result.what}` : result?.kind === 'error' ? `couldn't reach GitHub: ${reason}` : 'nothing new';
   return `Watching ${pr} · last checked ${ago(new Date(watch.lastCheckedAt).getTime(), now)} · ${found}`;
 }
 

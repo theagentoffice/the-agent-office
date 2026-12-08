@@ -19,7 +19,6 @@ import {
 const testConfig: PrWatchConfig = {
   enabled: true,
   pollSeconds: 1,
-  maxFixAttempts: 3,
   triggers: {
     failedChecks: true,
     conflicts: true,
@@ -557,7 +556,7 @@ describe('PrWatcher', () => {
     });
   });
 
-  it('picks a watch back up from what it saved, so a restart sends nothing twice and keeps the attempts, and writes only what changed', async () => {
+  it('picks a watch back up from what it saved, so a restart sends nothing twice, and writes only what changed', async () => {
     const prUrl = 'https://github.com/acme/app/pull/1';
     const comments = [{ id: 200, user: { login: 'lead' }, body: 'Rename this', html_url: `${prUrl}#discussion_r200` }];
     const api = makeMockApi({
@@ -587,7 +586,6 @@ describe('PrWatcher', () => {
     before.onEvent((e) => heard.push(e as PrEvent));
     before.watch('agent-1', 'Ada', prUrl, 'fix-bug');
     await before.pollOne(before['watching'].get(prUrl)!);
-    before.incrementAttempts(prUrl);
     assert.deepEqual(heard[0]!.problems.map((p) => p.kind), ['conflict', 'failed_check', 'review']);
 
     const after = new PrWatcher(testConfig, api, store);
@@ -596,13 +594,11 @@ describe('PrWatcher', () => {
     const written = writes;
     await after.pollOne(after['watching'].get(prUrl)!);
     assert.equal(heard.length, 1);
-    assert.equal(after.getAttempts(prUrl), 1);
     assert.equal(writes, written);
 
     comments.unshift({ id: 201, user: { login: 'lead' }, body: 'And this', html_url: `${prUrl}#discussion_r201` });
     await after.pollOne(after['watching'].get(prUrl)!);
     assert.equal(heard.length, 2);
-    assert.equal(heard[1]!.attemptNumber, 2);
     assert.equal(writes, written + 1);
     assert.deepEqual(heard[1]!.problems, [{
       kind: 'review', authors: ['lead'], comments: 1, changesRequested: false, url: `${prUrl}/files`,
@@ -614,7 +610,7 @@ describe('PrWatcher', () => {
     const saved = new Map<string, string>([['https://github.com/acme/app/pull/2', '{"fixAttempts":1}']]);
     const watcher = new PrWatcher(testConfig, makeMockApi({}), { load: (url) => saved.get(url) ?? null, save: (url, json) => saved.set(url, json), drop: (url) => saved.delete(url) });
     watcher.watch('agent-1', 'Ada', 'https://github.com/acme/app/pull/1', 'fix-bug');
-    watcher.incrementAttempts('https://github.com/acme/app/pull/1');
+    watcher['save'](watcher['watching'].get('https://github.com/acme/app/pull/1')!);
 
     assert.equal(JSON.parse(saved.get('https://github.com/acme/app/pull/1')!).agentId, 'agent-1');
     assert.equal(watcher.savedOwner('https://github.com/acme/app/pull/1'), 'agent-1');
@@ -635,7 +631,7 @@ describe('PrWatcher', () => {
     for (const n of [1, 2, 3]) {
       const prUrl = `https://github.com/acme/app/pull/${n}`;
       watcher.watch('agent-1', 'Ada', prUrl, 'fix-bug');
-      watcher.incrementAttempts(prUrl);
+      watcher['save'](watcher['watching'].get(prUrl)!);
     }
     assert.equal(saved.size, 3);
 
@@ -762,79 +758,86 @@ describe('PrWatcher', () => {
     }]);
   });
 
-  it('past max attempts, still sends one event for new problems, over the cap, and none when nothing is new', async () => {
-    const api = makeMockApi({
-      '/repos/acme/app/pulls/1': {
-        number: 1,
-        state: 'open',
-        merged: false,
-        mergeable: false, // conflict
-        head: { sha: 'abc123', ref: 'fix-bug' },
-        user: { login: 'worker-bot' },
-      },
-      '/repos/acme/app/commits/abc123/check-runs?per_page=100': { check_runs: [] },
-      '/repos/acme/app/pulls/1/comments?per_page=100&sort=created&direction=desc': [],
-      '/repos/acme/app/pulls/1/reviews?per_page=100': [],
-    });
-
-    const watcher = new PrWatcher(testConfig, api);
-    const events: (PrEvent | PrClosedEvent)[] = [];
-    watcher.onEvent((e) => events.push(e));
-
-    watcher.watch('agent-1', 'Ada', 'https://github.com/acme/app/pull/1', 'fix-bug');
-
-    const state = watcher['watching'].get('https://github.com/acme/app/pull/1')!;
-
-    // Simulate 3 fix attempts
-    state.fixAttempts = 3;
-
-    await watcher.pollOne(state);
-    await watcher.pollOne(state);
-
-    // One event, numbered past the cap, so the manager asks for a person.
-    assert.equal(events.length, 1);
-    assert.equal((events[0] as PrEvent).attemptNumber, 4);
-    assert.deepEqual((events[0] as PrEvent).problems, [{ kind: 'conflict', conflictingFiles: [] }]);
-  });
-
-  it('holds back what it finds past max attempts, through a restart, and sends it once the attempts are reset', async () => {
+  it('keeps sending new conflicts and review comments, with no cap on how many times', async () => {
     const prUrl = 'https://github.com/acme/app/pull/1';
-    const comments: Array<{ id: number; user: { login: string }; body: string; html_url: string }> = [
-      { id: 200, user: { login: 'bo' }, body: 'Rename this', html_url: `${prUrl}#discussion_r200` },
-    ];
+    const pull = { number: 1, state: 'open', merged: false, mergeable: false as boolean, head: { sha: 'abc', ref: 'fix-bug' }, user: { login: 'worker-bot' } };
+    const comments: Array<{ id: number; user: { login: string }; body: string; html_url: string }> = [];
     const api = makeMockApi({
-      '/repos/acme/app/pulls/1': { number: 1, state: 'open', merged: false, mergeable: true, head: { sha: 'abc', ref: 'fix-bug' }, user: { login: 'worker-bot' } },
+      '/repos/acme/app/pulls/1': pull,
       '/repos/acme/app/commits/abc/check-runs?per_page=100': { check_runs: [] },
       '/repos/acme/app/pulls/1/comments?per_page=100&sort=created&direction=desc': comments,
       '/repos/acme/app/pulls/1/reviews?per_page=100': [],
     });
-    const saved = new Map<string, string>([[prUrl, JSON.stringify({ agentId: 'agent-1', fixAttempts: 3 })]]);
-    const store = { load: (url: string) => saved.get(url) ?? null, save: (url: string, json: string) => saved.set(url, json), drop: (url: string) => saved.delete(url) };
-    const review = (id: number) => ({
-      kind: 'review', authors: ['bo'], comments: 1, changesRequested: false, url: `${prUrl}/files`,
-      threads: [{ reviewer: 'bo', url: `${prUrl}#discussion_r${id}` }],
+    const saved = new Map<string, string>([[prUrl, JSON.stringify({ agentId: 'agent-1', fixAttempts: 9, heldBack: [{ kind: 'conflict', conflictingFiles: [] }] })]]);
+    const watcher = new PrWatcher(testConfig, api, { load: (url) => saved.get(url) ?? null, save: (url, json) => saved.set(url, json), drop: (url) => saved.delete(url) });
+    const events: PrEvent[] = [];
+    watcher.onEvent((e) => events.push(e as PrEvent));
+    watcher.watch('agent-1', 'Ada', prUrl, 'fix-bug');
+    const state = watcher['watching'].get(prUrl)!;
+
+    for (let round = 0; round < 5; round++) {
+      pull.mergeable = false;
+      comments.unshift({ id: 200 + round, user: { login: 'bo' }, body: 'Again', html_url: `${prUrl}#discussion_r${200 + round}` });
+      await watcher.pollOne(state);
+      pull.mergeable = true;
+      await watcher.pollOne(state);
+    }
+
+    assert.equal(events.length, 5);
+    for (const event of events) assert.deepEqual(event.problems.map((p) => p.kind), ['conflict', 'review']);
+    assert.equal(JSON.parse(saved.get(prUrl)!).fixAttempts, undefined);
+  });
+
+  describe('failed checks it skips', () => {
+    const prUrl = 'https://github.com/acme/app/pull/1';
+    const setup = (base: Array<{ name: string; conclusion: string }>) => {
+      const pull = { number: 1, state: 'open', merged: false, mergeable: true, head: { sha: 'h1', ref: 'fix-bug' }, base: { ref: 'main' }, user: { login: 'worker-bot' } };
+      const responses: Record<string, unknown> = {
+        '/repos/acme/app/pulls/1': pull,
+        '/repos/acme/app/commits/main/check-runs?per_page=100': { check_runs: base.map((r, i) => ({ id: 900 + i, status: 'completed', html_url: null, ...r })) },
+        '/repos/acme/app/pulls/1/comments?per_page=100&sort=created&direction=desc': [],
+        '/repos/acme/app/pulls/1/reviews?per_page=100': [],
+      };
+      const fetched: string[] = [];
+      const api = makeMockApi(responses);
+      const fetch = api.fetch.bind(api);
+      api.fetch = async <T>(path: string) => (fetched.push(path), fetch<T>(path));
+      const watcher = new PrWatcher(testConfig, api);
+      const events: PrEvent[] = [];
+      watcher.onEvent((e) => events.push(e as PrEvent));
+      watcher.watch('agent-1', 'Ada', prUrl, 'fix-bug');
+      const state = watcher['watching'].get(prUrl)!;
+      const push = async (sha: string, runs: Array<{ id: number; name: string; conclusion: string }>) => {
+        pull.head.sha = sha;
+        responses[`/repos/acme/app/commits/${sha}/check-runs?per_page=100`] = { check_runs: runs.map((r) => ({ status: 'completed', html_url: null, ...r })) };
+        return watcher.pollOne(state);
+      };
+      const sent = () => events.flatMap((e) => e.problems.map((p) => (p.kind === 'failed_check' ? p.checkName : p.kind)));
+      return { push, sent, fetched };
+    };
+
+    it('skips a check that fails on the base branch too, and sends the rest', async () => {
+      const s = setup([{ name: 'e2e', conclusion: 'failure' }, { name: 'lint', conclusion: 'success' }]);
+      await s.push('h1', [{ id: 1, name: 'e2e', conclusion: 'failure' }, { id: 2, name: 'lint', conclusion: 'failure' }]);
+      assert.deepEqual(s.sent(), ['lint']);
     });
 
-    const before = new PrWatcher(testConfig, api, store);
-    before.watch('agent-1', 'Ada', prUrl, 'fix-bug');
-    await before.pollOne(before['watching'].get(prUrl)!);
-    assert.deepEqual(before.heldBack(prUrl), [review(200)]);
+    it("doesn't read the base branch when nothing new failed", async () => {
+      const s = setup([]);
+      await s.push('h1', [{ id: 1, name: 'lint', conclusion: 'success' }]);
+      assert.equal(s.fetched.some((p) => p.includes('/commits/main/')), false);
+    });
 
-    const after = new PrWatcher(testConfig, api, store);
-    const events: PrEvent[] = [];
-    after.onEvent((e) => events.push(e as PrEvent));
-    after.watch('agent-1', 'Ada', prUrl, 'fix-bug');
-    assert.deepEqual(after.heldBack(prUrl), [review(200)]);
+    it('skips a check that fails again after it was sent, until it passes', async () => {
+      const s = setup([]);
+      await s.push('h1', [{ id: 1, name: 'lint', conclusion: 'failure' }]);
+      await s.push('h2', [{ id: 2, name: 'lint', conclusion: 'failure' }]);
+      assert.deepEqual(s.sent(), ['lint']);
 
-    after.resetAttempts(prUrl);
-    comments.unshift({ id: 201, user: { login: 'bo' }, body: 'And this', html_url: `${prUrl}#discussion_r201` });
-    await after.pollOne(after['watching'].get(prUrl)!);
-    assert.equal(events.length, 1);
-    assert.equal(events[0]!.attemptNumber, 1);
-    // One review, as if both comments had come in one poll.
-    assert.deepEqual(events[0]!.problems, [{ ...review(200), comments: 2, threads: [...review(200).threads, ...review(201).threads] }]);
-    assert.deepEqual(after.heldBack(prUrl), []);
-    assert.deepEqual(JSON.parse(saved.get(prUrl)!).heldBack, []);
+      await s.push('h3', [{ id: 3, name: 'lint', conclusion: 'success' }]);
+      await s.push('h4', [{ id: 4, name: 'lint', conclusion: 'cancelled' }]);
+      assert.deepEqual(s.sent(), ['lint', 'lint']);
+    });
   });
 
   it('sends a conflict, failed checks and review comments from one poll as one event', async () => {
@@ -867,7 +870,6 @@ describe('PrWatcher', () => {
 
     assert.equal(events.length, 1);
     const event = events[0] as PrEvent;
-    assert.equal(event.attemptNumber, 1);
     assert.deepEqual(event.problems.map((p) => p.kind), ['conflict', 'failed_check', 'failed_check', 'review']);
   });
 
@@ -1072,21 +1074,6 @@ describe('PrWatcher', () => {
     } finally {
       watcher.stop();
     }
-  });
-
-  it('tracks fix attempts correctly', () => {
-    const api = makeMockApi({});
-    const watcher = new PrWatcher(testConfig, api);
-
-    watcher.watch('agent-1', 'Ada', 'https://github.com/acme/app/pull/1', 'fix-bug');
-
-    assert.equal(watcher.getAttempts('https://github.com/acme/app/pull/1'), 0);
-
-    watcher.incrementAttempts('https://github.com/acme/app/pull/1');
-    assert.equal(watcher.getAttempts('https://github.com/acme/app/pull/1'), 1);
-
-    watcher.incrementAttempts('https://github.com/acme/app/pull/1');
-    assert.equal(watcher.getAttempts('https://github.com/acme/app/pull/1'), 2);
   });
 
   it('respects trigger settings', async () => {

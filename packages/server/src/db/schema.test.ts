@@ -451,7 +451,7 @@ describe("migration 36: watching a worker's PR", () => {
     db.pragma('user_version = 35');
     migrate(db);
     const after = new Repositories(db);
-    assert.deepEqual(after.getAgent('a-ada')?.prWatch, { on: false, checking: false, lastCheckedAt: null, lastResult: null, unsent: null });
+    assert.deepEqual(after.getAgent('a-ada')?.prWatch, { on: false, checking: false, lastCheckedAt: null, lastResult: null });
     after.updateAgent('a-ada', { prWatchOn: true });
     assert.equal(after.getAgent('a-ada')?.prWatch?.on, true);
     after.updateAgent('a-ada', { prWatchOn: false });

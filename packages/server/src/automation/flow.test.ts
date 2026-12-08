@@ -252,7 +252,7 @@ describe('automation, end to end with a fake tracker and CLI', () => {
     await assert.rejects(s.auto.startQa(s.dir), /Automatic QA is off/);
   });
 
-  it('sends a regression back to the worker, then to the user once the shared fix attempts are used', async () => {
+  it('sends a regression back to the worker, then to the user once the fix attempts are used', async () => {
     const s = await setup({ qa: false, autoDev: true, maxFixAttempts: 1 });
     s.github.issues.push({ key: 'acme/app#3', title: 'Feature', body: '## Acceptance criteria\n- [ ] x', labels: ['ready for development'], assignees: [], open: true });
     await s.auto.tick();
@@ -265,8 +265,6 @@ describe('automation, end to end with a fake tracker and CLI', () => {
     await s.auto.settled();
     assert.equal(s.repos.automation.getClaim('acme/app#3')?.stage, 'needs_you');
     assert.equal(s.pulls.prs.length, 0);
-    // The PR watcher draws on the same budget rather than a second one.
-    assert.deepEqual({ max: s.auto.fixBudget(dev.id)?.max, used: s.auto.fixBudget(dev.id)?.used }, { max: 1, used: 1 });
   });
 
   it('Stop now kills the owned worker and nothing it hands over afterwards is pushed or opened', async () => {
