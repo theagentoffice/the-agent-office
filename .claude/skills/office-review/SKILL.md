@@ -28,7 +28,7 @@ The repo's rules for writing code are in `.claude/skills/coding-principles/SKILL
 - **A changed default reaches existing offices only through a migration.** First launch writes every default into `config.json`, so changing `DEFAULT_CONFIG` alone does nothing for anyone who already has a file. A changed or moved default needs a step in `migrateConfig` and a raised `CONFIG_VERSION`. Case: a default flipped to on, and every existing office stays off.
 - **A migration keeps what each office chose.** It only changes what it has to, reads the raw file rather than the merged config, and has a test from the version before. If it moves a setting elsewhere, it keeps the old keys readable for one release.
 - **Saves write fields, not sections.** Use `saveConfigFields`, `saveReviewFields` or `saveRepoAutomation`. Writing a whole section pins every default in it and undoes edits made since start.
-- **Values edited by hand are checked when read.** Only a real `true` turns something on (see `repoAutomation`). An unknown value falls back to the default rather than crashing.
+- **Values edited by hand are checked when read.** A switch only counts when it is a real boolean; anything else falls back to its default. So a real `true` turns on a switch that defaults off (`qa`, `autoDev`), and a real `false` turns off one that defaults on (`review`), as `repoAutomation` reads them. Case: `review === true`, which turns review off for every repo whose saved settings have no `review` key.
 
 ## 3. Settings routes and Pam
 
@@ -77,7 +77,6 @@ Read `APPROVAL_POLICY.md`. A change under `.github/`, `packages/desktop/scripts/
 Add these lines to the checklist for every review, each `met`, `partly_met` or `missing`, with evidence:
 
 - `Design`: the change is in the right place, reuses existing helpers, and adds nothing the ticket doesn't need.
-
 - `Config migration`: any changed or moved default has a `migrateConfig` step and a test, or the change has none.
 - `Pam and Settings agree`: settings changes go through `officeSettings`, and capabilities match `pamSettings`.
 - `Plain words`: new text people see is in everyday words.
