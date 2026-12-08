@@ -1989,10 +1989,17 @@ export interface RepoGitHubAccounts {
   workers: (GitHubAccountCheck & { access: boolean; via: 'gh' | 'ssh'; alias: string | null }) | null;
   /**
    * The account the PR watcher reads PR comments, checks and conflicts as:
-   * one connected with Connect to GitHub, or one `gh` is signed in as. Null
-   * when there is none here, or without a GitHub remote.
+   * the first of the connected one and those `gh` is signed in as that can
+   * read the repo, else the first tried. Null when there is none here, or
+   * without a GitHub remote.
    */
-  watcher: (GitHubAccountCheck & { via: 'connected' | 'gh' }) | null;
+  watcher: (GitHubAccountCheck & { via: 'connected' | 'gh'; orgBlocked?: OrgBlocked }) | null;
+}
+
+/** A connected account the repo's organisation keeps out, as it has not approved The Agent Office (OAuth App access restrictions). */
+export interface OrgBlocked {
+  org: string;
+  login: string;
 }
 
 /* ---------- remote control (issue #420) ---------- */

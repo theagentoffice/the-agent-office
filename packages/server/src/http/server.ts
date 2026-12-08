@@ -2567,9 +2567,17 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
       try {
         if (q.error) throw new Error(q.error_description || q.error);
         if (!q.code) throw new Error('GitHub sent no authorization code back.');
-        const { repo, login } = await deps.repoGitHub.finish(q.code, q.state ?? null);
-        bus.toast(`The PR watcher reads ${repo} as ${login} now.`, 'done');
-        message = `Connected ${repo} as ${login}. You can close this tab and go back to The Agent Office.`;
+        const { repo, login, blocked } = await deps.repoGitHub.finish(q.code, q.state ?? null);
+        if (blocked) {
+          const meanwhile = blocked.readAs
+            ? `Until then the office reads ${repo} as ${blocked.readAs}, an account gh is signed in as that can.`
+            : `Until then the office will use an account gh is signed in as that can read ${repo}, but none here can yet.`;
+          bus.toast(`${blocked.org} has to approve The Agent Office before ${login} can be used for ${repo}.`);
+          message = `You signed in to GitHub as ${login}, but the ${blocked.org} organization has to approve The Agent Office before the office can read ${repo} with it. Ask an owner of ${blocked.org} to approve it, then use Connect to GitHub again. ${meanwhile}`;
+        } else {
+          bus.toast(`The PR watcher reads ${repo} as ${login} now.`, 'done');
+          message = `Connected ${repo} as ${login}. You can close this tab and go back to The Agent Office.`;
+        }
       } catch (err) {
         message = `Could not connect the repo to GitHub: ${(err as Error).message}`;
       }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
@@ -12,12 +12,23 @@ afterEach(() => {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
+/** GitHub's refusal of an OAuth app an organisation has not approved. */
+const orgRestricted = (org: string) =>
+  `Although you appear to have the correct authorization credentials, the \`${org}\` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.`;
+
 /**
  * A pretend GitHub and Mac. `sees` says which repos each token can read; gh
  * is signed in as `gh` (login → token), the first one active. `answers`
- * overrides one repo's status for every token.
+ * overrides one repo's status for every token. `restricts` says which repos'
+ * organisations refuse a token's OAuth app.
  */
-function world(opts: { sees: Record<string, string[]>; gh?: Record<string, string>; answers?: Record<string, number>; workers?: Record<string, string | null> }) {
+function world(opts: {
+  sees: Record<string, string[]>;
+  gh?: Record<string, string>;
+  answers?: Record<string, number>;
+  restricts?: Record<string, string[]>;
+  workers?: Record<string, string | null>;
+}) {
   const dir = mkdtempSync(join(tmpdir(), 'repo-github-'));
   dirs.push(dir);
   const sent: string[] = [];
@@ -37,6 +48,7 @@ function world(opts: { sees: Record<string, string[]>; gh?: Record<string, strin
     const repo = /^\/repos\/([^/]+\/[^/]+)/.exec(path)?.[1] ?? '';
     const forced = opts.answers?.[repo];
     if (forced) return Response.json({ message: forced === 403 ? 'API rate limit exceeded' : 'nope' }, { status: forced });
+    if (opts.restricts?.[token]?.includes(repo)) return Response.json({ message: orgRestricted(repo.split('/')[0]!) }, { status: 403 });
     if (!(token in opts.sees)) return Response.json({ message: 'Bad credentials' }, { status: 401 });
     if (!opts.sees[token]!.includes(repo)) return Response.json({ message: 'Not Found' }, { status: 404 });
     return Response.json({ full_name: repo, path, method: init?.method ?? 'GET' });
@@ -44,6 +56,7 @@ function world(opts: { sees: Record<string, string[]>; gh?: Record<string, strin
   const ran: string[] = [];
   const run = async (cmd: string, args: string[]): Promise<RunResult> => {
     ran.push(`${cmd} ${args.join(' ')}`);
+    if (args[1] === 'status') return { stdout: Object.keys(opts.gh ?? {}).map((l) => `${l}\n`).join(''), stderr: '', code: 0 };
     const user = args.includes('--user') ? args[args.indexOf('--user') + 1]! : Object.keys(opts.gh ?? {})[0];
     const token = user ? opts.gh?.[user] : undefined;
     if (!token) throw new RunError('gh failed', { stdout: '', stderr: `no account found for ${user}`, code: 1 });
@@ -72,8 +85,84 @@ describe('RepoGitHub', () => {
     assert.deepEqual(await github.check('corp/app', 'ari-corp'), { login: 'ari-corp', via: 'gh', access: true });
     // No checkout here to say who works it: gh's active account, and its login asked of GitHub.
     assert.deepEqual(await github.check('corp/app', null), { login: 'ari-corp', via: 'gh', access: true });
-    // gh is not signed in as them: the active account again, which cannot see it.
-    assert.deepEqual(await github.check('ari-home/office', 'someone-else'), { login: 'ari-corp', via: 'gh', access: false });
+    // gh is not signed in as them: every account gh is signed in as, until one can see it.
+    assert.deepEqual(await github.check('ari-home/office', 'someone-else'), { login: 'ari-home', via: 'gh', access: true });
+  });
+
+  it("tries every account gh is signed in as when the workers' one can't read the repo, and keeps the one that can", async () => {
+    // An HTTPS checkout pushed as gh's active account, which a work repo is not shared with.
+    const w = world({
+      gh: { 'ari-home': 'home-token', 'ari-corp': 'corp-token' },
+      sees: { 'home-token': [], 'corp-token': ['corp/sap-flow'] },
+      workers: { 'corp/sap-flow': 'ari-home' },
+    });
+    assert.deepEqual(await w.github.check('corp/sap-flow', 'ari-home'), { login: 'ari-corp', via: 'gh', access: true });
+    const api = w.github.api();
+    assert.equal((await api.fetch<{ full_name: string }>('/repos/corp/sap-flow/pulls/7'))?.full_name, 'corp/sap-flow');
+    assert.equal((await api.fetch<{ full_name: string }>('/repos/corp/sap-flow/pulls/7'))?.full_name, 'corp/sap-flow');
+    assert.ok(w.sent.includes('GET /repos/corp/sap-flow/pulls/7 corp-token'));
+    // Found once, then remembered: the accounts are not tried again on every poll.
+    assert.equal(w.sent.filter((s) => s.startsWith('GET /repos/corp/sap-flow ')).length, 2);
+  });
+
+  it('moves past a saved connection that an organisation blocks to a gh account that can read the repo', async () => {
+    const restricts: Record<string, string[]> = {};
+    const w = world({
+      gh: { 'ari-home': 'home-token', 'ari-corp': 'corp-token' },
+      sees: { 'home-token': [], 'corp-token': ['corp/app'], 'work-token': ['corp/app'] },
+      restricts,
+      workers: { 'corp/app': 'ari-home' },
+    });
+    await w.github.finish('work-token', 's-corp/app');
+    // corp turns on OAuth App access restrictions after the repo was connected.
+    restricts['work-token'] = ['corp/app'];
+    w.github.reset();
+    assert.deepEqual(await w.github.check('corp/app', 'ari-home'), {
+      login: 'ari-corp',
+      via: 'gh',
+      access: true,
+      orgBlocked: { org: 'corp', login: 'work' },
+    });
+    assert.equal((await w.github.api().fetch<{ full_name: string }>('/repos/corp/app/pulls/2'))?.full_name, 'corp/app');
+    assert.ok(w.sent.includes('GET /repos/corp/app/pulls/2 corp-token'));
+  });
+
+  it("says no only when every account does, and doesn't drop a PR an organisation's block hides", async () => {
+    const w = world({
+      gh: { 'ari-home': 'home-token' },
+      sees: { 'home-token': [], 'work-token': ['corp/app'] },
+      restricts: { 'work-token': ['corp/app'] },
+      workers: { 'corp/app': 'ari-home' },
+    });
+    await w.github.finish('work-token', 's-other/thing');
+    writeFileSync(join(w.dir, 'repos.json'), JSON.stringify({ 'corp/app': 'work' }));
+    assert.deepEqual(await w.github.check('corp/app', 'ari-home'), {
+      login: 'work',
+      via: 'connected',
+      access: false,
+      orgBlocked: { org: 'corp', login: 'work' },
+    });
+    // The PR is not gone, only out of reach, so the watcher keeps it.
+    await assert.rejects(w.github.api().fetch('/repos/corp/app/pulls/2'), /\(403\) as work/);
+  });
+
+  it("doesn't save a connection the repo's organisation blocks, and says which gh account reads it instead", async () => {
+    const w = world({
+      gh: { 'ari-home': 'home-token', 'ari-corp': 'corp-token' },
+      sees: { 'home-token': [], 'corp-token': ['corp/app'], 'work-token': [] },
+      restricts: { 'work-token': ['corp/app'] },
+      workers: { 'corp/app': 'ari-home' },
+    });
+    assert.deepEqual(await w.github.finish('work-token', 's-corp/app'), { repo: 'corp/app', login: 'work', blocked: { org: 'corp', readAs: 'ari-corp' } });
+    assert.equal(existsSync(join(w.dir, 'work.json')), false);
+    assert.equal(existsSync(join(w.dir, 'repos.json')), false);
+    // The row says so too, until the office is restarted or the repo is connected again.
+    assert.deepEqual(await w.github.check('corp/app', 'ari-home'), {
+      login: 'ari-corp',
+      via: 'gh',
+      access: true,
+      orgBlocked: { org: 'corp', login: 'work' },
+    });
   });
 
   it('says no account when gh has none and nothing is connected', async () => {
@@ -166,7 +255,7 @@ describe('RepoGitHub', () => {
     assert.ok(await api.fetch('/repos/ari-home/office/pulls/1'));
     w.workers['ari-home/office'] = null;
     assert.ok(await api.fetch('/repos/ari-home/office/pulls/1'));
-    assert.ok(w.sent.filter((s) => s.endsWith('home-token')).length === 2);
+    assert.ok(w.sent.filter((s) => s === 'GET /repos/ari-home/office/pulls/1 home-token').length === 2);
   });
 });
 

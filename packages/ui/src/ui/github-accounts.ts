@@ -209,8 +209,19 @@ function repoRow(r: RepoGitHubAccounts, actions: RowActions): HTMLElement {
     row.appendChild(disconnect);
   }
   row.appendChild(remove);
+  const blocked = r.watcher?.orgBlocked;
   if (!r.watcher) {
     row.appendChild(warning("No GitHub account here can read this repo's PRs, so PR comments, checks and conflicts won't reach workers. Connect to GitHub as one that can."));
+  } else if (blocked) {
+    const why = `${blocked.org} hasn't approved The Agent Office, so ${blocked.login}'s Connect to GitHub sign-in can't read this repo.`;
+    const through = r.watcher.via === 'gh' ? ' through gh' : '';
+    row.appendChild(
+      warning(
+        r.watcher.access === false
+          ? `${why} No account gh is signed in as can either, so PR comments, checks and conflicts won't reach workers until an owner of ${blocked.org} approves it.`
+          : `${why} The PR watcher reads it as ${r.watcher.login ?? 'another account'}${through} meanwhile. Once an owner of ${blocked.org} approves the office, Connect to GitHub again.`,
+      ),
+    );
   } else if (r.watcher.access === false) {
     const who = r.watcher.login ? ` as ${r.watcher.login}` : '';
     row.appendChild(warning(`The PR watcher can't read this repo${who}, so PR comments, checks and conflicts won't reach workers. Connect to GitHub as an account that can.`));

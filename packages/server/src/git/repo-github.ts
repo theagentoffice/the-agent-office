@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { authDir, type Config } from '../config.js';
 import type { GitHubApi } from '../agents/pr-watcher.js';
-import type { RepoGitHubAccounts } from '../protocol.js';
+import type { OrgBlocked, RepoGitHubAccounts } from '../protocol.js';
 import { run as runCommand, type RunResult } from '../util.js';
 
 /** A `gh` token is asked for once in a while, not on every poll; a 401 drops it sooner. */
@@ -32,19 +32,36 @@ interface Token {
   via: Watcher['via'];
 }
 
-/** A token picked for a repo. `sure` when it is the repo's own account, so a 404 to it means the PR is gone, not that the account is wrong. */
-type Picked = Token & { sure: boolean };
+/** An account to try a repo as. `sure` when it is the repo's own account, so a 404 to it means the PR is gone, not that the account is wrong. */
+type Candidate = Token & { sure: boolean };
+
+/** The account a repo is read as, whether GitHub lets it, and a connected account the repo's organisation keeps out. */
+type Picked = Candidate & { access: boolean | null; orgBlocked?: OrgBlocked };
+
+/** GitHub's no, rather than no answer: 401, 404, or a 403 that is not a used-up rate limit. */
+function refusal(res: { status: number; rateLimited: boolean }): boolean {
+  return res.status === 401 || res.status === 404 || (res.status === 403 && !res.rateLimited);
+}
+
+/** The organisation behind GitHub's no to an OAuth app it has not approved, which is the repo's owner. */
+function orgRestriction(repo: string, res: { status: number; body: unknown }): string | null {
+  const message = (res.body as { message?: unknown } | null)?.message;
+  return res.status === 403 && typeof message === 'string' && /OAuth App access restrictions/i.test(message) ? repo.split('/')[0]! : null;
+}
 
 /**
  * The GitHub accounts the PR watcher reads each repo's PRs as. They have
  * nothing to do with GitHub Issues, which is a ticket source: a repo is read
  * as the account it is worked as.
  *
- * For each repo, in order:
+ * For each repo, the first of these that GitHub lets read it, kept for a while:
  * 1. The account Connect to GitHub was last used with on that repo.
  * 2. A connected account with the workers' login.
  * 3. `gh`'s token for the workers' login, when `gh` is signed in as them.
  * 4. `gh`'s active account.
+ * 5. Every other account `gh` is signed in as.
+ * When none can, the first of them, so the repo is said to be refused only
+ * once every account has said no.
  *
  * Connected tokens are kept in the user's auth folder, one file per login
  * with 0600 permissions, beside a map of repo to login.
@@ -54,6 +71,12 @@ export class RepoGitHub {
   private readonly run: Run;
   private readonly fixedDir: string | undefined;
   private readonly gh = new Map<string, { at: number; token: Token | null }>();
+  /** Every login `gh` is signed in as, asked for as rarely as its tokens. */
+  private ghAccounts: { at: number; logins: string[] } | null = null;
+  /** Each repo's account that GitHub last let read it, with the workers' login and connections it was found with. */
+  private readonly picked = new Map<string, { at: number; workers: string | null; changes: number; pick: Picked }>();
+  /** Repos whose organisation refused the account Connect to GitHub came back with, which was not kept. */
+  private readonly blocked = new Map<string, OrgBlocked>();
   /** Each repo's workers' login as last found, for when finding it fails, as when GitHub's SSH is down. */
   private readonly lastWorkers = new Map<string, string>();
   /** Bumped on every connect and disconnect, so answers worked out before one are not reused. */
@@ -84,6 +107,9 @@ export class RepoGitHub {
   /** Forgets the `gh` tokens held in memory, for a user switch. */
   reset(): void {
     this.gh.clear();
+    this.ghAccounts = null;
+    this.picked.clear();
+    this.blocked.clear();
     this.changes++;
   }
 
@@ -98,16 +124,29 @@ export class RepoGitHub {
     return this.signIn.repoOf(state) !== null;
   }
 
-  /** Keeps the token GitHub sent back, as its account's, and reads the repo as that account from now on. */
-  async finish(code: string, state: string | null): Promise<{ repo: string; login: string }> {
+  /**
+   * Keeps the token GitHub sent back, as its account's, and reads the repo as
+   * that account from now on. Unless the repo's organisation has not approved
+   * The Agent Office: then it is not kept, so it does not stand in front of a
+   * `gh` account that can read the repo, and `blocked` says which one does.
+   */
+  async finish(code: string, state: string | null): Promise<{ repo: string; login: string; blocked?: { org: string; readAs: string | null } }> {
     const { repo, accessToken } = await this.signIn.finishRepo(code, state);
     const user = await this.call<{ login?: string }>(accessToken, '/user');
     const login = user.ok ? user.body?.login : undefined;
     if (!login || !/^[\w-]+$/.test(login)) throw new Error('GitHub did not say which account signed in. Try Connect to GitHub again.');
+    const key = repo.toLowerCase();
+    this.changes++;
+    const org = orgRestriction(repo, await this.call(accessToken, `/repos/${repo}`));
+    if (org) {
+      this.blocked.set(key, { org, login });
+      const instead = await this.tokenFor(repo, await this.workersLogin(repo).catch(() => null), true);
+      return { repo, login, blocked: { org, readAs: instead?.access ? instead.login : null } };
+    }
+    this.blocked.delete(key);
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     writeFileSync(join(this.dir, `${login}.json`), JSON.stringify({ login, accessToken }), { encoding: 'utf8', mode: 0o600 });
-    this.saveRepos({ ...this.repos(), [repo.toLowerCase()]: login });
-    this.changes++;
+    this.saveRepos({ ...this.repos(), [key]: login });
     return { repo, login };
   }
 
@@ -119,29 +158,21 @@ export class RepoGitHub {
     this.changes++;
   }
 
-  /** The account the watcher reads a repo as, and whether it can: false when GitHub says no, null when it gave no answer. */
+  /** The account the watcher reads a repo as, and whether it can: false when GitHub says no, null when it gave no answer. Asks GitHub afresh. */
   async check(repo: string, workersLogin: string | null): Promise<Watcher | null> {
-    for (const retry of [false, true]) {
-      const token = await this.tokenFor(repo, workersLogin);
-      if (!token) return null;
-      const res = await this.call(token.token, `/repos/${repo}`);
-      if (res.status === 401 && !retry) {
-        this.dropGh(token);
-        continue;
-      }
-      const access = res.ok ? true : res.status === 401 || res.status === 404 || (res.status === 403 && !res.rateLimited) ? false : null;
-      return { login: token.login, via: token.via, access };
-    }
-    return null;
+    const picked = await this.tokenFor(repo, workersLogin, true);
+    if (!picked) return null;
+    return { login: picked.login, via: picked.via, access: picked.access, ...(picked.orgBlocked ? { orgBlocked: picked.orgBlocked } : {}) };
   }
 
   /**
    * The PR watcher's GitHub: each request goes out as the account its repo
    * is read as. The watcher stops watching a PR its fetch gets null for, so
-   * null is kept for GitHub saying no to the repo's own account. Anything
-   * less certain throws, which skips one poll: no answer (offline, 5xx, a
-   * used-up rate limit), no account on hand, or a no to a stand-in account
-   * because the workers' own could not be found.
+   * null is kept for GitHub saying no to an account that could read the
+   * repo, or to the repo's own account. Anything less certain throws, which
+   * skips one poll: no answer (offline, 5xx, a used-up rate limit), no
+   * account on hand, a no to a stand-in account because the workers' own
+   * could not be found, or an organisation's block on The Agent Office.
    */
   api(): GitHubApi & { post<T>(path: string, body: unknown): Promise<T>; put<T>(path: string, body: unknown): Promise<T> } {
     const send = async <T>(path: string, init?: { method: string; body: unknown }): Promise<{ ok: boolean; body: T | null; refused: boolean; message: string }> => {
@@ -157,14 +188,17 @@ export class RepoGitHub {
         const res = await this.call<T>(token.token, path, init);
         if (res.status === 401 && !retry) {
           this.dropGh(token);
+          this.picked.delete(key);
           continue;
         }
-        const no = res.status === 401 || res.status === 404 || (res.status === 403 && !res.rateLimited);
+        const no = refusal(res);
+        // The account may have lost the repo: the next request tries them all again.
+        if (no) this.picked.delete(key);
         const what = `${init?.method ?? 'GET'} ${path.split('?')[0]}`;
         return {
           ok: res.ok,
           body: res.body,
-          refused: no && token.sure,
+          refused: no && token.sure && !orgRestriction(repo, res),
           message: res.ok ? '' : res.status ? `GitHub refused ${what} (${res.status}) as ${token.login ?? 'gh'}.` : `GitHub did not answer ${what}.`,
         };
       }
@@ -219,18 +253,74 @@ export class RepoGitHub {
     };
   }
 
-  private async tokenFor(repo: string, workersLogin: string | null): Promise<Picked | null> {
-    const assigned = this.repos()[repo.toLowerCase()];
-    for (const login of [assigned, workersLogin]) {
+  /**
+   * The account to read a repo as: the first candidate GitHub lets read it,
+   * held for a while unless `fresh`. GitHub giving no answer stops the search
+   * there, as no one can tell; refused by them all, the first tried.
+   */
+  private async tokenFor(repo: string, workersLogin: string | null, fresh = false): Promise<Picked | null> {
+    const key = repo.toLowerCase();
+    const held = this.picked.get(key);
+    if (!fresh && held && held.workers === workersLogin && held.changes === this.changes && Date.now() - held.at < GH_TTL_MS) return held.pick;
+    this.picked.delete(key);
+    let orgBlocked = this.blocked.get(key);
+    let first: Picked | null = null;
+    for await (const candidate of this.candidates(repo, workersLogin)) {
+      const res = await this.call(candidate.token, `/repos/${repo}`);
+      const org = candidate.via === 'connected' ? orgRestriction(repo, res) : null;
+      if (org && candidate.login) orgBlocked ??= { org, login: candidate.login };
+      const blocked = orgBlocked ? { orgBlocked } : {};
+      if (res.ok) {
+        // It can read the repo, so its no to a PR there means the PR is gone.
+        const pick: Picked = { ...candidate, sure: true, access: true, ...blocked };
+        this.picked.set(key, { at: Date.now(), workers: workersLogin, changes: this.changes, pick });
+        return pick;
+      }
+      if (res.status === 401) this.dropGh(candidate);
+      if (!refusal(res)) return { ...candidate, access: null, ...blocked };
+      first ??= { ...candidate, sure: candidate.sure && !org, access: false };
+      if (orgBlocked) first.orgBlocked = orgBlocked;
+    }
+    return first;
+  }
+
+  /**
+   * The accounts to try a repo as, in order, each token once: its connected
+   * account, the workers' connected one, `gh`'s for the workers' login, `gh`'s
+   * active account, then every other account `gh` is signed in as.
+   */
+  private async *candidates(repo: string, workersLogin: string | null): AsyncGenerator<Candidate> {
+    const tried = new Set<string>();
+    const untried = (t: Token | null): t is Token => !!t && !tried.has(t.token) && !!tried.add(t.token);
+    for (const login of [this.repos()[repo.toLowerCase()], workersLogin]) {
       const token = login ? this.connected(login) : null;
-      if (token) return { token, login: login!, via: 'connected', sure: true };
+      const connected: Token | null = token ? { token, login: login!, via: 'connected' } : null;
+      if (untried(connected)) yield { ...connected, sure: true };
     }
-    if (workersLogin) {
-      const theirs = await this.ghToken(workersLogin);
-      if (theirs) return { ...theirs, sure: true };
-    }
+    const theirs = workersLogin ? await this.ghToken(workersLogin) : null;
+    if (untried(theirs)) yield { ...theirs, sure: true };
     const active = await this.ghToken(null);
-    return active && { ...active, sure: !!workersLogin && active.login === workersLogin };
+    if (untried(active)) yield { ...active, sure: !!workersLogin && active.login === workersLogin };
+    for (const login of await this.ghLogins()) {
+      const other = await this.ghToken(login);
+      if (untried(other)) yield { ...other, sure: login === workersLogin };
+    }
+  }
+
+  /** Every login `gh` is signed in as on the GitHub host; none when `gh` is missing, or too old to list them. */
+  private async ghLogins(): Promise<string[]> {
+    const held = this.ghAccounts;
+    if (held && Date.now() - held.at < GH_TTL_MS) return held.logins;
+    let logins: string[] = [];
+    try {
+      const jq = '.hosts[][] | select(.state == "success") | .login';
+      const { stdout } = await this.run('gh', ['auth', 'status', '--hostname', this.cfg.github.host, '--json', 'hosts', '--jq', jq], { timeoutMs: TIMEOUT_MS });
+      logins = stdout.split('\n').map((l) => l.trim()).filter((l) => /^[\w-]+$/.test(l));
+    } catch {
+      // gh is missing, or older than auth status --json.
+    }
+    this.ghAccounts = { at: Date.now(), logins };
+    return logins;
   }
 
   private connected(login: string): string | null {
