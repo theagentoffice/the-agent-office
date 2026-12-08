@@ -1053,10 +1053,12 @@ export class AgentManager {
     if (on && !record.prOwned) {
       const prUrl = record.prUrl!;
       if (!this.prWatcher) throw new HireError(`PR watching is turned off for this office, so ${prName(prUrl)} can't be watched.`);
-      const { branch: head, why } = await this.prWatcher.prHead(prUrl);
+      // The switch is how the user checks again, so every account is tried afresh.
+      const { branch: head, why } = await this.prWatcher.prHead(prUrl, { fresh: true });
       if (this.live.get(agentId) !== l) throw this.notSeated(agentId);
       this.refuseIfClosing(l);
       if (record.prUrl !== prUrl) throw new HireError(`${record.name}'s PR changed while it was being checked. Try again.`);
+      if (head === null && why === null) throw new HireError(`GitHub didn't answer about ${prName(prUrl)}. Try again in a moment.`);
       this.setPrCheckError(l, why);
       if (why !== null) throw new HireError(`Couldn't check ${prName(prUrl)} on GitHub: ${why}`);
       if (head !== record.branch) throw new HireError(`${prName(prUrl)} isn't on ${record.name}'s branch, so it can't be watched.`);
@@ -1118,8 +1120,8 @@ export class AgentManager {
     if (!this.prWatcher || !ownsPr(record) || record.prUrl !== prUrl) return;
     const { branch, why } = await this.prWatcher.prHead(prUrl);
     if (this.live.get(record.id) !== l || record.prUrl !== prUrl) return;
-    // Why GitHub said no is shown beside Watch PR, whose switch checks again.
-    this.setPrCheckError(l, why);
+    // Why GitHub said no is shown beside Watch PR, whose switch checks again. No answer says nothing new, so leaves it be.
+    if (branch !== null || why !== null) this.setPrCheckError(l, why);
     if (branch === record.branch) this.setPrOwned(l, true);
   }
 

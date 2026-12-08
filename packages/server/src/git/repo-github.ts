@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { authDir, type Config } from '../config.js';
-import type { GitHubApi } from '../agents/pr-watcher.js';
+import { GitHubNoAnswer, type GitHubApi } from '../agents/pr-watcher.js';
 import type { OrgBlocked, RepoGitHubAccounts } from '../protocol.js';
 import { run as runCommand, type RunResult } from '../util.js';
 
@@ -32,11 +32,21 @@ interface Token {
   via: Watcher['via'];
 }
 
-/** An account to try a repo as. `sure` when it is the repo's own account, so a 404 to it means the PR is gone, not that the account is wrong. */
-type Candidate = Token & { sure: boolean };
+/**
+ * An account to try a repo as. `sure` when it is the repo's own account, so a
+ * 404 to it means the PR is gone, not that the account is wrong. `writes`
+ * when the office may open, comment on and merge PRs as it: not another `gh`
+ * login, found only by trying, which the user never picked for the repo.
+ */
+type Candidate = Token & { sure: boolean; writes: boolean };
 
 /** The account a repo is read as, whether GitHub lets it, and a connected account the repo's organisation keeps out. */
 type Picked = Candidate & { access: boolean | null; orgBlocked?: OrgBlocked };
+
+/** Where a repo's picked account is held: one for reading, one for writing. */
+function slot(key: string, write: boolean): string {
+  return write ? `${key} write` : key;
+}
 
 /** GitHub's no, rather than no answer: 401, 404, or a 403 that is not a used-up rate limit. */
 function refusal(res: { status: number; rateLimited: boolean }): boolean {
@@ -59,9 +69,9 @@ function orgRestriction(repo: string, res: { status: number; body: unknown }): s
  * 2. A connected account with the workers' login.
  * 3. `gh`'s token for the workers' login, when `gh` is signed in as them.
  * 4. `gh`'s active account.
- * 5. Every other account `gh` is signed in as.
+ * 5. Every other account `gh` is signed in as, only to read.
  * When none can, the first of them, so the repo is said to be refused only
- * once every account has said no.
+ * once every account has said no. Writes go out as the first of 1–4 that can.
  *
  * Connected tokens are kept in the user's auth folder, one file per login
  * with 0600 permissions, beside a map of repo to login.
@@ -73,7 +83,11 @@ export class RepoGitHub {
   private readonly gh = new Map<string, { at: number; token: Token | null }>();
   /** Every login `gh` is signed in as, asked for as rarely as its tokens. */
   private ghAccounts: { at: number; logins: string[] } | null = null;
-  /** Each repo's account that GitHub last let read it, with the workers' login and connections it was found with. */
+  /**
+   * Each repo's account as last picked, for reading and for writing, with the
+   * workers' login and connections it was picked with: one GitHub let read
+   * it, or the first when every account was refused.
+   */
   private readonly picked = new Map<string, { at: number; workers: string | null; changes: number; pick: Picked }>();
   /** Repos whose organisation refused the account Connect to GitHub came back with, which was not kept. */
   private readonly blocked = new Map<string, OrgBlocked>();
@@ -140,7 +154,7 @@ export class RepoGitHub {
     const org = orgRestriction(repo, await this.call(accessToken, `/repos/${repo}`));
     if (org) {
       this.blocked.set(key, { org, login });
-      const instead = await this.tokenFor(repo, await this.workersLogin(repo).catch(() => null), true);
+      const instead = await this.tokenFor(repo, await this.workersLogin(repo).catch(() => null), { fresh: true });
       return { repo, login, blocked: { org, readAs: instead?.access ? instead.login : null } };
     }
     this.blocked.delete(key);
@@ -160,7 +174,7 @@ export class RepoGitHub {
 
   /** The account the watcher reads a repo as, and whether it can: false when GitHub says no, null when it gave no answer. Asks GitHub afresh. */
   async check(repo: string, workersLogin: string | null): Promise<Watcher | null> {
-    const picked = await this.tokenFor(repo, workersLogin, true);
+    const picked = await this.tokenFor(repo, workersLogin, { fresh: true });
     if (!picked) return null;
     return { login: picked.login, via: picked.via, access: picked.access, ...(picked.orgBlocked ? { orgBlocked: picked.orgBlocked } : {}) };
   }
@@ -170,30 +184,35 @@ export class RepoGitHub {
    * is read as. The watcher stops watching a PR its fetch gets null for, so
    * null is kept for GitHub saying no to an account that could read the
    * repo, or to the repo's own account. Anything less certain throws, which
-   * skips one poll: no answer (offline, 5xx, a used-up rate limit), no
-   * account on hand, a no to a stand-in account because the workers' own
-   * could not be found, or an organisation's block on The Agent Office.
+   * skips one poll: no answer (offline, 5xx, a used-up rate limit, thrown
+   * as GitHubNoAnswer), no account on hand, a no to a stand-in account
+   * because the workers' own could not be found, or an organisation's block
+   * on The Agent Office. Writes go out only as the repo's own accounts or
+   * gh's active one, never another gh login found by trying.
    */
-  api(): GitHubApi & { post<T>(path: string, body: unknown): Promise<T>; put<T>(path: string, body: unknown): Promise<T> } {
-    const send = async <T>(path: string, init?: { method: string; body: unknown }): Promise<{ ok: boolean; body: T | null; refused: boolean; message: string }> => {
+  api(): GitHubApi & { post<T>(path: string, body: unknown): Promise<T>; put<T>(path: string, body: unknown): Promise<T>; forget(repo: string): void } {
+    type Sent<T> = { ok: boolean; body: T | null; refused: boolean; unanswered: boolean; message: string };
+    const send = async <T>(path: string, init?: { method: string; body: unknown }): Promise<Sent<T>> => {
       const repo = /^\/repos\/([^/]+\/[^/?]+)/.exec(path)?.[1];
-      if (!repo) return { ok: false, body: null, refused: true, message: `${path} is not a repo's API path.` };
+      if (!repo) return { ok: false, body: null, refused: true, unanswered: false, message: `${path} is not a repo's API path.` };
       const key = repo.toLowerCase();
       const found = await this.workersLogin(repo).catch(() => null);
       if (found) this.lastWorkers.set(key, found);
       const workers = found ?? this.lastWorkers.get(key) ?? null;
+      const write = !!init;
       for (const retry of [false, true]) {
-        const token = await this.tokenFor(repo, workers);
-        if (!token) return { ok: false, body: null, refused: false, message: `No GitHub account here can read ${repo}. Connect it in Settings → Repos.` };
+        const token = await this.tokenFor(repo, workers, { write });
+        if (!token) return { ok: false, body: null, refused: false, unanswered: false, message: `No GitHub account here can read ${repo}. Connect it in Settings → Repos.` };
         const res = await this.call<T>(token.token, path, init);
         if (res.status === 401 && !retry) {
           this.dropGh(token);
-          this.picked.delete(key);
+          this.picked.delete(slot(key, write));
           continue;
         }
         const no = refusal(res);
-        // The account may have lost the repo: the next request tries them all again.
-        if (no) this.picked.delete(key);
+        // An account that could read the repo may have lost it: the next request tries them all again.
+        // A no from one every account refused is held, so a repo no one can read isn't asked again on every poll.
+        if (no && token.access) this.picked.delete(slot(key, write));
         const what = `${init?.method ?? 'GET'} ${path.split('?')[0]}`;
         const org = orgRestriction(repo, res);
         const refusedAs = org
@@ -203,32 +222,30 @@ export class RepoGitHub {
           ok: res.ok,
           body: res.body,
           refused: no && token.sure && !org,
+          unanswered: !res.ok && (res.status === 0 || res.status >= 500 || res.rateLimited),
           message: res.ok ? '' : res.status ? refusedAs : `GitHub did not answer ${what}.`,
         };
       }
-      return { ok: false, body: null, refused: false, message: `GitHub would not take the token for ${repo}.` };
+      return { ok: false, body: null, refused: false, unanswered: false, message: `GitHub would not take the token for ${repo}.` };
+    };
+    const failed = (res: Sent<unknown>): Error => (res.unanswered ? new GitHubNoAnswer(res.message) : new Error(res.message));
+    const sent = async <T>(path: string, init: { method: string; body: unknown }): Promise<T> => {
+      const res = await send<T>(path, init);
+      if (!res.ok) throw failed(res);
+      return res.body as T;
     };
     return {
       fetch: async <T>(path: string) => {
         const res = await send<T>(path);
         if (res.ok) return res.body;
         if (res.refused) return null;
-        throw new Error(res.message);
+        throw failed(res);
       },
-      patch: async <T>(path: string, body: unknown) => {
-        const res = await send<T>(path, { method: 'PATCH', body });
-        if (!res.ok) throw new Error(res.message);
-        return res.body as T;
-      },
-      post: async <T>(path: string, body: unknown) => {
-        const res = await send<T>(path, { method: 'POST', body });
-        if (!res.ok) throw new Error(res.message);
-        return res.body as T;
-      },
-      put: async <T>(path: string, body: unknown) => {
-        const res = await send<T>(path, { method: 'PUT', body });
-        if (!res.ok) throw new Error(res.message);
-        return res.body as T;
+      patch: <T>(path: string, body: unknown) => sent<T>(path, { method: 'PATCH', body }),
+      post: <T>(path: string, body: unknown) => sent<T>(path, { method: 'POST', body }),
+      put: <T>(path: string, body: unknown) => sent<T>(path, { method: 'PUT', body }),
+      forget: (repo: string) => {
+        for (const write of [false, true]) this.picked.delete(slot(repo.toLowerCase(), write));
       },
     };
   }
@@ -258,34 +275,34 @@ export class RepoGitHub {
   }
 
   /**
-   * The account to read a repo as: the first candidate GitHub lets read it,
-   * held for a while unless `fresh`. GitHub giving no answer stops the search
-   * there, as no one can tell; refused by them all, the first tried.
+   * The account to read a repo as, or to `write` to it as: the first
+   * candidate GitHub lets read it. GitHub giving no answer stops the search
+   * there, as no one can tell; refused by them all, the first tried. Held for
+   * a while unless `fresh`, except no answer.
    */
-  private async tokenFor(repo: string, workersLogin: string | null, fresh = false): Promise<Picked | null> {
+  private async tokenFor(repo: string, workersLogin: string | null, opts: { fresh?: boolean; write?: boolean } = {}): Promise<Picked | null> {
     const key = repo.toLowerCase();
-    const held = this.picked.get(key);
-    if (!fresh && held && held.workers === workersLogin && held.changes === this.changes && Date.now() - held.at < GH_TTL_MS) return held.pick;
-    this.picked.delete(key);
+    const at = slot(key, !!opts.write);
+    const held = this.picked.get(at);
+    if (!opts.fresh && held && held.workers === workersLogin && held.changes === this.changes && Date.now() - held.at < GH_TTL_MS) return held.pick;
+    this.picked.delete(at);
+    const hold = (pick: Picked): Picked => (this.picked.set(at, { at: Date.now(), workers: workersLogin, changes: this.changes, pick }), pick);
     let orgBlocked = this.blocked.get(key);
     let first: Picked | null = null;
     for await (const candidate of this.candidates(repo, workersLogin)) {
+      if (opts.write && !candidate.writes) continue;
       const res = await this.call(candidate.token, `/repos/${repo}`);
       const org = candidate.via === 'connected' ? orgRestriction(repo, res) : null;
       if (org && candidate.login) orgBlocked ??= { org, login: candidate.login };
       const blocked = orgBlocked ? { orgBlocked } : {};
-      if (res.ok) {
-        // It can read the repo, so its no to a PR there means the PR is gone.
-        const pick: Picked = { ...candidate, sure: true, access: true, ...blocked };
-        this.picked.set(key, { at: Date.now(), workers: workersLogin, changes: this.changes, pick });
-        return pick;
-      }
+      // It can read the repo, so its no to a PR there means the PR is gone.
+      if (res.ok) return hold({ ...candidate, sure: true, access: true, ...blocked });
       if (res.status === 401) this.dropGh(candidate);
       if (!refusal(res)) return { ...candidate, access: null, ...blocked };
       first ??= { ...candidate, sure: candidate.sure && !org, access: false };
       if (orgBlocked) first.orgBlocked = orgBlocked;
     }
-    return first;
+    return first && hold(first);
   }
 
   /**
@@ -299,15 +316,15 @@ export class RepoGitHub {
     for (const login of [this.repos()[repo.toLowerCase()], workersLogin]) {
       const token = login ? this.connected(login) : null;
       const connected: Token | null = token ? { token, login: login!, via: 'connected' } : null;
-      if (untried(connected)) yield { ...connected, sure: true };
+      if (untried(connected)) yield { ...connected, sure: true, writes: true };
     }
     const theirs = workersLogin ? await this.ghToken(workersLogin) : null;
-    if (untried(theirs)) yield { ...theirs, sure: true };
+    if (untried(theirs)) yield { ...theirs, sure: true, writes: true };
     const active = await this.ghToken(null);
-    if (untried(active)) yield { ...active, sure: !!workersLogin && active.login === workersLogin };
+    if (untried(active)) yield { ...active, sure: !!workersLogin && active.login === workersLogin, writes: true };
     for (const login of await this.ghLogins()) {
       const other = await this.ghToken(login);
-      if (untried(other)) yield { ...other, sure: login === workersLogin };
+      if (untried(other)) yield { ...other, sure: false, writes: false };
     }
   }
 

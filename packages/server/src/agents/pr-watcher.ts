@@ -203,6 +203,9 @@ interface GhReview {
   submitted_at: string;
 }
 
+/** GitHub gave no answer (offline, a 5xx, a used-up rate limit), which says nothing about whether an account may read a repo. */
+export class GitHubNoAnswer extends Error {}
+
 export interface GitHubApi {
   /** Fetches JSON from a GitHub API path. Returns null if the resource is not found or auth fails. */
   fetch<T>(path: string): Promise<T | null>;
@@ -212,6 +215,8 @@ export interface GitHubApi {
   put?<T>(path: string, body: unknown): Promise<T>;
   /** Sends a POST with a JSON body, as a new comment is. Throws when GitHub refuses it. A connection without it cannot comment. */
   post?<T>(path: string, body: unknown): Promise<T>;
+  /** Forgets the account held for a repo (owner/repo), so the next request tries them all again. */
+  forget?(repo: string): void;
 }
 
 export type PrWatcherListener = (event: PrEvent | PrClosedEvent) => void;
@@ -287,16 +292,20 @@ export class PrWatcher {
     return (await this.prHead(prUrl)).branch;
   }
 
-  /** The branch a PR is opened from, or why GitHub couldn't say. */
-  async prHead(prUrl: string): Promise<{ branch: string; why: null } | { branch: null; why: string }> {
+  /**
+   * The branch a PR is opened from, or why GitHub refused to say: neither
+   * when it gave no answer. `fresh` tries every account again first.
+   */
+  async prHead(prUrl: string, opts: { fresh?: boolean } = {}): Promise<{ branch: string; why: null } | { branch: null; why: string | null }> {
     const parsed = parsePrUrl(prUrl);
     if (!parsed) return { branch: null, why: `${prUrl} is not a GitHub PR link.` };
+    if (opts.fresh) this.api.forget?.(parsed.repo);
     try {
       const pr = await this.api.fetch<GhPull>(`/repos/${parsed.repo}/pulls/${parsed.number}`);
       const branch = pr?.head?.ref;
       return branch ? { branch, why: null } : { branch: null, why: `GitHub says it isn't there for the account ${parsed.repo} is read as.` };
     } catch (err) {
-      return { branch: null, why: (err as Error).message };
+      return { branch: null, why: err instanceof GitHubNoAnswer ? null : (err as Error).message };
     }
   }
 

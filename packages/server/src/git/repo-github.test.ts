@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { DEFAULT_CONFIG } from '../config.js';
 import { RunError, type RunResult } from '../util.js';
+import { GitHubNoAnswer } from '../agents/pr-watcher.js';
 import { RepoGitHub, type RepoSignIn } from './repo-github.js';
 
 const dirs: string[] = [];
@@ -72,7 +73,7 @@ function world(opts: {
   cfg.github.apiUrl = 'http://github.test';
   const workers = opts.workers ?? {};
   const github = new RepoGitHub(cfg, signIn, async (repo) => workers[repo] ?? null, { fetch: fakeFetch, run, dir });
-  return { github, dir, sent, ran, started, flaky, workers };
+  return { github, dir, sent, ran, started, flaky, workers, sees: opts.sees };
 }
 
 describe('RepoGitHub', () => {
@@ -103,6 +104,50 @@ describe('RepoGitHub', () => {
     assert.ok(w.sent.includes('GET /repos/corp/sap-flow/pulls/7 corp-token'));
     // Found once, then remembered: the accounts are not tried again on every poll.
     assert.equal(w.sent.filter((s) => s.startsWith('GET /repos/corp/sap-flow ')).length, 2);
+  });
+
+  it('writes only as the repo\'s own accounts or gh\'s active one, never as another gh login it found by trying', async () => {
+    const w = world({
+      gh: { 'ari-home': 'home-token', 'ari-corp': 'corp-token' },
+      sees: { 'home-token': [], 'corp-token': ['corp/sap-flow'] },
+      workers: { 'corp/sap-flow': 'ari-home' },
+    });
+    const api = w.github.api();
+    assert.equal((await api.fetch<{ full_name: string }>('/repos/corp/sap-flow/pulls/7'))?.full_name, 'corp/sap-flow');
+    await assert.rejects(api.patch('/repos/corp/sap-flow/pulls/7', { body: 'x' }), /GitHub refused PATCH \/repos\/corp\/sap-flow\/pulls\/7 \(404\) as ari-home/);
+    await assert.rejects(api.post('/repos/corp/sap-flow/issues/7/comments', { body: 'x' }), /\(404\) as ari-home/);
+    await assert.rejects(api.put('/repos/corp/sap-flow/pulls/7/merge', {}), /\(404\) as ari-home/);
+    assert.deepEqual(w.sent.filter((s) => !s.startsWith('GET') && s.endsWith('corp-token')), []);
+  });
+
+  it('remembers that every account said no, rather than asking them all again on every poll', async () => {
+    const w = world({
+      gh: { 'ari-home': 'home-token', 'ari-corp': 'corp-token' },
+      sees: { 'home-token': [], 'corp-token': [] },
+      workers: { 'corp/app': 'ari-home' },
+    });
+    const api = w.github.api();
+    for (let i = 0; i < 3; i++) assert.equal(await api.fetch('/repos/corp/app/pulls/1'), null);
+    assert.equal(w.sent.filter((s) => s.startsWith('GET /repos/corp/app ')).length, 2);
+    assert.equal(w.sent.filter((s) => s.startsWith('GET /repos/corp/app/pulls/1 ')).length, 3);
+    // Check again in Settings asks them all afresh.
+    assert.equal((await w.github.check('corp/app', 'ari-home'))?.access, false);
+    assert.equal(w.sent.filter((s) => s.startsWith('GET /repos/corp/app ')).length, 4);
+    // So does the Watch PR switch, through forget, once an account can read it.
+    w.sees['corp-token']!.push('corp/app');
+    assert.equal(await api.fetch('/repos/corp/app/pulls/1'), null);
+    api.forget('corp/app');
+    assert.equal((await api.fetch<{ full_name: string }>('/repos/corp/app/pulls/1'))?.full_name, 'corp/app');
+  });
+
+  it("throws GitHubNoAnswer when GitHub gives no answer, apart from a no", async () => {
+    const w = world({ gh: { ari: 'ari-token' }, sees: { 'ari-token': [] }, answers: { 'acme/down': 503 }, workers: { 'acme/down': 'ari', 'acme/hidden': 'ari' } });
+    const api = w.github.api();
+    await assert.rejects(api.fetch('/repos/acme/down/pulls/1'), GitHubNoAnswer);
+    w.flaky.offline = true;
+    await assert.rejects(api.fetch('/repos/acme/hidden/pulls/1'), GitHubNoAnswer);
+    w.flaky.offline = false;
+    await assert.rejects(api.patch('/repos/acme/hidden/pulls/1', {}), (err) => !(err instanceof GitHubNoAnswer) && /\(404\)/.test((err as Error).message));
   });
 
   it('moves past a saved connection that an organisation blocks to a gh account that can read the repo', async () => {
