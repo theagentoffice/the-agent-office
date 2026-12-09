@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { isWsl, takesLinks, WINDOWS_RUNDLL32, wslOpener } from './wsl.js';
+import { graphicsSwitches, isWsl, takesLinks, WINDOWS_RUNDLL32, wslOpener } from './wsl.js';
 
 describe('WSL on Windows', () => {
   it("is told by the kernel's version text or WSL's handler for Windows programs", () => {
@@ -35,5 +35,10 @@ describe('WSL on Windows', () => {
     assert.deepEqual(wslOpener(url, '/usr/bin', (file) => file === WINDOWS_RUNDLL32), [WINDOWS_RUNDLL32, ['url.dll,FileProtocolHandler', url]]);
     assert.equal(wslOpener(url, '/usr/bin', () => false), null);
     assert.equal(wslOpener(url, '', () => false), null);
+  });
+
+  it('draws in software under WSL, and leaves the graphics alone elsewhere', () => {
+    assert.deepEqual(graphicsSwitches(true), [['use-gl', 'angle'], ['use-angle', 'swiftshader']]);
+    assert.deepEqual(graphicsSwitches(false), []);
   });
 });

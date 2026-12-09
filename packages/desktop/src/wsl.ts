@@ -23,6 +23,15 @@ export function takesLinks(packaged: boolean, env: NodeJS.ProcessEnv, wsl: boole
   return packaged && !env.APPIMAGE && !wsl;
 }
 
+/**
+ * The Chromium graphics switches for this machine: under WSL there's no real
+ * GPU for the window to draw with, so it hangs, and SwiftShader (software
+ * drawing, through ANGLE) is what opens it. None anywhere else.
+ */
+export function graphicsSwitches(wsl: boolean): Array<[string, string]> {
+  return wsl ? [['use-gl', 'angle'], ['use-angle', 'swiftshader']] : [];
+}
+
 /** Windows' own rundll32, where WSL mounts C: by default, for when Windows' folders aren't on PATH. */
 export const WINDOWS_RUNDLL32 = '/mnt/c/Windows/System32/rundll32.exe';
 
