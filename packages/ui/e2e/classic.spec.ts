@@ -541,6 +541,20 @@ test.describe('Classic view', () => {
     await expect(tools).toBeVisible();
   });
 
+  for (const style of ['standard', 'ide']) {
+    test(`puts the right pane's toggle as high, and as far in from its edge, as the left pane's (${style})`, async ({ page }) => {
+      await open(page, { 'agent-office.view': 'classic', 'agent-office.classic': style, 'qa-tools': '1' });
+      await chatWith(page, 'Ava');
+      await expect(page.locator('#toolsToggle')).toBeVisible();
+      const [left, right, app] = await Promise.all([box(page, '#sideToggle'), box(page, '#toolsToggle'), box(page, '#app')]);
+      expect(Math.abs(right.y - left.y)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(app.x + app.width - (right.x + right.width) - (left.x - app.x))).toBeLessThanOrEqual(0.5);
+      // Clear of the HUD's buttons beside it.
+      const settings = await box(page, '#openSettings');
+      expect(settings.x + settings.width).toBeLessThanOrEqual(right.x);
+    });
+  }
+
   test('leaves the right pane closed, and still, where Workers at the wider width kept for it beside a tool would leave no room', async ({ page }) => {
     await page.setViewportSize({ width: 1200, height: 900 });
     await open(page, { 'agent-office.view': 'classic', 'qa-tools': '1', classicSideWidth: '200', classicSideSplitWidth: '400' });

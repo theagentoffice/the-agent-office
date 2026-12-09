@@ -4791,5 +4791,8 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { d
 .tools-tile-words span { color: var(--muted); }
 :root[data-classic='ide'] .tools-tile { border-radius: 3px; }
 :root[data-classic='ide'] .tools-tile-words b { font: 600 13px var(--body); }
-/* Its toggle is the last of the HUD's, on the right of the title bar's row. */
+/* Its toggle is the last of the HUD's, on the right of the title bar's row, as high and as far in as the left pane's toggle is on the left. */
 .titlebar-toggle[hidden] { display: none; }
+#toolsToggle { position: absolute; top: calc((var(--titlebar, 38px) - 28px) / 2); right: 12px; }
+:root[data-classic='ide'] #toolsToggle { top: 6px; }
+#app[data-view='classic'] .hud:has(#toolsToggle:not([hidden])) { padding-right: 58px; }
