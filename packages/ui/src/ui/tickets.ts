@@ -13,6 +13,7 @@ import {
   type Health,
   type HireRequest,
   type ModelMenu,
+  type PickedSource,
   type Persona,
   type RepoPersona,
   type RunnerChoice,
@@ -22,6 +23,7 @@ import {
   type Ticket,
   type WorkerLook,
   type WorkerSetup,
+  NO_SOURCE,
   WORKER_NAME_MAX,
 } from '@shared';
 import { api, toUpload } from '../net/client.js';
@@ -195,12 +197,14 @@ function render(store: Store, panel: HTMLElement, list: HTMLElement, ask: AskCar
   $('ticketSub').textContent = sourceSummary(state.health);
 
   const connected = connectedSources(state.health);
-  const source = boardSource(state.health, state.filterSource);
+  const picked = boardSource(state.health, state.filterSource);
+  const noSource = picked === NO_SOURCE;
+  const source = noSource ? null : picked;
   const shown = source ? [source] : [];
   const working = new Set(state.agents.map((a) => a.ticketKey));
   const board = newestFirst(withFound(state.tickets, state.trackerFound.tickets));
   const inSource = board.filter((t) => !working.has(t.key) && shown.includes(t.source));
-  renderSourceFilter(store, connected, source, inSource);
+  renderSourceFilter(store, connected, picked, inSource);
 
   // Rebuilt around the ask card and the Tickets heading rather than through
   // them: taking either out of the page, even to put it straight back, drops
@@ -210,7 +214,7 @@ function render(store: Store, panel: HTMLElement, list: HTMLElement, ask: AskCar
   if (ask.node.parentNode !== list) list.insertBefore(ask.node, head);
 
   const tracker = state.health.tracker;
-  if (!connected.includes(tracker.id) && tracker.status === 'unconfigured') {
+  if (!noSource && !connected.includes(tracker.id) && tracker.status === 'unconfigured') {
     list.appendChild(connectTrackerCard(store, tracker.id));
   }
   for (const failure of sourceFailures(state.health, shown)) list.appendChild(sourceErrorCard(store, failure));
@@ -230,6 +234,10 @@ function render(store: Store, panel: HTMLElement, list: HTMLElement, ask: AskCar
   const deskFree = running < state.limits.maxConcurrentAgents;
   const full = store.isSpaceFull();
   ask.update(deskFree, full);
+  if (noSource) {
+    list.appendChild(el('div', 'empty', 'No ticket source for this space.'));
+    return;
+  }
   renderOpen(store, list, { open, inStatus, inAssignment, inSource, hiddenMatches, shown, queued, deskFree, full });
 }
 
@@ -1022,7 +1030,7 @@ function withCode(node: HTMLElement, text: string): HTMLElement {
   return node;
 }
 
-function renderSourceFilter(store: Store, connected: SourceId[], picked: SourceId | null, tickets: Ticket[]): void {
+function renderSourceFilter(store: Store, connected: SourceId[], picked: PickedSource | null, tickets: Ticket[]): void {
   const pop = $<HTMLElement>('sourceFilter');
   const { state } = store;
   const focused = pop.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.filter : undefined;
@@ -1047,32 +1055,36 @@ function renderSourceFilter(store: Store, connected: SourceId[], picked: SourceI
     return [...picked];
   };
 
-  if (connected.length) {
-    pop.appendChild(el('span', 'setup-group', 'Source'));
-    for (const source of connected) {
-      pop.appendChild(box(`source:${source}`, SOURCE_LABEL[source], source === picked, () =>
-        store.patch({ filterSource: source }),
-      'radio'));
-    }
+  pop.appendChild(el('span', 'setup-group', 'Source'));
+  for (const source of connected) {
+    pop.appendChild(box(`source:${source}`, SOURCE_LABEL[source], source === picked, () =>
+      store.patch({ filterSource: source }),
+    'radio'));
   }
+  pop.appendChild(box(`source:${NO_SOURCE}`, 'No source', picked === NO_SOURCE, () =>
+    store.patch({ filterSource: NO_SOURCE }),
+  'radio'));
 
-  pop.appendChild(el('span', 'setup-group', 'Assignment'));
-  pop.appendChild(box('assigned-to-me', 'Assigned to me', state.filterMine, (checked) =>
-    store.patch({ filterMine: checked }),
-  ));
-  pop.appendChild(box('unassigned', 'Unassigned', state.filterUnassigned, (checked) =>
-    store.patch({ filterUnassigned: checked }),
-  ));
-
-  const statuses = new Map<string, string>();
-  for (const t of tickets) if (t.status) statuses.set(statusKey(t.status), statusLabel(t.status));
-  for (const key of state.filterStatuses) if (!statuses.has(key)) statuses.set(key, statusLabel(key));
-
-  pop.appendChild(el('span', 'setup-group', 'Status'));
-  for (const [key, text] of [...statuses].sort((a, b) => a[1].localeCompare(b[1]))) {
-    pop.appendChild(box(`status:${key}`, text, state.filterStatuses.includes(key), (tick) =>
-      store.patch({ filterStatuses: toggled(store.state.filterStatuses, key, tick) }),
+  // With no source there are no tickets to narrow.
+  if (picked !== NO_SOURCE) {
+    pop.appendChild(el('span', 'setup-group', 'Assignment'));
+    pop.appendChild(box('assigned-to-me', 'Assigned to me', state.filterMine, (checked) =>
+      store.patch({ filterMine: checked }),
     ));
+    pop.appendChild(box('unassigned', 'Unassigned', state.filterUnassigned, (checked) =>
+      store.patch({ filterUnassigned: checked }),
+    ));
+
+    const statuses = new Map<string, string>();
+    for (const t of tickets) if (t.status) statuses.set(statusKey(t.status), statusLabel(t.status));
+    for (const key of state.filterStatuses) if (!statuses.has(key)) statuses.set(key, statusLabel(key));
+
+    pop.appendChild(el('span', 'setup-group', 'Status'));
+    for (const [key, text] of [...statuses].sort((a, b) => a[1].localeCompare(b[1]))) {
+      pop.appendChild(box(`status:${key}`, text, state.filterStatuses.includes(key), (tick) =>
+        store.patch({ filterStatuses: toggled(store.state.filterStatuses, key, tick) }),
+      ));
+    }
   }
 
   if (focused) pop.querySelector<HTMLInputElement>(`input[data-filter="${CSS.escape(focused)}"]`)?.focus();

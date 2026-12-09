@@ -899,6 +899,12 @@ describe('tickets and hiring', () => {
 
     // A tracker that is not connected, or not one at all, shows the one chosen in Settings.
     for (const source of ['jira', 'trello', 7]) assert.equal((await list({ source })).source, 'github');
+
+    // No source, picked for a space that keeps no tickets, lists none.
+    const none = await list({ source: 'none' });
+    assert.equal(none.source, null);
+    assert.equal(none.total, 0);
+    assert.deepEqual(none.tickets, []);
   });
 
   it('sends the newest 50 tickets, newest first, however the board is ordered', async () => {

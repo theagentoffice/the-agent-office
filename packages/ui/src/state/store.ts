@@ -11,6 +11,7 @@ import type {
   Message,
   RepoChoice,
   ServerEvent,
+  PickedSource,
   SourceId,
   Snapshot,
   Onboarding,
@@ -40,7 +41,7 @@ import type {
   SpaceHirePatch,
   PreviewState,
 } from '@shared';
-import { AUTO_COMPACT_DEFAULT, CLASSIC_STYLES, CLAUDE_MODEL_MENU, MAIN_SPACE_ID, OFFICE_ID, PAM_NOTE_BUBBLE, RUNNER_CHOICES, USER_ROOM_PREFIX, XP_FIRST_LEVEL, SOURCES, boardSource, connectedSources, mergeSpaceHire, parentOf, sourceStatus } from '@shared';
+import { AUTO_COMPACT_DEFAULT, CLASSIC_STYLES, CLAUDE_MODEL_MENU, MAIN_SPACE_ID, OFFICE_ID, PAM_NOTE_BUBBLE, RUNNER_CHOICES, USER_ROOM_PREFIX, XP_FIRST_LEVEL, NO_SOURCE, SOURCES, boardSource, connectedSources, mergeSpaceHire, parentOf, sourceStatus } from '@shared';
 import { api } from '../net/client.js';
 
 export interface UiState {
@@ -103,7 +104,7 @@ export interface UiState {
   /** The standing approvals list has taken over the panel body. */
   showApprovals: boolean;
   /** The source the user picked in the hire panel. */
-  filterSource: SourceId | null;
+  filterSource: PickedSource | null;
   filterStatuses: string[];
   filterMine: boolean;
   filterUnassigned: boolean;
@@ -393,6 +394,8 @@ export function trackerQuery(
 ): TicketQuery {
   const text = state.ticketSearch.trim();
   const source = boardSource(state.health, state.filterSource);
+  // With no source there is nothing to search, which the search reads as nothing asked.
+  if (source === NO_SOURCE) return { text: '', mine: state.filterMine, unassigned: false };
   return { text: text.length >= 2 ? text : '', mine: state.filterMine, unassigned: state.filterUnassigned, ...(source ? { source } : {}) };
 }
 
@@ -427,7 +430,7 @@ function strings(v: unknown): string[] {
 /** A space's saved ticket filters; the defaults for a space with none. */
 export function filtersOf(hire: SpaceHire | undefined): Filters {
   return {
-    filterSource: SOURCES.find((s) => s === hire?.filterSource) ?? null,
+    filterSource: hire?.filterSource === NO_SOURCE ? NO_SOURCE : (SOURCES.find((s) => s === hire?.filterSource) ?? null),
     filterStatuses: strings(hire?.filterStatuses),
     filterMine: hire?.filterMine === true,
     filterUnassigned: hire?.filterUnassigned === true,
@@ -669,7 +672,7 @@ export class Store {
     for (const fn of this.listeners) fn(this.state);
   }
 
-  private boardSource(): SourceId | null {
+  private boardSource(): PickedSource | null {
     return boardSource(this.state.health, this.state.filterSource);
   }
 
@@ -734,7 +737,7 @@ export class Store {
     };
   }
 
-  private sourceMoved(from: SourceId | null, wasLoaded: boolean): boolean {
+  private sourceMoved(from: PickedSource | null, wasLoaded: boolean): boolean {
     if (this.boardSource() === from) return false;
     if (wasLoaded && this.state.filterStatuses.length) {
       this.state = { ...this.state, filterStatuses: [] };

@@ -7,8 +7,8 @@
  * answers first is the answer, and the other is told it was already given.
  */
 
-import type { Agent, AgentStatus, AttachmentUpload, FeedbackDraft, Health, HelperMode, HireRequest, ModelMenu, PermissionLevel, Persona, QuestionAnswers, QuestionRequest, RepoChoice, RunnerChoice, RunnerSetup, ServerEvent, SourceId, Space, SpaceHire, Ticket, WorkersSort } from '../protocol.js';
-import { CLAUDE_MODEL_MENU, PERMISSION_LEVELS, boardSource, cardLine, canWatchPr, concreteSetup, connectedSources, displayKey, hireableRunners, isMidTurn, needsYou, newestFirst, NO_EFFORT_MODELS, offersMarkDone, planPick, prWatchLine, reviewActions, runnerLabel, sortWorkers, startingEffort, viewPrUrl } from '../protocol.js';
+import type { Agent, AgentStatus, AttachmentUpload, FeedbackDraft, Health, HelperMode, HireRequest, ModelMenu, PermissionLevel, Persona, QuestionAnswers, QuestionRequest, RepoChoice, RunnerChoice, PickedSource, RunnerSetup, ServerEvent, SourceId, Space, SpaceHire, Ticket, WorkersSort } from '../protocol.js';
+import { CLAUDE_MODEL_MENU, PERMISSION_LEVELS, boardSource, cardLine, canWatchPr, concreteSetup, connectedSources, displayKey, hireableRunners, isMidTurn, needsYou, newestFirst, NO_EFFORT_MODELS, NO_SOURCE, offersMarkDone, planPick, prWatchLine, reviewActions, runnerLabel, sortWorkers, startingEffort, viewPrUrl } from '../protocol.js';
 import type { EventBus } from '../bus.js';
 import type { Repositories } from '../db/index.js';
 import type { AgentManager } from '../agents/manager.js';
@@ -439,7 +439,8 @@ export class RemoteBridge {
   /** The office board in one tracker, narrowed by text, as the hire panel shows it: the one picked, else the one chosen in Settings. */
   private tickets(params: Record<string, unknown>): { tickets: PhoneTicket[]; total: number; sources: SourceId[]; source: SourceId | null } {
     const health = this.options.health();
-    const source = boardSource(health, typeof params.source === 'string' ? (params.source as SourceId) : null);
+    const board = boardSource(health, typeof params.source === 'string' ? (params.source as PickedSource) : null);
+    const source = board === NO_SOURCE ? null : board;
     const matches = source ? matchTickets(this.repos.listTickets(), { source, query: typeof params.query === 'string' ? params.query : undefined }) : [];
     const onIt = new Map(this.workers().map((a) => [a.ticketKey, a.name]));
     return {
