@@ -1,5 +1,7 @@
 import type { Store } from '../state/store.js';
+import { splitOpen } from './classic.js';
 import { $, BUTTON_ICONS, el, iconSvg } from './dom.js';
+import { CLASSIC_SIDE_SPLIT_SIZE } from './panel-resize.js';
 
 /** Set once the person hides the right pane themselves, so it stays hidden until the next launch. */
 const HIDDEN_KEY = 'agent-office.toolsHidden';
@@ -107,7 +109,10 @@ export function mountToolsPane(store: Store): void {
   /** Whether the chat and the pane fit side by side right of the left pane, less the gaps round them, which the IDE style has not. */
   const fits = () => {
     const box = app.getBoundingClientRect();
-    const from = left.find((p) => !p.hidden)?.getBoundingClientRect().right ?? box.left;
+    const open = left.find((p) => !p.hidden)?.getBoundingClientRect();
+    // Beside the right pane the left pane takes the width kept for it there, so it is measured at that width, or the pane opening could take away the room it opened for.
+    const split = splitOpen() ? NaN : parseFloat(app.style.getPropertyValue(CLASSIC_SIDE_SPLIT_SIZE.prop!));
+    const from = open ? open.left + (Number.isFinite(split) ? split : open.width) : box.left;
     const gaps = document.documentElement.dataset.classic === 'ide' ? 0 : 36;
     return box.right - from - gaps >= SPLIT_ROOM;
   };
@@ -146,14 +151,14 @@ export function mountToolsPane(store: Store): void {
     const pane = [panel, ...TOOL_PANELS.map((id) => $(id))].find((p) => !p.hidden);
     if (store.state.view !== 'classic' || e.button !== 0 || !pane || !wide.matches) return;
     const box = pane.getBoundingClientRect();
-    const left = (ev: PointerEvent) => box.right - (box.left + ev.clientX - e.clientX);
+    const paneWidth = (ev: PointerEvent) => box.right - (box.left + ev.clientX - e.clientX);
     const put = (gone: boolean) => pane.style.setProperty('visibility', gone ? 'hidden' : '');
-    const move = (ev: PointerEvent) => put(left(ev) < TOOLS_MIN);
+    const move = (ev: PointerEvent) => put(paneWidth(ev) < TOOLS_MIN);
     const end = (ev: PointerEvent) => {
       grip.removeEventListener('pointermove', move);
       grip.removeEventListener('pointerup', end);
       grip.removeEventListener('pointercancel', end);
-      const gone = ev.type === 'pointerup' && left(ev) < TOOLS_MIN;
+      const gone = ev.type === 'pointerup' && paneWidth(ev) < TOOLS_MIN;
       put(false);
       if (!gone) return;
       hidden(true);

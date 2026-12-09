@@ -541,6 +541,32 @@ test.describe('Classic view', () => {
     await expect(tools).toBeVisible();
   });
 
+  test('leaves the right pane closed, and still, where Workers at the wider width kept for it beside a tool would leave no room', async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await open(page, { 'agent-office.view': 'classic', 'qa-tools': '1', classicSideWidth: '200', classicSideSplitWidth: '400' });
+    const tools = page.locator('#toolsPanel');
+    /** How often the pane shows or hides in a second, which a pane taking away its own room would do over and over. */
+    const flips = () => page.evaluate(() => new Promise<number>((done) => {
+      let count = 0;
+      const watch = new MutationObserver(() => count++);
+      watch.observe(document.getElementById('toolsPanel')!, { attributes: true, attributeFilter: ['hidden'] });
+      setTimeout(() => (watch.disconnect(), done(count)), 1000);
+    }));
+    await page.locator('#openWorkers').dispatchEvent('click');
+    await page.locator('#workersPanel .worker-row', { hasText: 'Ava' }).click();
+    await expect(page.locator('#agentPanel')).toBeVisible();
+    // Beside the chat alone Workers is 200px, which leaves room, but beside the pane it would be 400px, which does not.
+    expect(await flips()).toBe(0);
+    await expect(tools).toBeHidden();
+    expect(Math.abs((await box(page, '#workersPanel')).width - 200)).toBeLessThanOrEqual(1);
+    // With room for Workers at 400px, it opens, and stays.
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await expect(tools).toBeVisible();
+    expect(await flips()).toBe(0);
+    await expect(tools).toBeVisible();
+    expect(Math.abs((await box(page, '#workersPanel')).width - 400)).toBeLessThanOrEqual(1);
+  });
+
   test('with no room for Files and the chat beside Workers, opens Files over the chat until it closes', async ({ page }) => {
     await page.setViewportSize({ width: 1100, height: 900 });
     await open(page, { 'agent-office.view': 'classic' });
