@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, net, powerSaveBlocker, safeStorage, session, shell, systemPreferences, webContents, type IpcMainInvokeEvent, type MessageBoxOptions, type OpenDialogOptions, type WebContents } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, net, powerSaveBlocker, safeStorage, screen, session, shell, systemPreferences, webContents, type IpcMainInvokeEvent, type MessageBoxOptions, type OpenDialogOptions, type WebContents } from 'electron';
 import type { AppUpdater } from 'electron-updater';
 import { saveCapture } from './capture.js';
 import { COMPONENTS, hashComponents, MANIFEST_ASSET, planUpdate, type Asset } from './components.js';
@@ -27,6 +27,7 @@ import { MAX_TABS, popupPage, startPages, TabList } from './tabs.js';
 import { StayAwake, steppingAwayOf } from './stay-awake.js';
 import { cleanJob, Timelapse } from './timelapse.js';
 import { fallbackPath, loginShell, parseShellEnv, parseShellPath, SHELL_PATH_TIMEOUT_MS, shellEnvCommand } from './shell-path.js';
+import { windowSize } from './window-size.js';
 import { graphicsSwitches, isWsl, takesLinks, wslOpener } from './wsl.js';
 
 /** The office's state, where the server keeps it: `AGENT_OFFICE_HOME` moves it, as it does the server's. */
@@ -780,8 +781,8 @@ function openWindow(): void {
   }
   window = new BrowserWindow({
     title: 'The Agent Office',
-    width: 1440,
-    height: 900,
+    // On the screen it opens on, which Electron centres it on: the main one.
+    ...windowSize(screen.getPrimaryDisplay().workAreaSize),
     minWidth: 960,
     minHeight: 600,
     backgroundColor: '#1b1d23',

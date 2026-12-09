@@ -47,10 +47,10 @@ describe('the Classic view page', () => {
   });
 
   it('opens a diff or a preview right of the chat, with 60% of the room beside the left panels, or what the grip leaves it', () => {
-    const open = "#app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden]))";
+    const open = "#app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))";
     assert.ok(css.includes(`${open} #agentPanel {\n    left: var(--side-left); right: auto;`), 'the chat beside the left panels');
     assert.match(css, /--split-chat: clamp\(400px, var\(--classic-split, var\(--split-room\) \* 0\.4\), var\(--split-room\) - 400px\);/, '40% for the chat, each 400px at least');
-    assert.match(css, /^ {2}#app\[data-view='classic'\] :is\(#diffPanel, #previewPanel, #terminalPanel\) \{\s*left: calc\(var\(--side-left\) \+ var\(--split-chat\) \+ 12px - var\(--split-cover\)\); right: 12px !important;/m, 'the diff on the right');
+    assert.match(css, /^ {2}#app\[data-view='classic'\] :is\(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel\) \{\s*left: calc\(var\(--side-left\) \+ var\(--split-chat\) \+ 12px - var\(--split-cover\)\); right: 12px !important;/m, 'the diff on the right');
     assert.ok(css.includes(`${open} #agentResize { left: auto; right: 0; }`), 'the grip between the chat and the diff');
     assert.equal(CLASSIC_SPLIT_SIZE.prop, '--classic-split', 'the property the grip sets beside them');
     assert.equal(CLASSIC_SPLIT_SIZE.edge, 'right');
@@ -58,13 +58,13 @@ describe('the Classic view page', () => {
   });
 
   it('holds the panels on the left to the width they had while a diff or a preview is open, or what their grip sets there', () => {
-    const open = "#app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden]))";
+    const open = "#app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))";
     assert.ok(css.includes(`${open} ${PANELS} {\n    right: auto; width: var(--classic-side-split, var(--side-width, var(--classic-side, var(--panel-width, 400px))));`));
     assert.equal(CLASSIC_SIDE_SPLIT_SIZE.prop, '--classic-side-split', 'the property their grip sets');
   });
 
   it('shows the grip of the panel on the left beside a diff or a preview, though the chat is open', () => {
-    const open = "#app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden]))";
+    const open = "#app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))";
     const hidden = css.indexOf("#app[data-view='classic']:has(:is(#agentPanel, #classicEmpty):not([hidden])) :is(.side-resize, #ideasResize) { display: none; }");
     const shown = css.indexOf(`${open} :is(.side-resize, #ideasResize) { display: block; }`);
     assert.ok(hidden >= 0 && shown > hidden, 'after the rule that hides it beside the chat, which it outweighs no more');

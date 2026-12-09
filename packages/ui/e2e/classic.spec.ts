@@ -35,8 +35,9 @@ async function open(page: Page, kept: Record<string, string>, hired = true): Pro
     if (sessionStorage.getItem('qa-kept')) return;
     sessionStorage.setItem('qa-kept', '1');
     localStorage.setItem(key, value);
-    // The left pane starts hidden, as these specs open Hire and Workers themselves.
+    // The left pane starts hidden, as these specs open Hire and Workers themselves, and the right pane too, unless they ask for it.
     sessionStorage.setItem('agent-office.sideHidden', '1');
+    if (!saved['qa-tools']) sessionStorage.setItem('agent-office.toolsHidden', '1');
     for (const [k, v] of Object.entries(saved)) localStorage.setItem(k, v);
   }, [STORAGE_KEY, JSON.stringify(session), kept] as const);
   const rows: Record<string, unknown> = {
@@ -390,9 +391,22 @@ test.describe('Classic view', () => {
       expect(await split()).toBeNull();
       await laidOut((room) => room * 0.4);
 
+      // ASK-351: closed, the right pane's tiles take its place, and the chat keeps the width dragged beside it.
       await dragGrip(page, 150);
+      const held = await box(page, '#agentPanel');
+      const files = await box(page, '#diffPanel');
       await page.locator('#closeDiff').click();
       await expect(page.locator('#diffPanel')).toBeHidden();
+      await expect(page.locator('#toolsPanel')).toBeVisible();
+      expect(await split()).toBe(String(Math.round(held.width)));
+      await expect(async () => {
+        const [c, t] = await Promise.all([box(page, '#agentPanel'), box(page, '#toolsPanel')]);
+        expect(Math.abs(c.x - held.x) + Math.abs(c.width - held.width)).toBeLessThanOrEqual(2);
+        expect(Math.abs(t.x - files.x) + Math.abs(t.width - files.width)).toBeLessThanOrEqual(2);
+      }).toPass();
+      // Hidden from the title bar, the chat has its own width back, and the next opens at 60% again.
+      await page.locator('#toolsToggle').click();
+      await expect(page.locator('#toolsPanel')).toBeHidden();
       expect(await split()).toBeNull();
       await expect(async () => {
         const [w, c] = await Promise.all([box(page, '#workersPanel'), box(page, '#agentPanel')]);
@@ -440,9 +454,14 @@ test.describe('Classic view', () => {
 
       await dragGrip(page, -100, '#workersResize');
       await laidOut(own.width - 100);
-      // Closed, Workers goes up to the chat at its own width again.
+      // Closed, the right pane's tiles keep Workers at that width (ASK-351); hidden, Workers goes up to the chat at its own width again.
       await page.locator('#closeDiff').click();
       await expect(page.locator('#diffPanel')).toBeHidden();
+      await expect(page.locator('#toolsPanel')).toBeVisible();
+      await expect(page.locator('#workersResize')).toBeVisible();
+      await expect(async () => expect(Math.abs((await box(page, '#workersPanel')).width - (own.width - 100))).toBeLessThanOrEqual(1)).toPass();
+      await page.locator('#toolsToggle').click();
+      await expect(page.locator('#toolsPanel')).toBeHidden();
       await expect(page.locator('#workersResize')).toBeHidden();
       await expect(async () => expect(Math.abs((await box(page, '#workersPanel')).width - own.width)).toBeLessThanOrEqual(1)).toPass();
 
@@ -455,6 +474,112 @@ test.describe('Classic view', () => {
       await expect(async () => expect(Math.abs((await box(page, '#workersPanel')).width - (own.width - 100))).toBeLessThanOrEqual(1)).toPass();
     });
   }
+
+  // ASK-351: a right pane that stays open beside the chat, its tiles in the place of the tools they open.
+  test('keeps a right pane of tiles beside the chat, which open their tool in its place, at the same width, and come back once it closes', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await open(page, { 'agent-office.view': 'classic', 'qa-tools': '1' });
+    const tools = page.locator('#toolsPanel');
+    await expect(page.locator('#classicEmpty')).toBeVisible();
+    await expect(tools).toBeHidden();
+    await expect(page.locator('#toolsToggle')).toBeHidden();
+    await chatWith(page, 'Ava');
+    await expect(tools).toBeVisible();
+    await expect(page.locator('#toolsToggle')).toHaveAttribute('aria-pressed', 'true');
+    const tile = (name: string) => tools.locator('.tools-tile', { hasText: name });
+    await expect(tile('Preview')).toBeDisabled();
+    await expect(tile('Preview')).toContainText('Preview runs in the desktop app');
+    const [chat, pane] = [await box(page, '#agentPanel'), await box(page, '#toolsPanel')];
+    expect(pane.x).toBeGreaterThanOrEqual(chat.x + chat.width - 1);
+
+    await tile('Files').click();
+    await expect(page.locator('#diffPanel')).toBeVisible();
+    await expect(tools).toBeHidden();
+    const sameWidth = (sel: string) => expect(async () => {
+      const [c, p] = await Promise.all([box(page, '#agentPanel'), box(page, sel)]);
+      expect(Math.abs(c.x - chat.x) + Math.abs(c.width - chat.width)).toBeLessThanOrEqual(2);
+      expect(Math.abs(p.x - pane.x) + Math.abs(p.width - pane.width)).toBeLessThanOrEqual(2);
+    }).toPass();
+    await sameWidth('#diffPanel');
+    await page.locator('#closeDiff').click();
+    await expect(tools).toBeVisible();
+    await sameWidth('#toolsPanel');
+  });
+
+  test('hides the right pane from its toggle until the next launch, or a tool opened from the chat, and when dragged closed', async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 1000 });
+    await open(page, { 'agent-office.view': 'classic', 'qa-tools': '1' });
+    const tools = page.locator('#toolsPanel');
+    await chatWith(page, 'Ava');
+    await expect(tools).toBeVisible();
+    await page.locator('#toolsToggle').click();
+    await expect(tools).toBeHidden();
+    await expect(page.locator('#toolsToggle')).toHaveAttribute('aria-pressed', 'false');
+    await page.reload();
+    await started(page);
+    await chatWith(page, 'Ava');
+    await expect(tools).toBeHidden();
+
+    // The chat's own Files button brings it back with Files open, and closing Files leaves the tiles.
+    await page.locator('#viewFiles').click();
+    await expect(page.locator('#diffPanel')).toBeVisible();
+    await page.locator('#closeDiff').click();
+    await expect(tools).toBeVisible();
+
+    // Dragged across past its narrowest, it hides, and stays hidden when let go there.
+    const pane = await box(page, '#toolsPanel');
+    const grip = await box(page, '#agentResize');
+    const at = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + pane.width - 300, at.y, { steps: 8 });
+    await expect(tools).toHaveCSS('visibility', 'hidden');
+    await page.mouse.up();
+    await expect(tools).toBeHidden();
+    await expect(page.locator('#toolsToggle')).toHaveAttribute('aria-pressed', 'false');
+    await page.locator('#toolsToggle').click();
+    await expect(tools).toBeVisible();
+  });
+
+  for (const style of ['standard', 'ide']) {
+    test(`puts the right pane's toggle as high, and as far in from its edge, as the left pane's (${style})`, async ({ page }) => {
+      await open(page, { 'agent-office.view': 'classic', 'agent-office.classic': style, 'qa-tools': '1' });
+      await chatWith(page, 'Ava');
+      await expect(page.locator('#toolsToggle')).toBeVisible();
+      const [left, right, app] = await Promise.all([box(page, '#sideToggle'), box(page, '#toolsToggle'), box(page, '#app')]);
+      expect(Math.abs(right.y - left.y)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(app.x + app.width - (right.x + right.width) - (left.x - app.x))).toBeLessThanOrEqual(0.5);
+      // Clear of the HUD's buttons beside it.
+      const settings = await box(page, '#openSettings');
+      expect(settings.x + settings.width).toBeLessThanOrEqual(right.x);
+    });
+  }
+
+  test('leaves the right pane closed, and still, where Workers at the wider width kept for it beside a tool would leave no room', async ({ page }) => {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    await open(page, { 'agent-office.view': 'classic', 'qa-tools': '1', classicSideWidth: '200', classicSideSplitWidth: '400' });
+    const tools = page.locator('#toolsPanel');
+    /** How often the pane shows or hides in a second, which a pane taking away its own room would do over and over. */
+    const flips = () => page.evaluate(() => new Promise<number>((done) => {
+      let count = 0;
+      const watch = new MutationObserver(() => count++);
+      watch.observe(document.getElementById('toolsPanel')!, { attributes: true, attributeFilter: ['hidden'] });
+      setTimeout(() => (watch.disconnect(), done(count)), 1000);
+    }));
+    await page.locator('#openWorkers').dispatchEvent('click');
+    await page.locator('#workersPanel .worker-row', { hasText: 'Ava' }).click();
+    await expect(page.locator('#agentPanel')).toBeVisible();
+    // Beside the chat alone Workers is 200px, which leaves room, but beside the pane it would be 400px, which does not.
+    expect(await flips()).toBe(0);
+    await expect(tools).toBeHidden();
+    expect(Math.abs((await box(page, '#workersPanel')).width - 200)).toBeLessThanOrEqual(1);
+    // With room for Workers at 400px, it opens, and stays.
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await expect(tools).toBeVisible();
+    expect(await flips()).toBe(0);
+    await expect(tools).toBeVisible();
+    expect(Math.abs((await box(page, '#workersPanel')).width - 400)).toBeLessThanOrEqual(1);
+  });
 
   test('with no room for Files and the chat beside Workers, opens Files over the chat until it closes', async ({ page }) => {
     await page.setViewportSize({ width: 1100, height: 900 });

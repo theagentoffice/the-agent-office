@@ -49,6 +49,7 @@ import { chatScroll, drawn, scrolled, startFollowing, unchanged, type ChatView, 
 import { mountSlashMenu } from './slash-menu.js';
 import { mountAtMenu } from './at-menu.js';
 import { mountHashMenu } from './hash-menu.js';
+import { splitOpen } from './classic.js';
 import { CHAT_SIZE, CLASSIC_CHAT_SIZE, CLASSIC_SPLIT_SIZE, mountPanelResize, resetSplitWidth } from './panel-resize.js';
 import { currentKey, inChatWindow, onShortcut, withKey } from './shortcuts.js';
 import { contextLine, draftOnRunner, placeLines, planPickState, reposChange, savedDraft, saveSteps, setupControls, setupLine, slidersIcon, type PlanPickState, type SetupDraft } from './setup.js';
@@ -211,9 +212,10 @@ export function mountWorkerPanel(store: Store): void {
   resetSplitWidth($('app'));
   mountPanelResize(panel, $<HTMLElement>('agentResize'), [CHAT_SIZE, CLASSIC_CHAT_SIZE, CLASSIC_SPLIT_SIZE], () => {
     if (store.state.view !== 'classic') return CHAT_SIZE;
-    return $('diffPanel').hidden && $('previewPanel').hidden && $('terminalPanel').hidden ? CLASSIC_CHAT_SIZE : CLASSIC_SPLIT_SIZE;
+    return splitOpen() ? CLASSIC_SPLIT_SIZE : CLASSIC_CHAT_SIZE;
   });
-  const beside = [$('diffPanel'), $('previewPanel'), $('terminalPanel')];
+  // The right pane's tiles keep the width too, so it lasts from one tool to the next.
+  const beside = [$('diffPanel'), $('previewPanel'), $('terminalPanel'), $('toolsPanel')];
   const closedBeside = new MutationObserver(() => {
     if (beside.every((p) => p.hidden)) resetSplitWidth($('app'));
   });
