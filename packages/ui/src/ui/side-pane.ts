@@ -1,4 +1,5 @@
 import type { Store } from '../state/store.js';
+import { splitOpen } from './classic.js';
 import { $, BUTTON_ICONS, el, iconSvg } from './dom.js';
 import { CLASSIC_SIDE_SIZE } from './panel-resize.js';
 
@@ -71,8 +72,8 @@ export function mountSidePane(store: Store): void {
     const grip = $(id);
     grip.addEventListener('pointerdown', (e) => {
       const pane = [$('ticketPanel'), $('workersPanel')].find((p) => !p.hidden);
-      // Beside a diff or a preview the chat's grip is on its right edge, and sizes the chat alone.
-      if (store.state.view !== 'classic' || e.button !== 0 || !pane || (id !== 'ticketResize' && id !== 'workersResize' && (!$('diffPanel').hidden || !$('previewPanel').hidden || !$('terminalPanel').hidden))) return;
+      // Beside a diff, a preview or the right pane's tiles the chat's grip is on its right edge, and sizes the chat alone.
+      if (store.state.view !== 'classic' || e.button !== 0 || !pane || (id !== 'ticketResize' && id !== 'workersResize' && splitOpen())) return;
       const box = pane.getBoundingClientRect();
       // The pane's right edge follows the pointer, less where on the grip it was taken hold of.
       const reach = (ev: PointerEvent) => ev.clientX + (box.right - e.clientX) - box.left;
@@ -99,7 +100,7 @@ export function mountSidePane(store: Store): void {
   for (const id of ['agentResize', 'homeResize']) {
     const grip = $(id);
     grip.addEventListener('pointerdown', (e) => {
-      if (store.state.view !== 'classic' || e.button !== 0 || showing() || !$('diffPanel').hidden || !$('previewPanel').hidden || !$('terminalPanel').hidden) return;
+      if (store.state.view !== 'classic' || e.button !== 0 || showing() || splitOpen()) return;
       const move = (ev: PointerEvent) => {
         if (ev.clientX - e.clientX < REVEAL_AFTER) return;
         end();

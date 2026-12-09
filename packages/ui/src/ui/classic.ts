@@ -5,8 +5,8 @@ import { CLASSIC_CHAT_SIZE, CLASSIC_SIDE_SIZE, CLASSIC_SIDE_SPLIT_SIZE, keptWidt
 /** The window width from which the side panels sit beside the chat. */
 const CLASSIC_BESIDE_MIN = 761;
 
-/** Whether a diff, the files, a preview or a terminal is open, right of the chat on the Classic view. */
-const splitOpen = () => !$('diffPanel').hidden || !$('previewPanel').hidden || !$('terminalPanel').hidden;
+/** Whether a diff, the files, a preview, a terminal or the tiles for them are open, right of the chat on the Classic view. */
+export const splitOpen = (): boolean => !$('diffPanel').hidden || !$('previewPanel').hidden || !$('terminalPanel').hidden || !$('toolsPanel').hidden;
 
 /** The width Hire, Workers, Messages and the ideas take on the Classic view's left now: theirs beside a diff, the files or a preview, else the one they share. */
 export const classicSide = (): PanelSize => (splitOpen() ? CLASSIC_SIDE_SPLIT_SIZE : CLASSIC_SIDE_SIZE);
