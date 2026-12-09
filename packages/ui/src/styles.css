@@ -450,7 +450,7 @@ body {
   --chat-room: calc(100% - 24px);
   background: var(--panel-2);
 }
-#app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+#app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
   top: var(--side-top); bottom: var(--side-bottom);
   border-width: 1px; border-color: var(--line); border-radius: 12px; box-shadow: none;
 }
@@ -492,7 +492,7 @@ body {
   #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel):not([hidden])) :is(#agentPanel, #classicEmpty) { width: var(--classic-width, calc(100% - var(--classic-side, 400px) - 36px)); }
   #app[data-view='classic']:has(#ideasPanel:not([hidden])) :is(#agentPanel, #classicEmpty) { width: var(--classic-width, 520px); }
   /* The panel on the left is 400px at most, so the middle pane is never narrower than what that leaves, and no gap opens between them. */
-  #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])):not(:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { min-width: calc(100% - 436px); }
+  #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])):not(:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { min-width: calc(100% - 436px); }
   /*
    * A diff or a preview opens on the right, and the chat moves left of it, beside
    * the panel open on the left, which keeps the width it had (--side-width, from
@@ -507,30 +507,30 @@ body {
   #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])) {
     --side-left: calc(var(--classic-side-split, var(--side-width, var(--classic-side, 400px))) + 24px);
   }
-  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden])) {
+  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) {
     /* Less the 12px between the chat and the diff, and the 12px right of it. */
     --split-room: calc(100% - var(--side-left) - 24px);
     --split-chat: clamp(400px, var(--classic-split, var(--split-room) * 0.4), var(--split-room) - 400px);
     /* Nothing while the room holds both at 400px, and else the chat's width, so the diff covers it. */
     --split-cover: max(0px, min(var(--split-chat) + 12px, (800px - var(--split-room)) * 1000));
   }
-  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden])) :is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) :is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
     right: auto; width: var(--classic-side-split, var(--side-width, var(--classic-side, var(--panel-width, 400px))));
   }
-  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden])) :is(.side-resize, #ideasResize) { display: block; }
-  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden])) #agentPanel {
+  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) :is(.side-resize, #ideasResize) { display: block; }
+  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) #agentPanel {
     left: var(--side-left); right: auto; width: min(var(--split-chat), var(--split-room) + 12px); max-width: none;
   }
   /* !important over the right edge diff.ts sets from the chat's width for the Office view. */
-  #app[data-view='classic'] :is(#diffPanel, #previewPanel, #terminalPanel) {
+  #app[data-view='classic'] :is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel) {
     left: calc(var(--side-left) + var(--split-chat) + 12px - var(--split-cover)); right: 12px !important;
   }
-  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden])) #agentResize { left: auto; right: 0; }
-  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden])) #agentResize::before { left: auto; right: 3px; }
+  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) #agentResize { left: auto; right: 0; }
+  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) #agentResize::before { left: auto; right: 3px; }
 }
 /* Narrow, the chat fills the width rather than becoming a bottom sheet. */
 @media (max-width: 760px) {
-  #app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+  #app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
     left: 8px !important; right: 8px !important;
   }
   /* The other panels over the chat, in its place until they close. */
@@ -722,7 +722,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 }
 /* A worker's diff, to the left of its chat. Its right edge is set in diff.ts
    from the chat's width, which the user can drag. The Classic view has it right of the chat. */
-#diffPanel, #previewPanel, #terminalPanel { left: 12px; width: auto; max-width: none; isolation: isolate; }
+#diffPanel, #previewPanel, #terminalPanel, #toolsPanel { left: 12px; width: auto; max-width: none; isolation: isolate; }
 .diff-tools { display: flex; align-items: center; gap: 10px; }
 .diff-style { display: flex; gap: 6px; }
 .diff-style .selected, #viewDiff.selected, #viewFiles.selected, #viewPreview.selected, #viewTerminal.selected, #previewPick.selected { background: var(--ink); color: var(--panel); border-color: var(--ink); }
@@ -1929,7 +1929,7 @@ input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; a
   .panel { top: auto; left: 8px !important; right: 8px !important; width: auto; max-width: none; height: 64%; bottom: calc(var(--bottom-bar) + 8px); }
   .panel-resize { display: none; }
   /* Its top and bottom come from diff.ts: below the HUD, above the chat box. */
-  #diffPanel, #previewPanel, #terminalPanel { height: auto; }
+  #diffPanel, #previewPanel, #terminalPanel, #toolsPanel { height: auto; }
   /* Files over the diff rather than beside it, which would leave the diff a sliver. */
   .diff-body { flex-direction: column; }
   .diff-side { width: auto; max-width: none; max-height: 35%; border-right: 0; border-bottom: 2px solid var(--line); }
@@ -4626,7 +4626,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] #app[data-view='classic'] {
   --side-top: var(--hud-bottom, 40px); --side-bottom: 30px; --chat-room: 100%; background: var(--panel);
 }
-:root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+:root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
   border: 0; border-radius: 0; box-shadow: none;
 }
 :root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #classicEmpty) { right: 0; }
@@ -4637,7 +4637,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .home-fold-mark .text-icon { width: 14px; height: 14px; }
 :root[data-classic='ide'] .home-fold-words b { font: 600 13px var(--body); }
 :root[data-classic='ide'] .home-fold-words span { font-size: 12px; }
-:root[data-classic='ide'] #app[data-view='classic'] :is(#diffPanel, #previewPanel, #terminalPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+:root[data-classic='ide'] #app[data-view='classic'] :is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
   left: 0; border-right: 1px solid var(--line);
 }
 @media (min-width: 761px) {
@@ -4653,16 +4653,16 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
   :root[data-classic='ide'] #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])) {
     --side-left: var(--classic-side-split, var(--side-width, var(--classic-side, 400px)));
   }
-  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden])) {
+  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) {
     --split-room: calc(100% - var(--side-left));
     --split-cover: max(0px, min(var(--split-chat), (800px - var(--split-room)) * 1000));
   }
-  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden])) #agentPanel { width: min(var(--split-chat), var(--split-room)); }
-  :root[data-classic='ide'] #app[data-view='classic'] :is(#diffPanel, #previewPanel, #terminalPanel) {
+  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) #agentPanel { width: min(var(--split-chat), var(--split-room)); }
+  :root[data-classic='ide'] #app[data-view='classic'] :is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel) {
     left: calc(var(--side-left) + var(--split-chat) - var(--split-cover)); right: 0 !important;
     border-right: 0; border-left: 1px solid var(--line);
   }
-  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden])) #agentResize:is(:hover, .dragging) { box-shadow: inset -2px 0 0 var(--amber); }
+  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) #agentResize:is(:hover, .dragging) { box-shadow: inset -2px 0 0 var(--amber); }
 }
 /* The grips as an editor's sash: their dots, and the accent down the edge while it is pointed at or held. */
 :root[data-classic='ide'] .panel-resize:is(:hover, .dragging) { box-shadow: inset 2px 0 0 var(--amber); }
@@ -4711,7 +4711,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 
 /* Narrow, the panes still butt together: the chat edge to edge. */
 @media (max-width: 760px) {
-  :root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #diffPanel, #previewPanel, #terminalPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+  :root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
     left: 0 !important; right: 0 !important;
   }
 }
@@ -4762,14 +4762,34 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { d
 #app[data-view='classic'] #workersPanel .worker-row .row { flex-wrap: wrap; }
 /* With no pane open on the left, nor a diff, the files or a preview on the right, the middle pane takes the whole width; the width dragged for it comes back with the pane. */
 @media (min-width: 761px) {
-  #app[data-view='classic']:not(:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel, #diffPanel, #previewPanel, #terminalPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { width: 100%; }
+  #app[data-view='classic']:not(:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { width: 100%; }
 }
 /* No logo or name on the HUD in any view, so what is left sits on the right. */
 .hud .brand { display: none; }
 /* Wrapped short of room, the space tabs go under the rest, not over it. */
 .hud { justify-content: flex-end; flex-wrap: wrap-reverse; }
 @media (min-width: 761px) {
-  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])):not(:has(:is(#diffPanel, #previewPanel, #terminalPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { min-width: calc(100% - 400px); }
+  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])):not(:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { min-width: calc(100% - 400px); }
 }
 /* In the IDE style the HUD is the title bar's strip, so the part left of it, behind the window buttons and the toggle, is that strip too: the same colour, height and rule. */
 :root[data-classic='ide'] #app[data-view='classic'] .titlebar { height: 40px; background: var(--ide-title); border-bottom: 1px solid var(--line); box-sizing: border-box; }
+
+/* ---------- Classic: the right pane's tiles (ui/tools-pane.ts) ---------- */
+
+/* In the place of a diff, the files, a preview or a terminal, a tile for each, in the Home Quick actions' style with a line under the name. */
+.tools-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
+.tools-tile {
+  display: flex; align-items: flex-start; gap: 10px; min-height: 72px; padding: 12px;
+  border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--ink);
+  font: inherit; font-size: 13px; text-align: left; cursor: pointer;
+}
+.tools-tile:hover:not([disabled]) { background: var(--hover); }
+.tools-tile[disabled] { opacity: 0.5; cursor: default; }
+.tools-tile-icon { width: 18px; height: 18px; flex: none; margin-top: 1px; color: var(--muted); }
+.tools-tile-words { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tools-tile-words b { font: 600 14px var(--display); }
+.tools-tile-words span { color: var(--muted); }
+:root[data-classic='ide'] .tools-tile { border-radius: 3px; }
+:root[data-classic='ide'] .tools-tile-words b { font: 600 13px var(--body); }
+/* Its toggle is the last of the HUD's, on the right of the title bar's row. */
+.titlebar-toggle[hidden] { display: none; }

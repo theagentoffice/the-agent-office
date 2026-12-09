@@ -101,6 +101,8 @@
             <span class="unread-dot" id="unreadDot" hidden></span>
           </button>
           <button class="btn avatar-btn" id="openSettings" type="button" aria-label="Settings" title="Settings"></button>
+          <!-- The Classic view's right pane's toggle (ui/tools-pane.ts). -->
+          <button class="titlebar-toggle" id="toolsToggle" type="button" hidden></button>
         </div>
       </header>
 
@@ -426,6 +428,14 @@
           <div class="terminal-screen" id="terminalScreen"></div>
           <div class="diff-note" id="terminalNote" hidden><p></p></div>
         </div>
+      </section>
+
+      <!-- The Classic view's right pane while none of the above is open: a tile for each (ui/tools-pane.ts). -->
+      <section class="panel" id="toolsPanel" hidden aria-labelledby="toolsTitle">
+        <div class="ph">
+          <div class="row"><h2 id="toolsTitle">Tools</h2></div>
+        </div>
+        <div class="pb"><div class="tools-tiles" id="toolsTiles"></div></div>
       </section>
 
       <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
