@@ -1927,8 +1927,13 @@ export function connectedSources(health: Pick<Health, 'factory' | 'trackers'>): 
   return SOURCES.filter((s) => live(sourceStatus(health, s)));
 }
 
-/** The connected tracker the board shows: the one picked, else the one chosen in Settings, else the first. */
-export function boardSource(health: Pick<Health, 'factory' | 'tracker' | 'trackers'>, picked: SourceId | null): SourceId | null {
+/** Picked in the hire panel's Source filter for a repo that keeps no tickets: the board shows none. */
+export const NO_SOURCE = 'none';
+export type PickedSource = SourceId | typeof NO_SOURCE;
+
+/** The connected tracker the board shows: the one picked, else the one chosen in Settings, else the first. NO_SOURCE if that was picked. */
+export function boardSource(health: Pick<Health, 'factory' | 'tracker' | 'trackers'>, picked: PickedSource | null): PickedSource | null {
+  if (picked === NO_SOURCE) return NO_SOURCE;
   const connected = connectedSources(health);
   if (picked && connected.includes(picked)) return picked;
   return connected.includes(health.tracker.id) ? health.tracker.id : (connected[0] ?? null);
@@ -2141,7 +2146,7 @@ export interface Space {
  * agent, falls back to the default where it is read.
  */
 export interface SpaceHire {
-  filterSource?: SourceId;
+  filterSource?: PickedSource;
   filterStatuses?: string[];
   filterMine?: boolean;
   filterUnassigned?: boolean;
@@ -2164,7 +2169,7 @@ const HIRE_PATH_MAX = 1000;
 /** A change to a space's hire settings, cleaned: a field of the wrong kind is dropped, and null, false or empty clears it. */
 export function spaceHirePatch(given: Record<string, unknown>): SpaceHirePatch {
   const patch: SpaceHirePatch = {};
-  if (given.filterSource === null || SOURCES.includes(given.filterSource as SourceId)) patch.filterSource = given.filterSource as SourceId | null;
+  if (given.filterSource === null || given.filterSource === NO_SOURCE || SOURCES.includes(given.filterSource as SourceId)) patch.filterSource = given.filterSource as PickedSource | null;
   if (given.filterStatuses === null || Array.isArray(given.filterStatuses)) {
     const statuses = ((given.filterStatuses ?? []) as unknown[]).filter((s): s is string => typeof s === 'string' && s.length <= HIRE_PICK_MAX);
     patch.filterStatuses = statuses.length ? [...new Set(statuses)] : null;

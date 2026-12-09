@@ -21,6 +21,11 @@ describe('ticket filters', () => {
     assert.deepEqual(filtersOf(undefined), NONE);
   });
 
+  it('keep a saved choice of no source, and save it', () => {
+    assert.equal(filtersOf({ filterSource: 'none' }).filterSource, 'none');
+    assert.equal(filtersPatch({ ...NONE, filterSource: 'none' }).filterSource, 'none');
+  });
+
   it('forget a saved source that is not one the office has', () => {
     assert.equal(filtersOf({ filterSource: 'trello' as never }).filterSource, null);
   });
@@ -73,6 +78,7 @@ describe('each space’s hire settings', () => {
     { id: 'main', name: 'Default', style: 'office', sort: 0, hire: { filterSource: 'github', filterMine: true } },
     { id: 's-billing', name: 'Billing', style: 'office', sort: 1, hire: { filterSource: 'jira', filterStatuses: ['to do'], runner: 'codex' } },
     { id: 's-new', name: 'New', style: 'office', sort: 2 },
+    { id: 's-notes', name: 'Notes', style: 'office', sort: 3, hire: { filterSource: 'none' } },
   ];
 
   function opened(list = spaces()): Store {
@@ -99,6 +105,20 @@ describe('each space’s hire settings', () => {
     assert.deepEqual(filters(store), { filterSource: 'jira', filterStatuses: ['to do'], filterMine: false, filterUnassigned: false });
     store.switchSpace('s-new');
     assert.deepEqual(filters(store), { filterSource: null, filterStatuses: [], filterMine: false, filterUnassigned: false });
+  });
+
+  it('brings back a space’s choice of no source, and picking it saves it there', () => {
+    office();
+    const store = opened();
+    store.switchSpace('s-notes');
+    assert.equal(store.state.filterSource, 'none');
+    store.switchSpace('s-new');
+    store.patch({ filterSource: 'none' });
+    assert.deepEqual(store.spaceHire(), { filterSource: 'none' });
+    store.switchSpace('main');
+    assert.equal(store.state.filterSource, 'github');
+    store.switchSpace('s-new');
+    assert.equal(store.state.filterSource, 'none');
   });
 
   it('saves a filter change to the space on screen at once, and leaves the others alone', () => {
@@ -197,6 +217,11 @@ describe('hire panel source', () => {
     assert.equal(boardSource(health({ github: 'ok', '8090': 'ok' }, 'jira'), null), 'github');
     assert.equal(boardSource(health({ '8090': 'connecting' }, 'jira'), null), '8090');
     assert.equal(boardSource(health({}), null), null);
+  });
+
+  it('is none when that is picked, connected or not', () => {
+    assert.equal(boardSource(health({ jira: 'ok', github: 'ok' }), 'none'), 'none');
+    assert.equal(boardSource(health({}), 'none'), 'none');
   });
 });
 
@@ -341,6 +366,13 @@ describe('tracker search', () => {
     assert.deepEqual(
       trackerQuery({ ticketSearch: 'login', filterMine: false, filterUnassigned: false, filterSource: null, health: health({}) }),
       { text: 'login', mine: false, unassigned: false },
+    );
+  });
+
+  it('asks for nothing with no source, even for a typed word or Unassigned', () => {
+    assert.deepEqual(
+      trackerQuery({ ticketSearch: 'login', filterMine: false, filterUnassigned: true, filterSource: 'none', health: health({ jira: 'ok' }) }),
+      { text: '', mine: false, unassigned: false },
     );
   });
 
