@@ -27,7 +27,7 @@ import { MAX_TABS, popupPage, startPages, TabList } from './tabs.js';
 import { StayAwake, steppingAwayOf } from './stay-awake.js';
 import { cleanJob, Timelapse } from './timelapse.js';
 import { fallbackPath, loginShell, parseShellEnv, parseShellPath, SHELL_PATH_TIMEOUT_MS, shellEnvCommand } from './shell-path.js';
-import { isWsl, takesLinks, wslOpener } from './wsl.js';
+import { graphicsSwitches, isWsl, takesLinks, wslOpener } from './wsl.js';
 
 /** The office's state, where the server keeps it: `AGENT_OFFICE_HOME` moves it, as it does the server's. */
 const STATE_DIR = process.env.AGENT_OFFICE_HOME ? resolve(process.env.AGENT_OFFICE_HOME.replace(/^~(?=\/|$)/, homedir())) : join(homedir(), '.agent-office');
@@ -1470,6 +1470,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+  for (const [name, value] of graphicsSwitches(wsl)) app.commandLine.appendSwitch(name, value);
 
   void app.whenReady().then(async () => {
     deliverLink(linkInArgs(process.argv));
