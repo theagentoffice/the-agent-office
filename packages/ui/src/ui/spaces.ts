@@ -728,7 +728,7 @@ export function moveMenu(store: Store): { node: HTMLElement; update: (agent: Age
   trigger.type = 'button';
   trigger.innerHTML = iconSvg(BUTTON_ICONS.move);
   trigger.setAttribute('aria-label', 'Move to…');
-  trigger.title = 'Move to…: seat this worker in another space';
+  trigger.title = 'Move to…';
   trigger.setAttribute('aria-haspopup', 'menu');
   trigger.setAttribute('aria-expanded', 'false');
   const list = el('div', 'move-menu-list');

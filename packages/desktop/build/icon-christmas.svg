@@ -321,12 +321,13 @@
         <stop offset="1" stop-color="#E9EDF2"/>
       </linearGradient>
     </defs>
+    <!-- The crown (x 44-464) and fur band (x 14-498) are wider than the upper hair (x 55-455) and the hair's sides (x 20-492), so no hair shows beside them. -->
     <g clip-path="url(#ao-square)">
       <g filter="url(#ao-hatBlock)">
-        <rect x="300" y="-22" width="112" height="66" rx="14" fill="url(#ao-hat)"/>
-        <rect x="104" y="-4" width="296" height="118" rx="16" fill="url(#ao-hat)"/>
-        <rect x="392" y="-40" width="64" height="64" rx="26" fill="url(#ao-fur)"/>
-        <rect x="62" y="92" width="388" height="66" rx="22" fill="url(#ao-fur)"/>
+        <rect x="330" y="-22" width="112" height="66" rx="14" fill="url(#ao-hat)"/>
+        <rect x="44" y="-4" width="420" height="118" rx="16" fill="url(#ao-hat)"/>
+        <rect x="420" y="-40" width="64" height="64" rx="26" fill="url(#ao-fur)"/>
+        <rect x="14" y="92" width="484" height="66" rx="22" fill="url(#ao-fur)"/>
       </g>
     </g>
   </svg>
