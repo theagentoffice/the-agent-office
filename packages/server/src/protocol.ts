@@ -2167,6 +2167,8 @@ export type SpaceHirePatch = { [K in keyof SpaceHire]?: SpaceHire[K] | null };
 const HIRE_PICK_MAX = 100;
 /** A repo's path can run longer than a pick. */
 const HIRE_PATH_MAX = 1000;
+/** GitHub's longest owner/name: a 39-character owner and a 100-character name. */
+const GITHUB_REPO_MAX = 140;
 
 /** A change to a space's hire settings, cleaned: a field of the wrong kind is dropped, and null, false or empty clears it. */
 export function spaceHirePatch(given: Record<string, unknown>): SpaceHirePatch {
@@ -2177,7 +2179,7 @@ export function spaceHirePatch(given: Record<string, unknown>): SpaceHirePatch {
     patch.filterStatuses = statuses.length ? [...new Set(statuses)] : null;
   }
   if (given.filterRepos === null || Array.isArray(given.filterRepos)) {
-    const repos = ((given.filterRepos ?? []) as unknown[]).filter((r): r is string => typeof r === 'string' && !!r && r.length <= HIRE_PICK_MAX);
+    const repos = ((given.filterRepos ?? []) as unknown[]).filter((r): r is string => typeof r === 'string' && !!r && r.length <= GITHUB_REPO_MAX);
     patch.filterRepos = repos.length ? [...new Set(repos)] : null;
   }
   for (const key of ['filterMine', 'filterUnassigned'] as const) {

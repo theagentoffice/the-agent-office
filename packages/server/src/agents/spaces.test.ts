@@ -310,10 +310,11 @@ describe('looking after spaces', () => {
 
   it('saves the GitHub repos ticked, once each, and clears them when none are', () => {
     const { manager, billing } = office();
-    manager.updateSpace(billing, { hire: { filterRepos: ['acme/web', 7, '', 'acme/web', 'x'.repeat(101), 'acme/api'] } });
-    assert.deepEqual(manager.listSpaces().find((s) => s.id === billing)?.hire, { filterRepos: ['acme/web', 'acme/api'] });
+    const longest = `${'o'.repeat(39)}/${'r'.repeat(100)}`;
+    manager.updateSpace(billing, { hire: { filterRepos: ['acme/web', 7, '', 'acme/web', `${longest}x`, 'acme/api', longest] } });
+    assert.deepEqual(manager.listSpaces().find((s) => s.id === billing)?.hire, { filterRepos: ['acme/web', 'acme/api', longest] });
     manager.updateSpace(billing, { hire: { filterRepos: 'acme/web' } });
-    assert.deepEqual(manager.listSpaces().find((s) => s.id === billing)?.hire, { filterRepos: ['acme/web', 'acme/api'] });
+    assert.deepEqual(manager.listSpaces().find((s) => s.id === billing)?.hire, { filterRepos: ['acme/web', 'acme/api', longest] });
     assert.equal(manager.updateSpace(billing, { hire: { filterRepos: [] } }).hire, undefined);
   });
 
