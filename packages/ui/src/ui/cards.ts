@@ -1,7 +1,7 @@
 import { cardLine, displayKey, type Activity, type Agent } from '@shared';
 import { lastSaid } from '../scene/office.js';
 import { portrait } from '../scene/portrait.js';
-import { VIEWS, baseRoom, type Store, type View } from '../state/store.js';
+import { CLASSIC_NAMES, CLASSIC_STYLES, VIEWS, baseRoom, type Store, type View } from '../state/store.js';
 import { $, clear, el, setRichText } from './dom.js';
 import { STATUS_LABELS } from './worker.js';
 import { recordTracking } from './tracking.js';
@@ -107,6 +107,27 @@ export function mountViews(store: Store): void {
     return b;
   });
 
+  // Hovered, or reached by keyboard, Classic shows its looks above it; one picked shows Classic in it.
+  const classic = buttons[VIEWS.indexOf('classic')]!;
+  const pick = el('div', 'classic-pick');
+  classic.replaceWith(pick);
+  const looks = el('div', 'classic-looks');
+  looks.setAttribute('role', 'menu');
+  looks.setAttribute('aria-label', 'Classic style');
+  pick.append(classic, looks);
+  const lookButtons = CLASSIC_STYLES.map((style) => {
+    const b = el('button', 'classic-look', CLASSIC_NAMES[style]);
+    b.type = 'button';
+    b.setAttribute('role', 'menuitemradio');
+    b.addEventListener('click', () => {
+      store.patch({ classicStyle: style, view: 'classic' });
+      trackStyle(store, 'classic');
+      b.blur();
+    });
+    looks.appendChild(b);
+    return b;
+  });
+
   onShortcut('view', () => {
     const next = nextView(store.state.view);
     store.patch({ view: next });
@@ -122,6 +143,7 @@ export function mountViews(store: Store): void {
       b.setAttribute('aria-checked', String(on));
       b.classList.toggle('primary', on);
     });
+    lookButtons.forEach((b, i) => b.setAttribute('aria-checked', String(CLASSIC_STYLES[i] === state.classicStyle)));
 
     const cards = state.view === 'cards';
     grid.hidden = !cards;

@@ -1,6 +1,5 @@
 import type {
   Agent,
-  ClassicStyle,
   DoneEntry,
   GameState,
   Health,
@@ -41,7 +40,7 @@ import type {
   SpaceHirePatch,
   PreviewState,
 } from '@shared';
-import { AUTO_COMPACT_DEFAULT, CLASSIC_STYLES, CLAUDE_MODEL_MENU, MAIN_SPACE_ID, OFFICE_ID, PAM_NOTE_BUBBLE, RUNNER_CHOICES, USER_ROOM_PREFIX, XP_FIRST_LEVEL, NO_SOURCE, SOURCES, boardSource, connectedSources, mergeSpaceHire, parentOf, sourceStatus } from '@shared';
+import { AUTO_COMPACT_DEFAULT, CLAUDE_MODEL_MENU, MAIN_SPACE_ID, OFFICE_ID, PAM_NOTE_BUBBLE, RUNNER_CHOICES, USER_ROOM_PREFIX, XP_FIRST_LEVEL, NO_SOURCE, SOURCES, boardSource, connectedSources, mergeSpaceHire, parentOf, sourceStatus } from '@shared';
 import { api } from '../net/client.js';
 
 export interface UiState {
@@ -140,7 +139,7 @@ export interface UiState {
   /** The lesson the Memory tab was asked to show, a new object each time so the same one can be asked for again. */
   memoryFocus: { id: number } | null;
   view: View;
-  /** How the Classic view looks, picked in Settings and kept in this browser. */
+  /** How the Classic view looks, picked from the Classic button's menu and kept in this browser. */
   classicStyle: ClassicStyle;
   /** The office's room: a built-in style, or `user:<id>` for a generated office. */
   room: RoomChoice;
@@ -202,10 +201,11 @@ const CLASSIC_KEY = 'agent-office.classic';
 export const VIEWS = ['office', 'cards', 'classic'] as const;
 export type View = (typeof VIEWS)[number];
 
-/** How the Classic view looks: in the office's own colours, or like a code editor. Shared with the server, which tells the phone. */
-export { CLASSIC_STYLES, type ClassicStyle };
+/** How the Classic view looks: in the office's own colours, or like a code editor, dark or light whatever the Mac is set to. */
+export const CLASSIC_STYLES = ['standard', 'dark', 'light'] as const;
+export type ClassicStyle = (typeof CLASSIC_STYLES)[number];
 
-export const CLASSIC_NAMES: Record<ClassicStyle, string> = { standard: 'Standard', ide: 'IDE' };
+export const CLASSIC_NAMES: Record<ClassicStyle, string> = { standard: 'Standard', dark: 'Dark', light: 'Light' };
 
 /** The built-in rooms, each with a look of its own. */
 export const ROOMS = ['office', 'future', 'garage', 'scranton', 'imperial', 'cyberpunk'] as const;
@@ -358,10 +358,14 @@ export function saveView(view: View, storage?: Pick<Storage, 'setItem'>): void {
   } catch {}
 }
 
-/** The Classic view's saved style; Standard when none, or something unknown, was saved. */
-export function loadClassicStyle(storage?: Pick<Storage, 'getItem'>): ClassicStyle {
+/**
+ * The Classic view's saved style; Standard when none, or something unknown, was saved.
+ * The IDE style it replaced followed the Mac, so it comes back as Dark or Light, as the Mac is set now.
+ */
+export function loadClassicStyle(storage?: Pick<Storage, 'getItem'>, macDark = () => matchMedia('(prefers-color-scheme: dark)').matches): ClassicStyle {
   try {
     const saved = (storage ?? localStorage).getItem(CLASSIC_KEY);
+    if (saved === 'ide') return macDark() ? 'dark' : 'light';
     return CLASSIC_STYLES.find((s) => s === saved) ?? 'standard';
   } catch {
     return 'standard';

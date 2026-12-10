@@ -355,7 +355,7 @@ test.describe('Classic view', () => {
 
   // ASK-297: the width dragged beside Files or Changes lasts while one is open, and the next opens at 60%.
   // ASK-307: they open right of the chat, and Workers on the left keeps its width.
-  for (const style of ['standard', 'ide']) {
+  for (const style of ['standard', 'dark']) {
     test(`opens Files right of the chat, leaving Workers its width, with a grip between them kept until it closes (${style})`, async ({ page }) => {
       // Wide enough that the chat's 40% of the room is over its 400px.
       await page.setViewportSize({ width: 1800, height: 1000 });
@@ -420,7 +420,7 @@ test.describe('Classic view', () => {
   }
 
   // ASK-316: Workers on the left has a grip beside Files too, which takes its room from the chat and is kept apart.
-  for (const style of ['standard', 'ide']) {
+  for (const style of ['standard', 'dark']) {
     test(`resizes Workers beside Files out of the chat, leaving Files put, and keeps it for the next (${style})`, async ({ page }) => {
       await page.setViewportSize({ width: 1800, height: 1000 });
       await open(page, { 'agent-office.view': 'classic', 'agent-office.classic': style });
@@ -541,7 +541,7 @@ test.describe('Classic view', () => {
     await expect(tools).toBeVisible();
   });
 
-  for (const style of ['standard', 'ide']) {
+  for (const style of ['standard', 'dark']) {
     test(`puts the right pane's toggle as high, and as far in from its edge, as the left pane's (${style})`, async ({ page }) => {
       await open(page, { 'agent-office.view': 'classic', 'agent-office.classic': style, 'qa-tools': '1' });
       await chatWith(page, 'Ava');
@@ -656,5 +656,35 @@ test.describe('Classic view', () => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('v');
     await expect(html).toHaveAttribute('data-classic', 'ide');
+  });
+
+  test('picks Standard, Dark or Light from the menu over Classic, and keeps it for the next visit', async ({ page }) => {
+    await open(page, { 'agent-office.view': 'cards' });
+    const html = page.locator('html');
+    const menu = page.getByRole('menu', { name: 'Classic style' });
+    await expect(menu).toBeHidden();
+    await page.getByRole('radio', { name: 'Classic' }).hover();
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole('menuitemradio', { name: 'Standard' })).toHaveAttribute('aria-checked', 'true');
+
+    await menu.getByRole('menuitemradio', { name: 'Light' }).click();
+    await expect(page.locator('#app')).toHaveAttribute('data-view', 'classic');
+    await expect(html).toHaveAttribute('data-classic', 'ide');
+    await expect(html).toHaveAttribute('data-theme', 'light');
+    const panel = () => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--panel').trim());
+    expect(await panel()).toBe('#ffffff');
+
+    await page.getByRole('radio', { name: 'Classic' }).hover();
+    await menu.getByRole('menuitemradio', { name: 'Dark' }).click();
+    await expect(html).toHaveAttribute('data-theme', 'dark');
+    expect(await panel()).toBe('#1e1e1e');
+    await page.reload();
+    await expect(html).toHaveAttribute('data-theme', 'dark');
+    await page.getByRole('radio', { name: 'Classic' }).hover();
+    await expect(menu.getByRole('menuitemradio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true');
+
+    await menu.getByRole('menuitemradio', { name: 'Standard' }).click();
+    await expect(html).not.toHaveAttribute('data-classic', 'ide');
+    await expect(html).not.toHaveAttribute('data-theme', /./);
   });
 });

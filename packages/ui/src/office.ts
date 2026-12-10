@@ -1,5 +1,5 @@
 import { api, connect } from './net/client.js';
-import { Store, loadClassicStyle, loadRoom, loadView, userOfficeId, type ClassicStyle } from './state/store.js';
+import { Store, loadClassicStyle, loadRoom, loadView, userOfficeId } from './state/store.js';
 import { sendLatest } from './net/latest.js';
 import { markColour, pageColour } from './state/colour.js';
 import { mountOffice } from './scene/office.js';
@@ -26,7 +26,7 @@ import { CLOSES, mountPanelStack, topPanel } from './ui/panel-stack.js';
 import { mountHome } from './ui/home.js';
 import { mountOnboarding } from './ui/onboarding.js';
 import { requireSignIn, sendRemoteSession, getInboxMessages, getInboxUnreadCount, markMessageRead, deleteInboxMessage, getSharePreview, downloadShare, blockSender } from './ui/auth.js';
-import { connectedSources, sourceStatus, ticketBucket, type SharePackageData, type Persona, type TrackingChoice } from '@shared';
+import { connectedSources, sourceStatus, ticketBucket, type SharePackageData, type Persona, type TrackingChoice, type ClassicStyle as PhoneStyle } from '@shared';
 import { mountQuitConfirm } from './ui/quit.js';
 import { noteProgress, recordTracking, reportErrorShown, startTracking, watchUiCrashes, type LaunchSnapshot } from './ui/tracking.js';
 import { mountMessages } from './ui/messages.js';
@@ -78,7 +78,7 @@ startup.set(48, 'Building the office…');
 
 const store = new Store();
 // Black and white comes with the Manga room, and leaves with it, the moment another is picked.
-// The Classic view's IDE style brings its own colours while it is on screen.
+// The Classic view's Dark and Light styles bring their own colours while it is on screen.
 let colour = pageColour(store.state);
 store.subscribe((state) => {
   if (pageColour(state) === colour) return;
@@ -179,10 +179,10 @@ mountRemoteApproval(store);
 mountPhoneDot(store);
 mountSteppingAway(store);
 store.onRemoteToken(() => void sendRemoteSession().catch(() => {}));
-// The phone draws itself in the Classic style picked here: told on each connect, as the server may have restarted,
-// and on each change, one request at a time so the server always ends on the newest.
-const phoneStyle = sendLatest((style: ClassicStyle) => api.remoteStyle(style));
-store.subscribe(({ connected, classicStyle }) => (connected ? phoneStyle.tell(classicStyle) : phoneStyle.forget()));
+// The phone draws itself in the Classic style picked here, Dark and Light both as the editor: told on each connect,
+// as the server may have restarted, and on each change, one request at a time so the server always ends on the newest.
+const phoneStyle = sendLatest((style: PhoneStyle) => api.remoteStyle(style));
+store.subscribe(({ connected, classicStyle }) => (connected ? phoneStyle.tell(classicStyle === 'standard' ? 'standard' : 'ide') : phoneStyle.forget()));
 startup.set(78, 'Connecting to the office server…');
 
 // Esc closes the top panel: a worker's diff, preview or terminal, then the worker, then the hire panel, then Home.

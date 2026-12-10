@@ -451,12 +451,21 @@ describe('view mode', () => {
 describe('Classic style', () => {
   it('comes back as it was saved, apart from the view', () => {
     const storage = memory();
-    saveClassicStyle('ide', storage);
+    saveClassicStyle('dark', storage);
     saveView('cards', storage);
-    assert.equal(loadClassicStyle(storage), 'ide');
+    assert.equal(loadClassicStyle(storage), 'dark');
     assert.equal(loadView(storage), 'cards');
+    saveClassicStyle('light', storage);
+    assert.equal(loadClassicStyle(storage), 'light');
     saveClassicStyle('standard', storage);
     assert.equal(loadClassicStyle(storage), 'standard');
+  });
+
+  it('comes back as Dark or Light, as the Mac is set now, where the old IDE style was saved', () => {
+    const storage = memory();
+    storage.setItem('agent-office.classic', 'ide');
+    assert.equal(loadClassicStyle(storage, () => true), 'dark');
+    assert.equal(loadClassicStyle(storage, () => false), 'light');
   });
 
   it('is Standard when nothing, or something unknown, was saved', () => {

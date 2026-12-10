@@ -333,6 +333,23 @@ body {
   .viewbar { right: 68px; }
 }
 .views, .turn { display: flex; gap: 6px; }
+.views .classic-pick { position: relative; display: flex; }
+/* Classic's looks, above it while it is hovered or focused; the strip under them bridges the gap so the pointer can reach them. */
+.classic-looks {
+  position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 20;
+  display: none; flex-direction: column; min-width: 120px; padding: 4px;
+  background: var(--panel); border: 2px solid var(--ink); border-radius: 12px; box-shadow: 0 4px 0 var(--drop);
+}
+.classic-looks::after { content: ''; position: absolute; left: 0; right: 0; top: 100%; height: 10px; }
+.classic-pick:is(:hover, :focus-within) .classic-looks { display: flex; }
+.classic-look {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; text-align: left;
+  background: transparent; border: 0; border-radius: 8px; color: var(--ink); font: 600 14px var(--display); cursor: pointer;
+}
+/* The look in use has a dot before it. */
+.classic-look::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; visibility: hidden; }
+.classic-look[aria-checked='true']::before { visibility: visible; }
+.classic-look:hover, .classic-look:focus-visible { background: var(--hover); }
 .turn .btn { width: 40px; padding: 0; }
 .turn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
 #app:is([data-view='cards'], [data-view='classic']) :is(#stage, #bubbles, .zoom, .turn) { display: none; }
@@ -4705,6 +4722,9 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] #app .music-toggle { right: 0; }
 :root[data-classic='ide'] #app .viewbar { right: 38px; bottom: 0; gap: 0; }
 :root[data-classic='ide'] #app .views { gap: 0; }
+:root[data-classic='ide'] #app .classic-looks { bottom: calc(100% + 4px); padding: 4px; border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 2px 8px var(--ide-shadow); }
+:root[data-classic='ide'] #app .classic-look { padding: 4px 8px; border-radius: 2px; font: 400 13px var(--body); }
+:root[data-classic='ide'] #app .classic-look:hover { background: var(--ide-select); }
 :root[data-classic='ide'] #app :is(.phone-btn svg, .update-badge svg, .music-toggle .btn-icon) { width: 16px; height: 16px; }
 :root[data-classic='ide'] #app .phone-btn:has(.phone-dot.off) svg { color: inherit; opacity: 0.7; }
 :root[data-classic='ide'] #app .phone-dot { top: 5px; right: 8px; width: 6px; height: 6px; border: 0; }

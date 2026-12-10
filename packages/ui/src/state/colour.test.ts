@@ -45,14 +45,14 @@ describe('the Manga office style', () => {
   });
 });
 
-describe('the Classic view’s IDE style', () => {
-  it('draws the app in its own colours while the Classic view shows it, Manga’s room too', () => {
-    assert.equal(pageColour({ room: 'office', view: 'classic', classicStyle: 'ide' }), 'ide');
-    assert.equal(pageColour({ room: 'mono', view: 'classic', classicStyle: 'ide' }), 'ide');
+describe('the Classic view’s Dark and Light styles', () => {
+  it('draw the app in the editor’s colours while the Classic view shows them, Manga’s room too', () => {
+    assert.equal(pageColour({ room: 'office', view: 'classic', classicStyle: 'dark' }), 'ide-dark');
+    assert.equal(pageColour({ room: 'mono', view: 'classic', classicStyle: 'light' }), 'ide-light');
   });
 
-  it('gives the room its colour back in the other views, and in the Standard style', () => {
-    for (const view of ['office', 'cards'] as const) assert.equal(pageColour({ room: 'mono', view, classicStyle: 'ide' }), 'mono', view);
+  it('give the room its colour back in the other views, and in the Standard style', () => {
+    for (const view of ['office', 'cards'] as const) assert.equal(pageColour({ room: 'mono', view, classicStyle: 'dark' }), 'mono', view);
     assert.equal(pageColour({ room: 'mono', view: 'classic', classicStyle: 'standard' }), 'mono');
     assert.equal(pageColour({ room: 'garage', view: 'classic', classicStyle: 'standard' }), 'full');
   });
@@ -76,28 +76,39 @@ describe('marking the page', () => {
     assert.equal(attrs.has('data-colour'), false);
   });
 
-  it('puts data-classic on it for the IDE style in Manga’s place, and gives Manga it back after', () => {
+  it('puts data-classic and a forced theme on it for Dark and Light in Manga’s place, and gives Manga it back after', () => {
     const { attrs, root } = page();
     markColour('mono', root);
-    markColour('ide', root);
-    assert.deepEqual([...attrs], [['data-classic', 'ide']]);
+    markColour('ide-dark', root);
+    assert.deepEqual([...attrs], [['data-classic', 'ide'], ['data-theme', 'dark']]);
+    markColour('ide-light', root);
+    assert.deepEqual([...attrs], [['data-classic', 'ide'], ['data-theme', 'light']]);
     markColour('mono', root);
     assert.deepEqual([...attrs], [['data-colour', 'mono']]);
     markColour('full', root);
     assert.deepEqual([...attrs], []);
   });
 
-  it('happens in index.html before the first paint for the IDE style too, from the view and style kept', () => {
-    // Where saveView and saveClassicStyle keep Classic in the IDE style, which is what the page has to read.
-    const kept: Array<[string, string]> = [];
-    const storage = { setItem: (k: string, v: string) => void kept.push([k, v]) };
-    saveView('classic', storage);
-    saveClassicStyle('ide', storage);
+  it('happens in index.html before the first paint for Dark and Light too, from the view and style kept', () => {
+    // The head's script, run against what saveView and saveClassicStyle keep, marks the page as markColour would.
     const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
     const head = html.slice(0, html.indexOf('</head>'));
     const script = /<script>([^<]*)<\/script>/.exec(head)?.[1] ?? '';
-    for (const [key, value] of kept) assert.ok(script.includes(`localStorage.getItem('${key}') === '${value}'`), `the head's script reads ${key}`);
-    assert.ok(script.includes("dataset.classic = 'ide'"), 'and marks the page');
+    const marked = (style: string): Record<string, string> => {
+      const items = new Map<string, string>();
+      const storage = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v) };
+      saveView('classic', storage);
+      if (style === 'ide') storage.setItem('agent-office.classic', 'ide');
+      else saveClassicStyle(style as 'standard' | 'dark' | 'light', storage);
+      const dataset: Record<string, string> = {};
+      new Function('localStorage', 'document', script)(storage, { documentElement: { dataset } });
+      return dataset;
+    };
+    assert.deepEqual(marked('dark'), { classic: 'ide', theme: 'dark' });
+    assert.deepEqual(marked('light'), { classic: 'ide', theme: 'light' });
+    // The old IDE style follows the Mac, as loadClassicStyle reads it from the Mac.
+    assert.deepEqual(marked('ide'), { classic: 'ide' });
+    assert.deepEqual(marked('standard'), {});
   });
 
   it('happens in index.html before the first paint too, from the room kept', () => {
