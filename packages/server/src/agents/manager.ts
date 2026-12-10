@@ -9340,12 +9340,17 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         }
       }
       // Claude Code's list is the office's own; its session only names them and says what Default comes to, and missing that is no failure.
-      // Cursor that cannot say its models keeps Claude Code's list, as before it was asked.
+      // Cursor that cannot say its models keeps Claude Code's list, as before it was asked, unless it failed because it is not signed in: `agent --version` works without a login.
+      let cursorSignedOut = false;
       const modelMenu =
         !withMenu ? CLAUDE_MODEL_MENU :
         mode === 'claude' ? await this.askModelMenu(mode).then((own) => namedModels(CLAUDE_MODEL_MENU, own), () => CLAUDE_MODEL_MENU) :
-        mode === 'acp' ? await this.askModelMenu(mode).then((own) => (own.models.length ? own : CLAUDE_MODEL_MENU), () => CLAUDE_MODEL_MENU) :
+        mode === 'acp' ? await this.askModelMenu(mode).then((own) => (own.models.length ? own : CLAUDE_MODEL_MENU), (err: Error) => {
+          cursorSignedOut = classifyRunnerError(mode, err.message).type === 'auth';
+          return CLAUDE_MODEL_MENU;
+        }) :
         await this.askModelMenu(mode);
+      if (cursorSignedOut) return { ok: false, version, error: signInHint(mode), modelMenu: CLAUDE_MODEL_MENU };
       return { ok: true, version, error: null, modelMenu, hasMenu: withMenu };
     } catch (err) {
       return { ok: false, version: null, error: explainRunnerError(mode, (err as Error).message), modelMenu: CLAUDE_MODEL_MENU };

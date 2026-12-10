@@ -6865,7 +6865,7 @@ describe('the office’s model menu for Claude Code', () => {
 });
 
 describe("Cursor's model menu", () => {
-  // A Cursor CLI that says its version and, in a session, its models; FAKE_CURSOR=fail refuses the session.
+  // A Cursor CLI that says its version and, in a session, its models; FAKE_CURSOR=fail refuses the session, =auth refuses it as signed out.
   const FAKE_CURSOR = `#!/usr/bin/env node
 if (process.argv.includes('--version')) { console.log('2026.10.01-fake'); process.exit(0); }
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
@@ -6877,7 +6877,8 @@ process.stdin.on('data', (d) => {
     const msg = JSON.parse(buf.slice(0, i));
     buf = buf.slice(i + 1);
     if (msg.method === 'initialize') send({ id: msg.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: {} } } });
-    else if (msg.method === 'session/new' && process.env.FAKE_CURSOR === 'fail') send({ id: msg.id, error: { code: -32000, message: 'Not signed in' } });
+    else if (msg.method === 'session/new' && process.env.FAKE_CURSOR === 'fail') send({ id: msg.id, error: { code: -32000, message: 'Internal error' } });
+    else if (msg.method === 'session/new' && process.env.FAKE_CURSOR === 'auth') send({ id: msg.id, error: { code: -32000, message: 'Authentication required' } });
     else if (msg.method === 'session/new') send({ id: msg.id, result: { sessionId: 's', configOptions: [{ id: 'model', category: 'model', currentValue: 'grok-4.7[fast=true]', options: [
       { value: 'grok-4.7[fast=true]', name: 'Grok 4.7' },
       { value: 'claude-opus-5-5[context=300k]', name: 'Claude Opus 5.5' },
@@ -6888,12 +6889,12 @@ process.stdin.on('data', (d) => {
 });
 `;
 
-  async function check(fail: boolean) {
+  async function check(fail?: 'fail' | 'auth') {
     const bin = mkdtempSync(join(tmpdir(), 'agent-office-fake-cursor-'));
     writeFileSync(join(bin, 'agent'), FAKE_CURSOR, { mode: 0o755 });
     const env = { PATH: process.env.PATH, FAKE_CURSOR: process.env.FAKE_CURSOR };
     process.env.PATH = `${bin}:${process.env.PATH}`;
-    if (fail) process.env.FAKE_CURSOR = 'fail';
+    if (fail) process.env.FAKE_CURSOR = fail;
     const { manager } = office();
     manager['cfg'].agents.enabledRunners = ['claude', 'acp'];
     try {
@@ -6908,7 +6909,7 @@ process.stdin.on('data', (d) => {
   }
 
   it('is the models Cursor says, in its order, once it is on', async () => {
-    const { manager, result, menu } = await check(false);
+    const { manager, result, menu } = await check();
     assert.equal(result.ok, true);
     assert.deepEqual(result.modelMenu.models.map((m) => m.value), ['grok-4.7[fast=true]', 'claude-opus-5-5[context=300k]', 'gpt-5.6-sol']);
     assert.deepEqual(result.modelMenu.startedOn, { model: 'grok-4.7[fast=true]' });
@@ -6918,9 +6919,16 @@ process.stdin.on('data', (d) => {
   });
 
   it("is Claude Code's when Cursor cannot open a session", async () => {
-    const { result } = await check(true);
+    const { result } = await check('fail');
     assert.equal(result.ok, true);
     assert.equal(result.modelMenu, CLAUDE_MODEL_MENU);
+  });
+
+  it('is not ready, with the sign-in message, when Cursor asks to be signed in', async () => {
+    const { result } = await check('auth');
+    assert.equal(result.ok, false);
+    assert.equal(result.version, '2026.10.01-fake');
+    assert.equal(result.error, 'Cursor is not logged in. Run `agent login` and sign in.');
   });
 
   it("takes Cursor's model names, with their settings in brackets", () => {
