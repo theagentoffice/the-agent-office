@@ -20,7 +20,7 @@ import {
   capability,
 } from '@shared';
 import { api } from '../net/client.js';
-import { CLASSIC_NAMES, CLASSIC_STYLES, ROOM_NAMES, ROOM_PICKS, baseRoom, type Store } from '../state/store.js';
+import { ROOM_NAMES, ROOM_PICKS, baseRoom, type Store } from '../state/store.js';
 import { roomPreview } from '../scene/preview.js';
 import { RENDER_NAMES, RENDER_STYLES, pickRenderStyle, pickedRenderStyle } from '../scene/shading.js';
 import { RENDER } from '../scene/skin.js';
@@ -761,7 +761,7 @@ function officeStyleSection(store: Store): HTMLElement {
   const head = el('div', 'row');
   head.appendChild(el('b', null, 'Office style'));
   card.appendChild(head);
-  card.appendChild(el('span', 'm', 'How the office looks. Cards and Classic, at the bottom of the screen, show workers without a room.'));
+  card.appendChild(el('span', 'm', 'How the office looks. Cards and Classic, at the bottom of the screen, show workers without a room. Hover Classic to pick its look.'));
 
   const artStyle = subSetting(
     'Art style',
@@ -775,20 +775,6 @@ function officeStyleSection(store: Store): HTMLElement {
   );
   artStyle.classList.add('stacked');
   card.appendChild(artStyle);
-
-  // Picked, it shows: as a room picked takes the office to the room, a style takes it to Classic.
-  const classicStyle = subSetting(
-    'Classic style',
-    'How the Classic view looks: Standard, in the office\'s own colours, or IDE, like a code editor. Saved in this browser only.',
-    [localTabs(
-      'Classic style',
-      CLASSIC_STYLES.map((style) => ({ value: style, label: CLASSIC_NAMES[style] })),
-      store.state.classicStyle,
-      (style) => store.patch({ classicStyle: style, view: 'classic' }),
-    )],
-  );
-  classicStyle.classList.add('stacked');
-  card.appendChild(classicStyle);
 
   const grid = el('div', 'room-picks');
   grid.setAttribute('role', 'radiogroup');

@@ -8,12 +8,15 @@
          does not control, and the video's copy of this page finds its own. -->
     <link rel="icon" href="logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/src/styles.css" />
-    <!-- The Manga room's black and white, and the Classic view's IDE colours
+    <!-- The Manga room's black and white, and the Classic view's Dark and Light colours
          (state/colour.ts), marked here before the first paint. main.ts only runs
          after that paint, which would show the startup card in the wrong colours. -->
     <script>
       try {
-        if (localStorage.getItem('agent-office.view') === 'classic' && localStorage.getItem('agent-office.classic') === 'ide') document.documentElement.dataset.classic = 'ide';
+        var classic = localStorage.getItem('agent-office.view') === 'classic' && localStorage.getItem('agent-office.classic');
+        if (classic === 'dark' || classic === 'light') document.documentElement.dataset.theme = classic;
+        // The old IDE style followed the Mac, as the page does with no theme marked.
+        if (classic === 'dark' || classic === 'light' || classic === 'ide') document.documentElement.dataset.classic = 'ide';
         else if (localStorage.getItem('agent-office.room') === 'mono') document.documentElement.dataset.colour = 'mono';
       } catch {}
     </script>
