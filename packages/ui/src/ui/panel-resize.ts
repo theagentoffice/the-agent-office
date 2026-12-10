@@ -1,7 +1,7 @@
 /**
  * Drag a panel's inner edge to make it wider. Today's width is the floor and
  * twice that is the ceiling; the last width sticks across reloads, but for the
- * chat beside a diff, the files or a preview, which keeps it until they all close. The chat
+ * chat beside a diff, the files or a preview, which keeps it until the next launch. The chat
  * panel is pinned on the right, so its grip is on its left edge; the Ideas
  * panel is pinned on the left, with its grip on the right. Docked beside the
  * Classic view's list, the chat fills the room there until it is dragged, and
