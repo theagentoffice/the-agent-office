@@ -132,7 +132,7 @@ describe('the chat beside a diff or a preview in the Classic view', () => {
     assert.equal(loadWidth(memoryStore({ classicSplitWidth: '100' }), CLASSIC_SPLIT_SIZE), 400);
   });
 
-  it('leaves its CSS the 40% split until it is dragged, and goes back to it on a double-click', () => {
+  it('leaves its CSS the even split until it is dragged, and goes back to it on a double-click', () => {
     assert.equal(CLASSIC_SPLIT_SIZE.cssSized, true);
     assert.equal(keptWidth(memoryStore(), CLASSIC_SPLIT_SIZE), null);
     assert.equal(widthToKeep(CLASSIC_SPLIT_SIZE, null, 724), null);

@@ -46,10 +46,10 @@ describe('the Classic view page', () => {
     assert.ok(css.includes(room), 'the chat leaves a panel 200px at least');
   });
 
-  it('opens a diff or a preview right of the chat, with 60% of the room beside the left panels, or what the grip leaves it', () => {
+  it('opens a diff or a preview right of the chat, with half the room beside the left panels, or what the grip leaves it', () => {
     const open = "#app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))";
     assert.ok(css.includes(`${open} #agentPanel {\n    left: var(--side-left); right: auto;`), 'the chat beside the left panels');
-    assert.match(css, /--split-chat: clamp\(400px, var\(--classic-split, var\(--split-room\) \* 0\.4\), var\(--split-room\) - 400px\);/, '40% for the chat, each 400px at least');
+    assert.match(css, /--split-chat: clamp\(400px, var\(--classic-split, var\(--split-room\) \* 0\.5\), var\(--split-room\) - 400px\);/, 'half for the chat, each 400px at least');
     assert.match(css, /^ {2}#app\[data-view='classic'\] :is\(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel\) \{\s*left: calc\(var\(--side-left\) \+ var\(--split-chat\) \+ 12px - var\(--split-cover\)\); right: 12px !important;/m, 'the diff on the right');
     assert.ok(css.includes(`${open} #agentResize { left: auto; right: 0; }`), 'the grip between the chat and the diff');
     assert.equal(CLASSIC_SPLIT_SIZE.prop, '--classic-split', 'the property the grip sets beside them');

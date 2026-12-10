@@ -5,7 +5,7 @@
  * panel is pinned on the right, so its grip is on its left edge; the Ideas
  * panel is pinned on the left, with its grip on the right. Docked beside the
  * Classic view's list, the chat fills the room there until it is dragged, and
- * with a diff or a preview open on its right there it takes 40% of the room
+ * with a diff or a preview open on its right there it takes half the room
  * beside the left panels, its grip on its right edge. The panels on that view's
  * left, Hire, Workers, Messages and the ideas, share one width, and another
  * beside a diff, the files or a preview, which they take from the chat.
@@ -49,11 +49,11 @@ export const CLASSIC_CHAT_SIZE: PanelSize = {
   key: 'classicChatWidth', min: MIN_WIDTH, max: Number.POSITIVE_INFINITY, edge: 'left', prop: '--classic-width', cssSized: true, fills: true,
 };
 /**
- * The same chat with a diff, the files or a preview on its right, which take 60% of the
+ * The same chat with a diff, the files or a preview on its right, which take half the
  * room until it is dragged. It is pinned on its left, beside the left panels, so its grip
  * is on its right edge. Set on #app, where the panel on its right reads it too. Kept apart,
- * so the chat goes back to its own width when they close, and the dragged width lasts
- * only while one of them is open (see resetSplitWidth).
+ * so the chat goes back to its own width when they close, and the dragged width is there
+ * again when the right pane opens, until the next launch (see resetSplitWidth).
  */
 export const CLASSIC_SPLIT_SIZE: PanelSize = {
   key: 'classicSplitWidth', min: 400, max: Number.POSITIVE_INFINITY, edge: 'right', prop: '--classic-split', cssSized: true, shared: true,
@@ -136,7 +136,7 @@ export function forgetWidth(store: Pick<Storage, 'removeItem'> | undefined = glo
   }
 }
 
-/** Drops the chat's dragged width beside a diff, the files or a preview, from `app` and from the store, so the next one opens at 60% again. */
+/** Drops the chat's dragged width beside a diff, the files or a preview, from `app` and from the store, so the next one opens at half. */
 export function resetSplitWidth(app: HTMLElement, store: Pick<Storage, 'removeItem'> | undefined = globalThis.localStorage): void {
   app.style.removeProperty(CLASSIC_SPLIT_SIZE.prop ?? '--panel-width');
   forgetWidth(store, CLASSIC_SPLIT_SIZE);
