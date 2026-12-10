@@ -1,7 +1,7 @@
 import type { Store } from '../state/store.js';
 import { splitOpen } from './classic.js';
 import { $, BUTTON_ICONS, el, iconSvg } from './dom.js';
-import { CLASSIC_SIDE_SPLIT_SIZE } from './panel-resize.js';
+import { CLASSIC_SIDE_SPLIT_SIZE, CLASSIC_SPLIT_SIZE, resetSplitWidth, saveWidth, setWidth } from './panel-resize.js';
 
 /** Set once the person hides the right pane themselves, so it stays hidden until the next launch. */
 const HIDDEN_KEY = 'agent-office.toolsHidden';
@@ -151,6 +151,7 @@ export function mountToolsPane(store: Store): void {
     const pane = [panel, ...TOOL_PANELS.map((id) => $(id))].find((p) => !p.hidden);
     if (store.state.view !== 'classic' || e.button !== 0 || !pane || !wide.matches) return;
     const box = pane.getBoundingClientRect();
+    const before = parseFloat(app.style.getPropertyValue(CLASSIC_SPLIT_SIZE.prop!));
     const paneWidth = (ev: PointerEvent) => box.right - (box.left + ev.clientX - e.clientX);
     const put = (gone: boolean) => pane.style.setProperty('visibility', gone ? 'hidden' : '');
     const move = (ev: PointerEvent) => put(paneWidth(ev) < TOOLS_MIN);
@@ -161,6 +162,11 @@ export function mountToolsPane(store: Store): void {
       const gone = ev.type === 'pointerup' && paneWidth(ev) < TOOLS_MIN;
       put(false);
       if (!gone) return;
+      // The chat's grip kept where it was let go, across the pane, so the toggle opens it at the width it had before this drag instead.
+      if (Number.isFinite(before)) {
+        setWidth(app, CLASSIC_SPLIT_SIZE, before);
+        saveWidth(before, globalThis.localStorage, CLASSIC_SPLIT_SIZE);
+      } else resetSplitWidth(app);
       hidden(true);
       closeTools();
       draw();

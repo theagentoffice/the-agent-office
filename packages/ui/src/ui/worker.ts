@@ -208,18 +208,12 @@ export function mountWorkerPanel(store: Store): void {
   const nextWorkerBtn = $<HTMLButtonElement>('nextWorker');
 
   // The chat has a width over the room, another docked beside the Classic view's list, and a third there beside a diff or a preview.
-  // The width dragged beside a diff, the files or a preview lasts while one is open, so one kept by an earlier version is dropped here.
+  // The width dragged beside a diff, the files or a preview lasts until the next launch, so one kept by an earlier one is dropped here.
   resetSplitWidth($('app'));
   mountPanelResize(panel, $<HTMLElement>('agentResize'), [CHAT_SIZE, CLASSIC_CHAT_SIZE, CLASSIC_SPLIT_SIZE], () => {
     if (store.state.view !== 'classic') return CHAT_SIZE;
     return splitOpen() ? CLASSIC_SPLIT_SIZE : CLASSIC_CHAT_SIZE;
   });
-  // The right pane's tiles keep the width too, so it lasts from one tool to the next.
-  const beside = [$('diffPanel'), $('previewPanel'), $('terminalPanel'), $('toolsPanel')];
-  const closedBeside = new MutationObserver(() => {
-    if (beside.every((p) => p.hidden)) resetSplitWidth($('app'));
-  });
-  for (const p of beside) closedBeside.observe(p, { attributes: true, attributeFilter: ['hidden'] });
   moveTo = moveMenu(store);
   fireBtn.before(moveTo.node);
 
