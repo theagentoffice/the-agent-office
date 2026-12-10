@@ -4534,7 +4534,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       name: 'recall',
       description: isPam
         ? 'Search the office memory for lessons workers saved, for example when the user asks about past work. Leave out repo to search every repo, or pass "*" for only the lessons about all repos.'
-        : 'Search the office memory for lessons about this repo. Use before touching unfamiliar or fragile code, when a command or tool fails, and always before asking the user how to do something or saying you\'re blocked.',
+        : 'Search the office memory for lessons about this repo. Use before touching unfamiliar or fragile code, or when you hit an unexpected error, and always before asking the user how to do something or saying you\'re blocked.',
       inputSchema: {
         type: 'object' as const,
         properties: {
@@ -9767,7 +9767,7 @@ export const MESSAGE_LINKS = [
 export const OFFICE_MEMORY = [
   '## Office memory',
   '',
-  "The office keeps lessons about this repo from earlier workers. Call `recall` before you touch unfamiliar or fragile code, when a command or tool fails, and always before you ask the user how to do something or tell them you're blocked. Earlier workers may have already saved the answer. Call `remember` when you find a repo convention or gotcha, or when the user corrects you on something that applies beyond this ticket. When the office sends you review comments on your PR, save any that state a rule for the repo with the comment's link as `thread_url`. Don't save facts that only matter to this ticket.",
+  "The office keeps lessons about this repo from earlier workers. Call `recall` before you touch unfamiliar or fragile code, or when you hit an unexpected error, and always before you ask the user how to do something or tell them you're blocked. Earlier workers may have already saved the answer. Call `remember` when you find a repo convention or gotcha, or when the user corrects you on something that applies beyond this ticket. When the office sends you review comments on your PR, save any that state a rule for the repo with the comment's link as `thread_url`. Don't save facts that only matter to this ticket.",
 ].join('\n');
 
 /** Pam's office memory section: she sits in no repo, so she searches them all and names one to save to. */
