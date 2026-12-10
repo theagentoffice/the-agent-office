@@ -513,7 +513,7 @@ body {
   /*
    * A diff or a preview opens on the right, and the chat moves left of it, beside
    * the panel open on the left, which keeps the width it had (--side-width, from
-   * ui/classic.ts). The chat takes 40% of the room right of that panel and the diff
+   * ui/classic.ts). The chat takes half the room right of that panel and the diff
    * the rest, each 400px at least; the chat's grip, on its right edge now, sets
    * --classic-split (ui/panel-resize.ts), apart from its own width, which it has
    * back when they close. With no room for both, the diff covers the chat instead.
@@ -527,7 +527,7 @@ body {
   #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) {
     /* Less the 12px between the chat and the diff, and the 12px right of it. */
     --split-room: calc(100% - var(--side-left) - 24px);
-    --split-chat: clamp(400px, var(--classic-split, var(--split-room) * 0.4), var(--split-room) - 400px);
+    --split-chat: clamp(400px, var(--classic-split, var(--split-room) * 0.5), var(--split-room) - 400px);
     /* Nothing while the room holds both at 400px, and else the chat's width, so the diff covers it. */
     --split-cover: max(0px, min(var(--split-chat) + 12px, (800px - var(--split-room)) * 1000));
   }

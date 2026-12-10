@@ -97,7 +97,7 @@ describe("a file a worker names, over HTTP", () => {
     await app.close();
   });
 
-  it("downloads a file from the worker's folder under its own name, and nothing outside it", async () => {
+  it("downloads a file the worker names under its own name, in its folder or out of it", async () => {
     const { app, hire, get } = await office();
     const dir = folder();
     hire('pam', dir);
@@ -108,33 +108,35 @@ describe("a file a worker names, over HTTP", () => {
     assert.deepEqual(ok.rawPayload, Buffer.from([0x25, 0x50, 0x44, 0x46, 0x00]));
     assert.equal((await get(`/api/agents/pam/file/download?path=${encodeURIComponent(join(dir, 'src', 'a.ts'))}`)).body, 'export const a = 1;\n');
     assert.equal((await get('/api/agents/pam/file/download')).statusCode, 400);
-    assert.equal((await get('/api/agents/pam/file/download?path=..%2F..%2Fsecret.txt')).statusCode, 400);
-    assert.equal((await get('/api/agents/pam/file/download?path=%2Fetc%2Fhosts')).statusCode, 400);
     assert.equal((await get('/api/agents/pam/file/download?path=gone.pdf')).statusCode, 404);
     assert.equal((await get('/api/agents/pam/file/download?path=src')).statusCode, 404);
-    // A link in the folder is followed: to a file in it, fine; out of it, turned down.
-    writeFileSync(join(home, 'secret.txt'), 'secret');
-    symlinkSync(join(home, 'secret.txt'), join(dir, 'secret-link'));
+    // A full path out of the folder, as a worker writes in chat, is found too, and so is a link in the folder.
+    writeFileSync(join(home, 'report.txt'), 'report');
+    const out = await get(`/api/agents/pam/file/download?path=${encodeURIComponent(join(home, 'report.txt'))}`);
+    assert.equal(out.statusCode, 200);
+    assert.equal(out.headers['content-disposition'], "attachment; filename*=UTF-8''report.txt");
+    assert.equal(out.body, 'report');
+    assert.equal((await get('/api/agents/pam/file/download?path=~%2Freport.txt')).body, 'report');
+    assert.equal((await get('/api/agents/pam/file/download?path=..%2Freport.txt')).body, 'report');
     symlinkSync(join(dir, 'src', 'a.ts'), join(dir, 'a-link.ts'));
-    const out = await get('/api/agents/pam/file/download?path=secret-link');
-    assert.equal(out.statusCode, 400);
-    assert.notEqual(out.body, 'secret');
     assert.equal((await get('/api/agents/pam/file/download?path=a-link.ts')).body, 'export const a = 1;\n');
     assert.equal((await get('/api/agents/nobody/file/download?path=doc.pdf')).statusCode, 404);
     await app.close();
   });
 
-  it("shows a file from the worker's folder, or a chat upload, in Finder, and nothing outside them", async () => {
+  it('shows a file the worker names, or a chat upload, in Finder', async () => {
     const { app, hire, reveal, revealed } = await office();
     const dir = folder();
     hire('pam', dir);
 
     assert.equal((await reveal('/api/agents/pam/file/reveal', { path: 'src/a.ts' })).statusCode, 200);
     assert.equal((await reveal('/api/agents/pam/file/reveal')).statusCode, 400);
-    assert.equal((await reveal('/api/agents/pam/file/reveal', { path: '../../secret.txt' })).statusCode, 400);
+    assert.equal((await reveal('/api/agents/pam/file/reveal', { path: '' })).statusCode, 400);
+    assert.equal((await reveal('/api/agents/pam/file/reveal', { path: 42 })).statusCode, 400);
     assert.equal((await reveal('/api/agents/pam/file/reveal', { path: 'gone.ts' })).statusCode, 404);
-    symlinkSync(join(process.env.AGENT_OFFICE_HOME!, 'config.json'), join(dir, 'config-link'));
-    assert.equal((await reveal('/api/agents/pam/file/reveal', { path: 'config-link' })).statusCode, 400);
+    assert.equal((await reveal('/api/agents/pam/file/reveal', { path: 'src' })).statusCode, 404);
+    const config = join(process.env.AGENT_OFFICE_HOME!, 'config.json');
+    assert.equal((await reveal('/api/agents/pam/file/reveal', { path: config })).statusCode, 200);
     assert.equal((await reveal('/api/agents/nobody/file/reveal', { path: 'src/a.ts' })).statusCode, 404);
 
     const uploads = uploadsDir('pam');
@@ -143,7 +145,7 @@ describe("a file a worker names, over HTTP", () => {
     assert.equal((await reveal('/api/agents/pam/uploads/shot.png/reveal')).statusCode, 200);
     assert.equal((await reveal('/api/agents/pam/uploads/gone.png/reveal')).statusCode, 404);
     assert.equal((await reveal('/api/agents/pam/uploads/..%2Fshot.png/reveal')).statusCode, 404);
-    assert.deepEqual(revealed, [join(realpathSync(dir), 'src', 'a.ts'), join(uploads, 'shot.png')]);
+    assert.deepEqual(revealed, [join(realpathSync(dir), 'src', 'a.ts'), realpathSync(config), join(uploads, 'shot.png')]);
     await app.close();
   });
 });

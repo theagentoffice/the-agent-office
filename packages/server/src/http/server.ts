@@ -13,7 +13,7 @@ import type { RepoGitHub } from '../git/repo-github.js';
 import { chooseFolder } from '../git/choose-folder.js';
 import { githubRepoOf, listWorktrees } from '../git/worktree.js';
 import { EMPTY_DIFF, worktreeDiff, worktreeDiffCount } from '../git/diff.js';
-import { fileInFolder, listWorkerFiles, openWithDefaultApp, readWorkerFile, revealInFolder } from './worker-file.js';
+import { listWorkerFiles, openWithDefaultApp, readWorkerFile, revealInFolder, workerFileOnDisk } from './worker-file.js';
 import { Previews, webAddress } from '../preview.js';
 import { PrCopies } from '../preview-pr.js';
 import { asConsoleLine, asPreviewCall } from '../preview-calls.js';
@@ -1526,7 +1526,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     const worker = repos.getAgent(req.params.id);
     if (!worker) return reply.code(404).send({ error: 'No such worker.' });
     if (!req.query.path) return reply.code(400).send({ error: 'Say which file.' });
-    const file = fileInFolder(worker.worktreePath, req.query.path);
+    const file = workerFileOnDisk(worker.worktreePath, req.query.path);
     if (!('path' in file)) return reply.code(file.status).send({ error: file.error });
     return reply
       .type('application/octet-stream')
@@ -1540,7 +1540,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     if (!worker) return reply.code(404).send({ error: 'No such worker.' });
     const { path } = (req.body ?? {}) as { path?: unknown };
     if (typeof path !== 'string' || !path) return reply.code(400).send({ error: 'Say which file.' });
-    const file = fileInFolder(worker.worktreePath, path);
+    const file = workerFileOnDisk(worker.worktreePath, path);
     if (!('path' in file)) return reply.code(file.status).send({ error: file.error });
     try {
       await (deps.revealPath ?? revealInFolder)(file.path);

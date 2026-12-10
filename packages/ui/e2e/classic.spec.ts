@@ -353,11 +353,12 @@ test.describe('Classic view', () => {
     await expect(async () => expect(Math.abs((await box(page, '#agentPanel')).width - filling.width)).toBeLessThanOrEqual(1)).toPass();
   });
 
-  // ASK-297: the width dragged beside Files or Changes lasts while one is open, and the next opens at 60%.
+  // ASK-297: the width dragged beside Files or Changes lasts, and a double-click on the grip takes it back to half.
+  // Issue #54: hidden from the title bar and shown again, the right pane opens at the width it had.
   // ASK-307: they open right of the chat, and Workers on the left keeps its width.
   for (const style of ['standard', 'dark']) {
-    test(`opens Files right of the chat, leaving Workers its width, with a grip between them kept until it closes (${style})`, async ({ page }) => {
-      // Wide enough that the chat's 40% of the room is over its 400px.
+    test(`opens Files right of the chat, leaving Workers its width, with a grip between them kept when it is hidden and shown again (${style})`, async ({ page }) => {
+      // Wide enough that the chat's half of the room is over its 400px.
       await page.setViewportSize({ width: 1800, height: 1000 });
       await open(page, { 'agent-office.view': 'classic', 'agent-office.classic': style, classicSplitWidth: '800' });
       await page.locator('#openWorkers').dispatchEvent('click');
@@ -380,7 +381,7 @@ test.describe('Classic view', () => {
       await page.locator('#viewFiles').click();
       await expect(page.locator('#diffPanel')).toBeVisible();
       expect(await split(), 'a width kept before this was dropped').toBeNull();
-      await laidOut((room) => room * 0.4);
+      await laidOut((room) => room * 0.5);
 
       // The grip is on the chat's right edge now, so to the right is wider.
       await dragGrip(page, 150);
@@ -389,7 +390,7 @@ test.describe('Classic view', () => {
       await laidOut(() => dragged.width);
       await page.locator('#agentResize').dblclick();
       expect(await split()).toBeNull();
-      await laidOut((room) => room * 0.4);
+      await laidOut((room) => room * 0.5);
 
       // ASK-351: closed, the right pane's tiles take its place, and the chat keeps the width dragged beside it.
       await dragGrip(page, 150);
@@ -404,18 +405,25 @@ test.describe('Classic view', () => {
         expect(Math.abs(c.x - held.x) + Math.abs(c.width - held.width)).toBeLessThanOrEqual(2);
         expect(Math.abs(t.x - files.x) + Math.abs(t.width - files.width)).toBeLessThanOrEqual(2);
       }).toPass();
-      // Hidden from the title bar, the chat has its own width back, and the next opens at 60% again.
+      // Hidden from the title bar, the chat has its own width back, and keeps the one dragged beside the pane for when it opens again.
       await page.locator('#toolsToggle').click();
       await expect(page.locator('#toolsPanel')).toBeHidden();
-      expect(await split()).toBeNull();
+      expect(await split()).toBe(String(Math.round(held.width)));
       await expect(async () => {
         const [w, c] = await Promise.all([box(page, '#workersPanel'), box(page, '#agentPanel')]);
         expect(Math.abs(w.width - workers.width)).toBeLessThanOrEqual(1);
         expect(Math.abs(c.x - own.x) + Math.abs(c.width - own.width)).toBeLessThanOrEqual(2);
       }).toPass();
+      await page.locator('#toolsToggle').click();
+      await expect(page.locator('#toolsPanel')).toBeVisible();
+      await expect(async () => {
+        const [c, t] = await Promise.all([box(page, '#agentPanel'), box(page, '#toolsPanel')]);
+        expect(Math.abs(c.x - held.x) + Math.abs(c.width - held.width)).toBeLessThanOrEqual(2);
+        expect(Math.abs(t.x - files.x) + Math.abs(t.width - files.width)).toBeLessThanOrEqual(2);
+      }).toPass();
       await page.locator('#viewFiles').click();
       await expect(page.locator('#diffPanel')).toBeVisible();
-      await laidOut((room) => room * 0.4);
+      await laidOut(() => held.width);
     });
   }
 
@@ -539,6 +547,11 @@ test.describe('Classic view', () => {
     await expect(page.locator('#toolsToggle')).toHaveAttribute('aria-pressed', 'false');
     await page.locator('#toolsToggle').click();
     await expect(tools).toBeVisible();
+    // Shown again, it has the width it had before the drag, not the narrow one it was let go at.
+    await expect(async () => {
+      const t = await box(page, '#toolsPanel');
+      expect(Math.abs(t.x - pane.x) + Math.abs(t.width - pane.width)).toBeLessThanOrEqual(2);
+    }).toPass();
   });
 
   for (const style of ['standard', 'dark']) {

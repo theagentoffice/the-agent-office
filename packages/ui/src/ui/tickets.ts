@@ -6,6 +6,7 @@ import {
   isRepoPersonaId,
   newestFirst,
   nearestModel,
+  projectOf,
   RUNNER_CHOICES,
   runnerLabel,
   splitTicketId,
@@ -165,6 +166,7 @@ function boardInputs(s: Store['state']): unknown[] {
     s.trackerFound,
     s.filterSource,
     s.filterStatuses,
+    s.filterRepos,
     s.tickets,
     s.repos,
     s.queue,
@@ -223,7 +225,9 @@ function render(store: Store, panel: HTMLElement, list: HTMLElement, ask: AskCar
   const inAssignment = inSource.filter((t) =>
     fitsAssignment(t, { mine: state.filterMine, unassigned: state.filterUnassigned }),
   );
-  const inStatus = inAssignment.filter((t) => fitsStatus(t, state.filterStatuses));
+  // Repos are GitHub's alone; ones ticked stay saved while another source is picked.
+  const repos = source === 'github' ? state.filterRepos : [];
+  const inStatus = inAssignment.filter((t) => fitsRepo(t, repos) && fitsStatus(t, state.filterStatuses));
   const matched = foundFor(state.trackerFound, trackerQuery(state).text);
   const searched = (t: Ticket): boolean =>
     matched.has(t.key) || matches(state.ticketSearch, [displayKey(t.key), t.summary, t.type, t.status?.replace(/_/g, ' ')]);
@@ -238,13 +242,13 @@ function render(store: Store, panel: HTMLElement, list: HTMLElement, ask: AskCar
     list.appendChild(el('div', 'empty', 'No ticket source for this space.'));
     return;
   }
-  renderOpen(store, list, { open, inStatus, inAssignment, inSource, hiddenMatches, shown, queued, deskFree, full });
+  renderOpen(store, list, { open, inStatus, inAssignment, inSource, hiddenMatches, shown, queued, deskFree, full, repos });
 }
 
 function renderOpen(
   store: Store,
   list: HTMLElement,
-  { open, inStatus, inAssignment, inSource, hiddenMatches, shown, queued, deskFree, full }: {
+  { open, inStatus, inAssignment, inSource, hiddenMatches, shown, queued, deskFree, full, repos }: {
     open: Ticket[];
     inStatus: Ticket[];
     inAssignment: Ticket[];
@@ -255,6 +259,8 @@ function renderOpen(
     deskFree: boolean;
     /** The space on screen has a worker at every desk. */
     full: boolean;
+    /** The GitHub repos ticked under Filter. */
+    repos: string[];
   },
 ): void {
   const { state } = store;
@@ -284,7 +290,8 @@ function renderOpen(
   }
 
   if (!open.length && inSource.length) {
-    list.appendChild(el('div', 'empty', 'No available ticket has a Status ticked under Filter. Untick them to see everything.'));
+    const ticked = [repos.length ? 'Repo' : null, state.filterStatuses.length ? 'Status' : null].filter(Boolean).join(' and ');
+    list.appendChild(el('div', 'empty', `No available ticket fits the ${ticked || 'Status'} ticked under Filter. Untick them to see everything.`));
     return;
   }
 
@@ -1079,6 +1086,19 @@ function renderSourceFilter(store: Store, connected: SourceId[], picked: PickedS
     for (const t of tickets) if (t.status) statuses.set(statusKey(t.status), statusLabel(t.status));
     for (const key of state.filterStatuses) if (!statuses.has(key)) statuses.set(key, statusLabel(key));
 
+    if (picked === 'github') {
+      const repos = new Map<string, string>();
+      for (const t of tickets) repos.set(repoKey(t), projectOf(displayKey(t.key)));
+      for (const key of state.filterRepos) if (!repos.has(key)) repos.set(key, key);
+
+      pop.appendChild(el('span', 'setup-group', 'Repo'));
+      for (const [key, text] of [...repos].sort((a, b) => a[1].localeCompare(b[1]))) {
+        pop.appendChild(box(`repo:${key}`, text, state.filterRepos.includes(key), (tick) =>
+          store.patch({ filterRepos: toggled(store.state.filterRepos, key, tick) }),
+        ));
+      }
+    }
+
     pop.appendChild(el('span', 'setup-group', 'Status'));
     for (const [key, text] of [...statuses].sort((a, b) => a[1].localeCompare(b[1]))) {
       pop.appendChild(box(`status:${key}`, text, state.filterStatuses.includes(key), (tick) =>
@@ -1098,6 +1118,15 @@ function renderSourceFilter(store: Store, connected: SourceId[], picked: PickedS
 
 export function fitsStatus(ticket: Pick<Ticket, 'status'>, ticked: string[]): boolean {
   return !ticked.length || (!!ticket.status && ticked.includes(statusKey(ticket.status)));
+}
+
+export function fitsRepo(ticket: Pick<Ticket, 'key'>, ticked: string[]): boolean {
+  return !ticked.length || ticked.includes(repoKey(ticket));
+}
+
+/** A GitHub ticket's owner/repo, lowercased as GitHub matches it. */
+function repoKey(ticket: Pick<Ticket, 'key'>): string {
+  return projectOf(displayKey(ticket.key)).toLowerCase();
 }
 
 function statusKey(status: string): string {

@@ -151,7 +151,7 @@ export function reviewerPreset(runner: RunnerMode, menu: ModelMenu | null): stri
 
 /** The terminal command that signs in each coding agent. */
 export const SIGN_IN: Record<RunnerChoice, string> = {
-  claude: 'claude',
+  claude: 'claude auth login',
   acp: 'agent login',
   copilot: 'npx @github/copilot login',
   codex: 'npx @openai/codex login',
@@ -2148,6 +2148,8 @@ export interface Space {
 export interface SpaceHire {
   filterSource?: PickedSource;
   filterStatuses?: string[];
+  /** GitHub repos by owner/name, read only while GitHub is the source. */
+  filterRepos?: string[];
   filterMine?: boolean;
   filterUnassigned?: boolean;
   /** Not its model or effort, which are each card's own and start from Settings (ASK-226). */
@@ -2165,6 +2167,8 @@ export type SpaceHirePatch = { [K in keyof SpaceHire]?: SpaceHire[K] | null };
 const HIRE_PICK_MAX = 100;
 /** A repo's path can run longer than a pick. */
 const HIRE_PATH_MAX = 1000;
+/** GitHub's longest owner/name: a 39-character owner and a 100-character name. */
+const GITHUB_REPO_MAX = 140;
 
 /** A change to a space's hire settings, cleaned: a field of the wrong kind is dropped, and null, false or empty clears it. */
 export function spaceHirePatch(given: Record<string, unknown>): SpaceHirePatch {
@@ -2173,6 +2177,10 @@ export function spaceHirePatch(given: Record<string, unknown>): SpaceHirePatch {
   if (given.filterStatuses === null || Array.isArray(given.filterStatuses)) {
     const statuses = ((given.filterStatuses ?? []) as unknown[]).filter((s): s is string => typeof s === 'string' && s.length <= HIRE_PICK_MAX);
     patch.filterStatuses = statuses.length ? [...new Set(statuses)] : null;
+  }
+  if (given.filterRepos === null || Array.isArray(given.filterRepos)) {
+    const repos = ((given.filterRepos ?? []) as unknown[]).filter((r): r is string => typeof r === 'string' && !!r && r.length <= GITHUB_REPO_MAX);
+    patch.filterRepos = repos.length ? [...new Set(repos)] : null;
   }
   for (const key of ['filterMine', 'filterUnassigned'] as const) {
     const v = given[key];

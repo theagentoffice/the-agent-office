@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 
@@ -10,8 +11,8 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
 type Snapshot = { agents: Record<string, unknown>[]; messages: Record<string, unknown>[] };
 
-/** Pam's chat names `docs/report.pdf` and holds a picture; what Download and Show in Finder asked for is kept. */
-async function pamWithFiles(page: Page): Promise<{ revealed: string[] }> {
+/** Pam's chat names `docs/report.pdf`, and `also` when given, and holds a picture; what Download and Show in Finder asked for is kept. */
+async function pamWithFiles(page: Page, also?: string): Promise<{ revealed: string[] }> {
   const user = { id: USER_ID, aud: 'authenticated', role: 'authenticated', email: 'qa@example.com', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' };
   const session = { access_token: 'qa-access', refresh_token: 'qa-refresh', token_type: 'bearer', expires_in: 86400, expires_at: 4102444800, user };
   await page.addInitScript(([key, value]) => localStorage.setItem(key, value!), [STORAGE_KEY, JSON.stringify(session)]);
@@ -33,6 +34,7 @@ async function pamWithFiles(page: Page): Promise<{ revealed: string[] }> {
         id: 900001, agentId: pam.id, conversationId: 1, role: 'agent', text: 'The report is `docs/report.pdf`, and here is the picture.', createdAt: '2026-11-18T00:00:00.000Z',
         attachments: [{ name: 'shot.png', mimeType: 'image/png', size: PNG.length, file: 'shot.png' }],
       });
+      if (also) snapshot.messages.push({ id: 900002, agentId: pam.id, conversationId: 1, role: 'agent', text: `I saved it at \`${also}\`.`, createdAt: '2026-11-18T00:00:01.000Z' });
     }
     return snapshot;
   };
@@ -103,8 +105,30 @@ test.describe('The right-click menu', () => {
     page.on('download', (d) => downloads.push(d));
     await pdfLink(page).click({ button: 'right' });
     await menu(page).getByRole('menuitem', { name: 'Download' }).click();
-    await expect(page.getByText('docs/report.pdf is not there.')).toBeVisible();
+    await expect(page.locator('#toasts').getByText('docs/report.pdf is not there.')).toBeVisible();
     expect(downloads).toEqual([]);
+  });
+
+  test('on a full path out of the worker\'s folder, downloads it and shows it in Finder', async ({ page }) => {
+    const summary = join(mkdtempSync(join(tmpdir(), 'agent-office-elsewhere-')), 'summary.txt');
+    writeFileSync(summary, 'summary');
+    const { revealed } = await pamWithFiles(page, summary);
+    const link = page.locator('#agentBody .file-link', { hasText: summary }).last();
+    await link.click({ button: 'right' });
+    const download = page.waitForEvent('download');
+    await menu(page).getByRole('menuitem', { name: 'Download' }).click();
+    expect((await download).suggestedFilename()).toBe('summary.txt');
+    await link.click({ button: 'right' });
+    await menu(page).getByRole('menuitem', { name: 'Show in Finder' }).click();
+    await expect.poll(() => revealed).toEqual([summary]);
+  });
+
+  test('says so in a notice when Show in Finder fails', async ({ page }) => {
+    await pamWithFiles(page);
+    await page.route(/\/api\/agents\/[^/]+\/file\/reveal$/, (route) => route.fulfill({ status: 404, json: { error: 'docs/report.pdf is not there.' } }));
+    await pdfLink(page).click({ button: 'right' });
+    await menu(page).getByRole('menuitem', { name: 'Show in Finder' }).click();
+    await expect(page.locator('#toasts').getByText('docs/report.pdf is not there.')).toBeVisible();
   });
 
   test('on a picture in the chat, downloads it under its own name and shows it in Finder', async ({ page }) => {
