@@ -2148,6 +2148,8 @@ export interface Space {
 export interface SpaceHire {
   filterSource?: PickedSource;
   filterStatuses?: string[];
+  /** GitHub repos by owner/name, read only while GitHub is the source. */
+  filterRepos?: string[];
   filterMine?: boolean;
   filterUnassigned?: boolean;
   /** Not its model or effort, which are each card's own and start from Settings (ASK-226). */
@@ -2173,6 +2175,10 @@ export function spaceHirePatch(given: Record<string, unknown>): SpaceHirePatch {
   if (given.filterStatuses === null || Array.isArray(given.filterStatuses)) {
     const statuses = ((given.filterStatuses ?? []) as unknown[]).filter((s): s is string => typeof s === 'string' && s.length <= HIRE_PICK_MAX);
     patch.filterStatuses = statuses.length ? [...new Set(statuses)] : null;
+  }
+  if (given.filterRepos === null || Array.isArray(given.filterRepos)) {
+    const repos = ((given.filterRepos ?? []) as unknown[]).filter((r): r is string => typeof r === 'string' && !!r && r.length <= HIRE_PICK_MAX);
+    patch.filterRepos = repos.length ? [...new Set(repos)] : null;
   }
   for (const key of ['filterMine', 'filterUnassigned'] as const) {
     const v = given[key];

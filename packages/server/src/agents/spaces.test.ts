@@ -308,6 +308,15 @@ describe('looking after spaces', () => {
     assert.equal(manager.updateSpace(billing, { hire: { filterSource: null } }).hire, undefined);
   });
 
+  it('saves the GitHub repos ticked, once each, and clears them when none are', () => {
+    const { manager, billing } = office();
+    manager.updateSpace(billing, { hire: { filterRepos: ['acme/web', 7, '', 'acme/web', 'x'.repeat(101), 'acme/api'] } });
+    assert.deepEqual(manager.listSpaces().find((s) => s.id === billing)?.hire, { filterRepos: ['acme/web', 'acme/api'] });
+    manager.updateSpace(billing, { hire: { filterRepos: 'acme/web' } });
+    assert.deepEqual(manager.listSpaces().find((s) => s.id === billing)?.hire, { filterRepos: ['acme/web', 'acme/api'] });
+    assert.equal(manager.updateSpace(billing, { hire: { filterRepos: [] } }).hire, undefined);
+  });
+
   it('never saves a model or effort, which are each hire card’s own (ASK-226)', () => {
     const { manager, billing } = office();
     manager.updateSpace(billing, { hire: { runner: 'claude', model: 'opus', effort: 'high' } });
