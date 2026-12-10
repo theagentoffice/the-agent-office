@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { newestFirst, sortWorkers, type Agent, type WorkersSort } from './protocol.js';
+import { RUNNER_CHOICES, SIGN_IN, newestFirst, sortWorkers, type Agent, type WorkersSort } from './protocol.js';
+import { signInHint } from './agents/runner.js';
 
 describe('newest ticket first', () => {
   const keyed = (keys: string[]) => keys.map((key) => ({ key }));
@@ -48,5 +49,11 @@ describe('the Workers order', () => {
   it('leaves the list it was given alone', () => {
     sortWorkers(office, 'newest');
     assert.equal(office[0]!.id, 'newer');
+  });
+});
+
+describe('the sign-in command to copy', () => {
+  it('is the command the not-signed-in message tells the user to run, for every agent', () => {
+    for (const id of RUNNER_CHOICES) assert.ok(signInHint(id).includes(`\`${SIGN_IN[id]}\``), id);
   });
 });

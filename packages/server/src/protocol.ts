@@ -151,7 +151,7 @@ export function reviewerPreset(runner: RunnerMode, menu: ModelMenu | null): stri
 
 /** The terminal command that signs in each coding agent. */
 export const SIGN_IN: Record<RunnerChoice, string> = {
-  claude: 'claude',
+  claude: 'claude auth login',
   acp: 'agent login',
   copilot: 'npx @github/copilot login',
   codex: 'npx @openai/codex login',
