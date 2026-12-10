@@ -106,6 +106,8 @@ export interface UiState {
   /** The source the user picked in the hire panel. */
   filterSource: PickedSource | null;
   filterStatuses: string[];
+  /** GitHub repos by owner/name; none ticked shows them all. */
+  filterRepos: string[];
   filterMine: boolean;
   filterUnassigned: boolean;
   ticketSearch: string;
@@ -374,9 +376,9 @@ export function saveClassicStyle(style: ClassicStyle, storage?: Pick<Storage, 's
   } catch {}
 }
 
-type Filters = Pick<UiState, 'filterSource' | 'filterStatuses' | 'filterMine' | 'filterUnassigned'>;
+type Filters = Pick<UiState, 'filterSource' | 'filterStatuses' | 'filterRepos' | 'filterMine' | 'filterUnassigned'>;
 
-const NO_FILTERS: Filters = { filterSource: null, filterStatuses: [], filterMine: false, filterUnassigned: false };
+const NO_FILTERS: Filters = { filterSource: null, filterStatuses: [], filterRepos: [], filterMine: false, filterUnassigned: false };
 
 export { boardSource, connectedSources, sourceStatus };
 
@@ -432,6 +434,7 @@ export function filtersOf(hire: SpaceHire | undefined): Filters {
   return {
     filterSource: hire?.filterSource === NO_SOURCE ? NO_SOURCE : (SOURCES.find((s) => s === hire?.filterSource) ?? null),
     filterStatuses: strings(hire?.filterStatuses),
+    filterRepos: strings(hire?.filterRepos),
     filterMine: hire?.filterMine === true,
     filterUnassigned: hire?.filterUnassigned === true,
   };
@@ -442,6 +445,7 @@ export function filtersPatch(filters: Filters): SpaceHirePatch {
   return {
     filterSource: filters.filterSource,
     filterStatuses: filters.filterStatuses.length ? filters.filterStatuses : null,
+    filterRepos: filters.filterRepos.length ? filters.filterRepos : null,
     filterMine: filters.filterMine || null,
     filterUnassigned: filters.filterUnassigned || null,
   };
@@ -758,7 +762,7 @@ export class Store {
     const reload = partial.ticketPanelOpen === true || (partial.currentSpaceId !== undefined && partial.currentSpaceId !== spaceId);
     if (reload) {
       this.state = { ...this.state, ...filtersOf(this.currentSpace()?.hire) };
-    } else if ('filterSource' in partial || 'filterStatuses' in partial || 'filterMine' in partial || 'filterUnassigned' in partial) {
+    } else if ('filterSource' in partial || 'filterStatuses' in partial || 'filterRepos' in partial || 'filterMine' in partial || 'filterUnassigned' in partial) {
       this.saveFilters();
     }
     const moved = !reload && this.sourceMoved(source, wasLoaded);

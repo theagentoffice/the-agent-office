@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { CLAUDE_MODEL_MENU, fitsAssignment, type Health, type RunnerChoice, type RunnerDefaults, type SourceStatus, type SpaceHire, type Ticket } from '@shared';
-import { cardSetup, fitsStatus, foundFor, hiddenMatchHint, sourceSummary, spaceSetup, ticketRepoKey, withFound } from './tickets.js';
+import { cardSetup, fitsRepo, fitsStatus, foundFor, hiddenMatchHint, sourceSummary, spaceSetup, ticketRepoKey, withFound } from './tickets.js';
 
 describe('hire panel source summary', () => {
   for (const status of ['disabled', 'unconfigured', 'connecting', 'error'] satisfies SourceStatus[]) {
@@ -69,6 +69,14 @@ describe('hire panel tracker results', () => {
     assert.deepEqual(shown([]), ['Open', 'In_Progress', null]);
     assert.deepEqual(shown(['open']), ['Open']);
     assert.deepEqual(shown(['open', 'in progress']), ['Open', 'In_Progress']);
+  });
+
+  it('shows every repo with none ticked, and only the ticked ones otherwise, whatever their case', () => {
+    const tickets = [{ key: 'github:Acme/Web#12' }, { key: 'acme/api#3' }, { key: 'github:acme/web-old#4' }];
+    const shown = (ticked: string[]) => tickets.filter((t) => fitsRepo(t, ticked)).map((t) => t.key);
+    assert.deepEqual(shown([]), ['github:Acme/Web#12', 'acme/api#3', 'github:acme/web-old#4']);
+    assert.deepEqual(shown(['acme/web']), ['github:Acme/Web#12']);
+    assert.deepEqual(shown(['acme/web', 'acme/api']), ['github:Acme/Web#12', 'acme/api#3']);
   });
 });
 
