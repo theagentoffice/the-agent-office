@@ -78,23 +78,21 @@ export function openWithDefaultApp(path: string): Promise<void> {
 }
 
 /**
- * A file in the worker's folder to download or show in its folder; a path out
- * of the folder, or to nothing, is turned down. Links are followed first, so
- * one in the folder pointing out of it is turned down too, and the path given
- * back is the real one, which a link changed afterwards cannot redirect.
+ * A file a worker names, to download or show in its folder, found the way
+ * reading it finds it: a relative path in the worker's folder, a full or `~`
+ * path anywhere. A path to nothing, or to a folder, is turned down. Links are
+ * followed first, so the path given back is the real one, which a link changed
+ * afterwards cannot redirect.
  */
-export function fileInFolder(folder: string, given: string): { path: string } | { status: 400 | 404; error: string } {
-  const { path, rel } = resolveWorkerPath(folder, given);
-  const outside = { status: 400 as const, error: 'Only files in the worker’s folder.' };
-  if (rel === null) return outside;
-  let real: string;
+export function workerFileOnDisk(folder: string, given: string): { path: string } | { status: 404; error: string } {
+  const { path } = resolveWorkerPath(folder, given);
   try {
-    real = realpathSync(path);
+    const real = realpathSync(path);
     if (!statSync(real).isFile()) throw new Error('not a file');
+    return { path: real };
   } catch {
     return { status: 404, error: `${path} is not there.` };
   }
-  return resolveWorkerPath(realpathSync(folder), real).rel === null ? outside : { path: real };
 }
 
 /** Shows the file picked out in its folder: Finder on a Mac, Explorer on Windows, the folder itself on Linux. */

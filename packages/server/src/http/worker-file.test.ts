@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import { FILE_READ_CAP, listWorkerFiles, readWorkerFile, resolveWorkerPath } from './worker-file.js';
+import { FILE_READ_CAP, listWorkerFiles, readWorkerFile, resolveWorkerPath, workerFileOnDisk } from './worker-file.js';
 
 const folder = mkdtempSync(join(tmpdir(), 'agent-office-worker-file-'));
 after(() => rmSync(folder, { recursive: true, force: true }));
@@ -73,5 +73,25 @@ describe('readWorkerFile', () => {
     writeFileSync(join(folder, 'big.log'), 'x'.repeat(FILE_READ_CAP + 1));
     const file = readWorkerFile(folder, 'big.log');
     assert.deepEqual([file.status, file.contents, file.bytes], ['too large', '', FILE_READ_CAP + 1]);
+  });
+});
+
+describe('workerFileOnDisk', () => {
+  it('finds a file in the folder, or anywhere by its full path, following links', () => {
+    const notes = mkdtempSync(join(tmpdir(), 'agent-office-on-disk-'));
+    const elsewhere = mkdtempSync(join(tmpdir(), 'agent-office-elsewhere-'));
+    writeFileSync(join(notes, 'a.md'), 'a');
+    writeFileSync(join(elsewhere, 'b.md'), 'b');
+    symlinkSync(join(elsewhere, 'b.md'), join(notes, 'b-link.md'));
+    assert.deepEqual(workerFileOnDisk(notes, 'a.md'), { path: realpathSync(join(notes, 'a.md')) });
+    assert.deepEqual(workerFileOnDisk(notes, join(elsewhere, 'b.md')), { path: realpathSync(join(elsewhere, 'b.md')) });
+    assert.deepEqual(workerFileOnDisk(notes, 'b-link.md'), { path: realpathSync(join(elsewhere, 'b.md')) });
+    rmSync(notes, { recursive: true, force: true });
+    rmSync(elsewhere, { recursive: true, force: true });
+  });
+
+  it('turns down a file that is not there, or a folder', () => {
+    assert.deepEqual(workerFileOnDisk(folder, 'gone.md'), { status: 404, error: `${join(folder, 'gone.md')} is not there.` });
+    assert.equal((workerFileOnDisk(folder, tmpdir()) as { status: number }).status, 404);
   });
 });
