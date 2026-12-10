@@ -12,6 +12,7 @@ import { api } from '../net/client.js';
 import { DIFF_SIDE_SIZE, mountPanelResize } from './panel-resize.js';
 import { $, BUTTON_ICONS, clear, closeButton, el, iconSvg, type FileMenu, type FileRef } from './dom.js';
 import { downloadItem, offerMenu, revealLabel, type MenuItem } from './context-menu.js';
+import { showToast } from './toasts.js';
 import { chipLabel, chipsProblem, diffChips, fileChip, fileLinesChip, patchRows, lineEnd, selectionChip, splitPatch, wholeFileChip, type LineRange, type PatchRow } from './diff-chips.js';
 
 /** A file's diff past this waits behind Show anyway, since drawing it can stall the page. */
@@ -346,8 +347,8 @@ export function mountDiffPanel(store: Store): void {
 
   /** Download and Show in Finder, on a right-click on one of the worker's files. */
   const fileItems = (id: string, path: string): MenuItem[] => [
-    downloadItem(api.workerFileDownload(id, path), path.slice(path.lastIndexOf('/') + 1), (message) => store.fail('worker', new Error(message))),
-    { label: revealLabel(navigator.platform), run: () => void api.revealWorkerFile(id, path).catch((err) => store.fail('worker', err)) },
+    downloadItem(api.workerFileDownload(id, path), path.slice(path.lastIndexOf('/') + 1), showToast),
+    { label: revealLabel(navigator.platform), run: () => void api.revealWorkerFile(id, path).catch((err: Error) => showToast(err.message)) },
   ];
 
   const drawText = async () => {
