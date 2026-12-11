@@ -387,10 +387,10 @@ function askCard(store: Store): AskCard {
     setup.refresh();
   });
 
-  const btn = el('button', 'btn small primary', 'Hire a worker');
+  const btn = el('button', 'btn small', 'Hire a worker');
   // Discuss hires the same worker, told to talk the request through and ask
   // its questions first. Its plan waits for Start work, even in full auto.
-  const discussBtn = el('button', 'btn small', 'Discuss');
+  const discussBtn = el('button', 'btn small primary', 'Discuss');
   btn.title = 'Reads your request and comes back with a plan';
   discussBtn.title = 'Talks your request through with you first, and comes up with a plan together';
   const buttons = [btn, discussBtn];
@@ -474,12 +474,12 @@ function askCard(store: Store): AskCard {
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      void hire(btn, false);
+      void hire(discussBtn, true);
     }
   });
 
   const row = el('div', 'row hire-actions');
-  row.append(btn, discussBtn);
+  row.append(discussBtn, btn);
   card.appendChild(row);
   const voice = mountVoice(store, input, { in: card, before: row });
 
@@ -903,10 +903,10 @@ function ticketCard(
 
   const reason = opts.full ? SPACE_FULL : !opts.deskFree ? 'The running-worker limit is reached.' : null;
 
-  const btn = el('button', 'btn small primary', opts.queued ? 'Queued at the door' : 'Hire a worker');
+  const btn = el('button', opts.queued ? 'btn small primary' : 'btn small', opts.queued ? 'Queued at the door' : 'Hire a worker');
   // Discuss hires the same worker, told to talk the ticket through and ask
   // its questions first. Its plan waits for Start work, even in full auto.
-  const discussBtn = el('button', 'btn small', 'Discuss');
+  const discussBtn = el('button', 'btn small primary', 'Discuss');
   if (!opts.queued) btn.title = opts.full ? SPACE_FULL : 'Reads the ticket and comes back with a plan';
   discussBtn.title = opts.full ? SPACE_FULL : 'Talks the ticket through with you first, and comes up with a plan together';
   const buttons = [btn, discussBtn];
@@ -959,7 +959,7 @@ function ticketCard(
   btn.addEventListener('click', () => void hire(btn, false));
   discussBtn.addEventListener('click', () => void hire(discussBtn, true));
   const actions = el('div', 'row hire-actions');
-  actions.append(btn, discussBtn);
+  actions.append(discussBtn, btn);
   // Queued, the one button says so; a second would only repeat it.
   discussBtn.hidden = opts.queued;
   card.appendChild(actions);
