@@ -5414,7 +5414,7 @@ describe('Pam, the built-in secretary', () => {
     const tools = office().manager.officeTools(PAM_ID)!;
     const text = (r: { content: unknown[] }) => (r.content[0] as { text: string }).text;
     const recent = text(await tools.callTool('what_is_new', {}));
-    assert.match(recent, /^- 0\.21\.0, classic-right-pane: Classic right pane/);
+    assert.match(recent, /^- 0\.22\.0, classic-style-menu: Classic look/);
     assert.match(recent, /0\.20\.0, review-before-pr: Review before the PR \(Settings → Repos\)/);
     const after = text(await tools.callTool('what_is_new', { since: '0.12.0' }));
     assert.match(after, /0\.13\.0, preview-session/);
