@@ -9,7 +9,7 @@ import {
 } from './home-logic.js';
 import { openLibraryTab } from './library.js';
 import { ADD_SPACE } from './spaces.js';
-import { SPACE_FULL } from './tickets.js';
+import { boardEmpty, cardInputs, countsAgainstHireLimit, filterBoard, SPACE_FULL, ticketCard } from './tickets.js';
 
 /** What a worker is asked, drafted in its chat box, to hire a helper of each kind. */
 const HELPER_ASKS: Partial<Record<HomeItemId, string>> = {
@@ -21,6 +21,8 @@ const NO_PAM = 'Pam is not in yet';
 const NO_WORKERS = 'Nobody hired yet';
 /** How long the well done shows once the last item ticks. */
 const WELL_DONE_MS = 4000;
+/** How many of the newest tickets Home lists; See all in Hire shows the rest. */
+const PICK_UP_MAX = 5;
 
 /**
  * Pick your view's sketches, drawn in the theme's colours (styles.css) so they
@@ -222,10 +224,53 @@ export function mountHome(store: Store): void {
     return b;
   };
 
+  // On screen beside the room or the cards, or in Classic while no chat is open.
+  const offScreen = (state: UiState): boolean => panel.hidden && (state.view !== 'classic' || !!state.selectedAgentId);
+
+  /**
+   * The newest tickets the space's Filter in Hire lets through. Kept apart from
+   * the rest of Home and redrawn only when they change, so a busy worker does
+   * not close a repo dropdown open on one of them.
+   */
+  const pickUp = el('section', 'home-section home-pick-up');
+  pickUp.setAttribute('aria-label', 'Tickets to pick up');
+  const openFilters = (): void => {
+    const filter = $<HTMLDetailsElement>('ticketFilter');
+    openHire(() => filter.querySelector('summary'));
+    filter.open = true;
+  };
+  let drawnPickUp: unknown[] = [];
+  function drawPickUp(state: UiState): void {
+    if (offScreen(state)) return;
+    const inputs = cardInputs(state);
+    if (inputs.length === drawnPickUp.length && inputs.every((v, i) => v === drawnPickUp[i])) return;
+    drawnPickUp = inputs;
+    clear(pickUp);
+    pickUp.appendChild(el('h3', 'home-head', 'Tickets to pick up'));
+    const note = el('p', 'home-pick-up-note');
+    note.append(document.createTextNode('Filtered as in Hire · '), button('Change filters in Hire', 'link-button', null, openFilters));
+    pickUp.appendChild(note);
+    // Hire's search is its own: Home lists what the Filter lets through.
+    const filtered = filterBoard(state, state.tickets);
+    const empty = boardEmpty(state, filtered);
+    if (empty) {
+      pickUp.appendChild(el('p', 'empty', empty));
+      return;
+    }
+    const queued = new Set(state.queue.map((q) => q.ticketKey));
+    const deskFree = state.agents.filter(countsAgainstHireLimit).length < state.limits.maxConcurrentAgents;
+    const full = store.isSpaceFull();
+    for (const ticket of filtered.inStatus.slice(0, PICK_UP_MAX)) {
+      pickUp.appendChild(ticketCard(store, ticket, { deskFree, full, queued: queued.has(ticket.key) }));
+    }
+    if (filtered.inStatus.length > PICK_UP_MAX) {
+      pickUp.appendChild(button('See all in Hire', 'link-button home-pick-up-all', null, () => openHire(() => document.getElementById('ticketSearch'))));
+    }
+  }
+
   let drawn = '';
   function draw(state: UiState): void {
-    // On screen beside the room or the cards, or in Classic while no chat is open.
-    if (panel.hidden && (state.view !== 'classic' || state.selectedAgentId)) return;
+    if (offScreen(state)) return;
     const mode = checklistMode(state.onboarding, saved, asked);
     if (mode === 'done' && cheer === 'waiting') {
       cheer = 'showing';
@@ -313,6 +358,7 @@ export function mountHome(store: Store): void {
     learn.setAttribute('aria-label', 'Getting to know the office');
     // All done: the well done for a moment, then nothing.
     if (mode !== 'done' || cheer === 'showing') home.appendChild(learn);
+    home.appendChild(pickUp);
     // Below the checklist, whichever way it shows. Not in Classic, which shows Home whenever no chat is open.
     if (state.view !== 'classic') {
       const startup = el('label', 'home-startup');
@@ -399,5 +445,6 @@ export function mountHome(store: Store): void {
     // Under any other panel, as each one opening closes the rest; back when it closes.
     panel.hidden = classic || !state.homeOpen || state.ticketPanelOpen || state.workersOpen || state.ideasOpen || state.settingsOpen || state.messagesOpen;
     draw(state);
+    drawPickUp(state);
   });
 }

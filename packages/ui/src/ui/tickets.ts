@@ -158,12 +158,14 @@ export function mountTicketPanel(store: Store): void {
 
 /** Everything the panel shows comes from these. */
 function boardInputs(s: Store['state']): unknown[] {
+  return [s.ticketPanelOpen, s.ticketSearch, s.trackerFound, ...cardInputs(s)];
+}
+
+/** Everything the filtered tickets and their cards come from, which Home lists too. */
+export function cardInputs(s: Store['state']): unknown[] {
   return [
-    s.ticketPanelOpen,
     s.filterMine,
     s.filterUnassigned,
-    s.ticketSearch,
-    s.trackerFound,
     s.filterSource,
     s.filterStatuses,
     s.filterRepos,
@@ -199,13 +201,8 @@ function render(store: Store, panel: HTMLElement, list: HTMLElement, ask: AskCar
   $('ticketSub').textContent = sourceSummary(state.health);
 
   const connected = connectedSources(state.health);
-  const picked = boardSource(state.health, state.filterSource);
-  const noSource = picked === NO_SOURCE;
-  const source = noSource ? null : picked;
-  const shown = source ? [source] : [];
-  const working = new Set(state.agents.map((a) => a.ticketKey));
-  const board = newestFirst(withFound(state.tickets, state.trackerFound.tickets));
-  const inSource = board.filter((t) => !working.has(t.key) && shown.includes(t.source));
+  const filtered = filterBoard(state, withFound(state.tickets, state.trackerFound.tickets));
+  const { picked, noSource, shown, inSource, inAssignment, inStatus } = filtered;
   renderSourceFilter(store, connected, picked, inSource);
 
   // Rebuilt around the ask card and the Tickets heading rather than through
@@ -222,12 +219,6 @@ function render(store: Store, panel: HTMLElement, list: HTMLElement, ask: AskCar
   for (const failure of sourceFailures(state.health, shown)) list.appendChild(sourceErrorCard(store, failure));
 
   const queued = new Set(state.queue.map((q) => q.ticketKey));
-  const inAssignment = inSource.filter((t) =>
-    fitsAssignment(t, { mine: state.filterMine, unassigned: state.filterUnassigned }),
-  );
-  // Repos are GitHub's alone; ones ticked stay saved while another source is picked.
-  const repos = source === 'github' ? state.filterRepos : [];
-  const inStatus = inAssignment.filter((t) => fitsRepo(t, repos) && fitsStatus(t, state.filterStatuses));
   const matched = foundFor(state.trackerFound, trackerQuery(state).text);
   const searched = (t: Ticket): boolean =>
     matched.has(t.key) || matches(state.ticketSearch, [displayKey(t.key), t.summary, t.type, t.status?.replace(/_/g, ' ')]);
@@ -239,28 +230,77 @@ function render(store: Store, panel: HTMLElement, list: HTMLElement, ask: AskCar
   const full = store.isSpaceFull();
   ask.update(deskFree, full);
   if (noSource) {
-    list.appendChild(el('div', 'empty', 'No ticket source for this space.'));
+    list.appendChild(el('div', 'empty', boardEmpty(state, filtered)!));
     return;
   }
-  renderOpen(store, list, { open, inStatus, inAssignment, inSource, hiddenMatches, shown, queued, deskFree, full, repos });
+  renderOpen(store, list, { open, inStatus, hiddenMatches, filtered, queued, deskFree, full });
+}
+
+type BoardState = Pick<UiState, 'health' | 'filterSource' | 'filterMine' | 'filterUnassigned' | 'filterRepos' | 'filterStatuses' | 'agents' | 'tickets'>;
+
+/** The board narrowed by the space's Filter, a step at a time, before Hire's search. */
+export interface FilteredBoard {
+  picked: PickedSource | null;
+  noSource: boolean;
+  source: SourceId | null;
+  shown: SourceId[];
+  /** Nobody is working on these, newest first, from the picked source. */
+  inSource: Ticket[];
+  inAssignment: Ticket[];
+  /** What fits every box ticked under Filter. */
+  inStatus: Ticket[];
+  /** The GitHub repos ticked under Filter. */
+  repos: string[];
+}
+
+/** What the space's Filter lets through, which Hire and Home both list, so the two always agree. */
+export function filterBoard(state: BoardState, tickets: Ticket[]): FilteredBoard {
+  const picked = boardSource(state.health, state.filterSource);
+  const noSource = picked === NO_SOURCE;
+  const source = noSource ? null : picked;
+  const shown = source ? [source] : [];
+  const working = new Set(state.agents.map((a) => a.ticketKey));
+  const inSource = newestFirst(tickets).filter((t) => !working.has(t.key) && shown.includes(t.source));
+  const inAssignment = inSource.filter((t) =>
+    fitsAssignment(t, { mine: state.filterMine, unassigned: state.filterUnassigned }),
+  );
+  // Repos are GitHub's alone; ones ticked stay saved while another source is picked.
+  const repos = source === 'github' ? state.filterRepos : [];
+  const inStatus = inAssignment.filter((t) => fitsRepo(t, repos) && fitsStatus(t, state.filterStatuses));
+  return { picked, noSource, source, shown, inSource, inAssignment, inStatus, repos };
+}
+
+/** Why the Filter lets no ticket through, or null when some fit. */
+export function boardEmpty(state: BoardState, { noSource, shown, inSource, inAssignment, inStatus, repos }: FilteredBoard): string | null {
+  if (noSource) return 'No ticket source for this space.';
+  if (inStatus.length) return null;
+  if (inSource.length && !inAssignment.length) {
+    return 'No available ticket fits the Assignment ticked under Filter. Untick it to see everything.';
+  }
+  if (inSource.length) {
+    const ticked = [repos.length ? 'Repo' : null, state.filterStatuses.length ? 'Status' : null].filter(Boolean).join(' and ');
+    return `No available ticket fits the ${ticked || 'Status'} ticked under Filter. Untick them to see everything.`;
+  }
+  const shownTickets = state.tickets.filter((t) => shown.includes(t.source));
+  return !shown.length
+    ? 'Nothing is connected. Connect a tracker or 8090 in Settings, or ask for anything above.'
+    : shownTickets.length
+      ? 'Every ticket on the board already has a worker.'
+      : `Nothing open is available. New ${shown.map((s) => SOURCE_NOUN[s]).join(' and ')} show up here.`;
 }
 
 function renderOpen(
   store: Store,
   list: HTMLElement,
-  { open, inStatus, inAssignment, inSource, hiddenMatches, shown, queued, deskFree, full, repos }: {
+  { open, inStatus, hiddenMatches, filtered, queued, deskFree, full }: {
     open: Ticket[];
     inStatus: Ticket[];
-    inAssignment: Ticket[];
-    inSource: Ticket[];
     hiddenMatches: Ticket[];
-    shown: SourceId[];
+    filtered: FilteredBoard;
     queued: Set<string>;
     deskFree: boolean;
     /** The space on screen has a worker at every desk. */
     full: boolean;
-    /** The GitHub repos ticked under Filter. */
-    repos: string[];
   },
 ): void {
   const { state } = store;
@@ -284,26 +324,8 @@ function renderOpen(
     return;
   }
 
-  if (!open.length && inSource.length && !inAssignment.length) {
-    list.appendChild(el('div', 'empty', 'No available ticket fits the Assignment ticked under Filter. Untick it to see everything.'));
-    return;
-  }
-
-  if (!open.length && inSource.length) {
-    const ticked = [repos.length ? 'Repo' : null, state.filterStatuses.length ? 'Status' : null].filter(Boolean).join(' and ');
-    list.appendChild(el('div', 'empty', `No available ticket fits the ${ticked || 'Status'} ticked under Filter. Untick them to see everything.`));
-    return;
-  }
-
   if (!open.length) {
-    const shownTickets = state.tickets.filter((t) => shown.includes(t.source));
-    list.appendChild(
-      el('div', 'empty', !shown.length
-        ? 'Nothing is connected. Connect a tracker or 8090 in Settings, or ask for anything above.'
-        : shownTickets.length
-          ? 'Every ticket on the board already has a worker.'
-          : `Nothing open is available. New ${shown.map((s) => SOURCE_NOUN[s]).join(' and ')} show up here.`),
-    );
+    list.appendChild(el('div', 'empty', boardEmpty(state, filtered)!));
     return;
   }
 
@@ -850,7 +872,7 @@ async function localRepo(store: Store, typed: string | null, card: HTMLElement, 
   }
 }
 
-function ticketCard(
+export function ticketCard(
   store: Store,
   ticket: Ticket,
   opts: { deskFree: boolean; full: boolean; queued: boolean },
