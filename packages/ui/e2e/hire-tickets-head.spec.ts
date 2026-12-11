@@ -112,3 +112,38 @@ test.describe('Hire panel Tickets section', () => {
     await expect(page.locator('#ticketsHead #ticketSearch')).toBeInViewport();
   });
 });
+
+test.describe('Hire panel Discuss default', () => {
+  test.beforeEach(async ({ page }) => {
+    await openHire(page);
+  });
+
+  test('Discuss is the first, highlighted button on the ask card and on every ticket card', async ({ page }) => {
+    for (const actions of [page.locator('.ticket.ask .hire-actions'), page.locator('#ticketList .ticket:not(.ask) .hire-actions').first()]) {
+      await expect(actions.locator('button').first()).toHaveText('Discuss');
+      await expect(actions.locator('button').first()).toHaveClass(/primary/);
+      await expect(actions.locator('button').nth(1)).toHaveText('Hire a worker');
+      await expect(actions.locator('button').nth(1)).not.toHaveClass(/primary/);
+    }
+  });
+
+  test('Enter on the ask card sends a Discuss hire, and Shift+Enter adds a line', async ({ page }) => {
+    await page.locator('.ticket.ask .repo-pick button').first().click();
+    await page.getByLabel(/No repo/).check();
+    const input = page.getByPlaceholder(/find out why the column lock test/);
+    await input.fill('look into the flaky test');
+    await input.press('Shift+Enter');
+    await input.pressSequentially('and report back');
+    expect(await input.inputValue()).toBe('look into the flaky test\nand report back');
+
+    let sent: Row | null = null;
+    await page.route('**/api/agents', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      sent = route.request().postDataJSON() as Row;
+      return route.fulfill({ status: 500, json: { error: 'stop here' } });
+    });
+    await input.press('Enter');
+    await expect.poll(() => sent?.discuss).toBe(true);
+    expect(sent!.task).toBe('look into the flaky test\nand report back');
+  });
+});
