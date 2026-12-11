@@ -2122,6 +2122,12 @@ input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; a
   .home-view-sketch { grid-row: 1 / 4; margin: 0; }
   .home-view-try, .home-view-current { justify-self: start; }
 }
+/* Tickets to pick up (ui/home.ts): Hire's own ticket cards, under a line saying where their filter lives. */
+.home-pick-up-note { margin: -4px 0 0; font-size: 13px; color: var(--muted); }
+.home-pick-up .empty { margin: 0; font-size: 13px; padding: 0; }
+.home-pick-up-all { align-self: flex-start; font-size: 13px; }
+.home-pick-up .hire-actions { justify-content: flex-end; }
+.home-pick-up .hire-actions .btn { flex: none; min-width: 110px; }
 .home-startup { align-self: center; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); cursor: pointer; }
 .home-startup input { accent-color: var(--amber); }
 .home-learn-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }

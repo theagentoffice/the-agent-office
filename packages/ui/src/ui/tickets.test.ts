@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CLAUDE_MODEL_MENU, fitsAssignment, type Health, type RunnerChoice, type RunnerDefaults, type SourceStatus, type SpaceHire, type Ticket } from '@shared';
-import { cardSetup, fitsRepo, fitsStatus, foundFor, hiddenMatchHint, sourceSummary, spaceSetup, ticketRepoKey, withFound } from './tickets.js';
+import { CLAUDE_MODEL_MENU, fitsAssignment, type Agent, type Health, type RunnerChoice, type RunnerDefaults, type SourceStatus, type SpaceHire, type Ticket } from '@shared';
+import { boardEmpty, cardInputs, cardSetup, filterBoard, fitsRepo, fitsStatus, foundFor, hiddenMatchHint, sourceSummary, spaceSetup, ticketRepoKey, withFound } from './tickets.js';
 
 describe('hire panel source summary', () => {
   for (const status of ['disabled', 'unconfigured', 'connecting', 'error'] satisfies SourceStatus[]) {
@@ -80,6 +80,54 @@ describe('hire panel tracker results', () => {
   });
 });
 
+describe('what the space’s Filter lets through, for Hire and Home', () => {
+  const health = {
+    factory: 'disabled',
+    tracker: { id: 'github', status: 'ok', error: null, lastPoll: null },
+    trackers: {
+      jira: { id: 'jira', status: 'ok', error: null, lastPoll: null },
+      linear: { id: 'linear', status: 'unconfigured', error: null, lastPoll: null },
+      github: { id: 'github', status: 'ok', error: null, lastPoll: null },
+    },
+  } as Health;
+  const ticket = (key: string, more: Partial<Ticket> = {}): Ticket => ({
+    key, source: key.startsWith('jira:') ? 'jira' : 'github', summary: key, description: null, type: null, status: 'Open', phase: null, points: null,
+    url: null, assignees: [], assignedToMe: false, repo: null, fetchedAt: '', ...more,
+  });
+  const tickets = [
+    ticket('acme/web#3'),
+    ticket('acme/web#12', { assignees: ['Ada'] }),
+    ticket('acme/api#7', { status: 'In_Progress' }),
+    ticket('acme/web#9'),
+    ticket('jira:MP-50'),
+  ];
+  const state = {
+    health, tickets, agents: [{ ticketKey: 'acme/web#9' }] as Agent[],
+    filterSource: null, filterMine: false, filterUnassigned: false, filterRepos: [], filterStatuses: [],
+  } satisfies Parameters<typeof filterBoard>[0];
+  const keys = (s: Parameters<typeof filterBoard>[0]) => filterBoard(s, s.tickets).inStatus.map((t) => t.key);
+
+  it('lists the picked source’s tickets newest first, leaving out ones with a worker', () => {
+    assert.deepEqual(keys(state), ['acme/web#12', 'acme/api#7', 'acme/web#3']);
+    assert.deepEqual(keys({ ...state, filterSource: 'jira' }), ['jira:MP-50']);
+  });
+
+  it('narrows by Assignment, Repo and Status', () => {
+    assert.deepEqual(keys({ ...state, filterUnassigned: true }), ['acme/api#7', 'acme/web#3']);
+    assert.deepEqual(keys({ ...state, filterRepos: ['acme/web'] }), ['acme/web#12', 'acme/web#3']);
+    assert.deepEqual(keys({ ...state, filterStatuses: ['in progress'] }), ['acme/api#7']);
+  });
+
+  it('says why nothing fits, in Hire’s words', () => {
+    const empty = (s: Parameters<typeof filterBoard>[0]) => boardEmpty(s, filterBoard(s, s.tickets));
+    assert.equal(empty(state), null);
+    assert.equal(empty({ ...state, filterSource: 'none' }), 'No ticket source for this space.');
+    assert.equal(empty({ ...state, filterMine: true }), 'No available ticket fits the Assignment ticked under Filter. Untick it to see everything.');
+    assert.equal(empty({ ...state, filterStatuses: ['done'] }), 'No available ticket fits the Status ticked under Filter. Untick them to see everything.');
+    assert.equal(empty({ ...state, agents: tickets.map((t) => ({ ticketKey: t.key })) as Agent[] }), 'Every ticket on the board already has a worker.');
+  });
+});
+
 describe('what a hire card starts on', () => {
   const codexMenu = { models: [{ value: null, label: 'Default' }, { value: 'gpt-5.5', label: 'GPT-5.5' }], efforts: [{ value: 'high', label: 'High' }, { value: 'low', label: 'Low' }] };
   const state = (ready: RunnerChoice[]) => ({
@@ -128,6 +176,29 @@ describe('what a hire card starts on', () => {
     // Back on Claude, the pick is there again.
     assert.deepEqual(cardSetup(picked, claude.runner, claude.setup), picked.setup);
     assert.deepEqual(cardSetup(undefined, codex.runner, codex.setup), codex.setup);
+  });
+});
+
+describe('when the ticket cards are drawn again', () => {
+  // One office, so only the worker differs between two snapshots of it.
+  const office = {
+    filterMine: false, filterUnassigned: false, filterSource: null, filterStatuses: [], filterRepos: [], tickets: [], repos: [], queue: [],
+    health: {}, limits: { maxConcurrentAgents: 1, deskCount: 6 }, workerDefaults: {}, autoApprove: false, personas: [], repoPersonas: [],
+    currentSpaceId: 'main', spaces: [], runner: null, runnerDefaults: {}, enabledRunners: [],
+  };
+  const state = (status: Agent['status']) => ({
+    ...office,
+    agents: [{ id: 'ava', ticketKey: 'QA-1', builtInPam: false, status, deskIndex: 0, spaceId: 'main' }],
+  }) as unknown as Parameters<typeof cardInputs>[0];
+  const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+  it('is when a worker stops counting against the running-worker limit, on the same ticket', () => {
+    assert.equal(same(cardInputs(state('working')), cardInputs(state('idle'))), false);
+    assert.equal(same(cardInputs(state('needs_you')), cardInputs(state('idle'))), false);
+  });
+
+  it('is not when a busy worker only goes on being busy', () => {
+    assert.equal(same(cardInputs(state('working')), cardInputs(state('needs_you'))), true);
   });
 });
 

@@ -184,3 +184,17 @@ export function showMeBlocked(id: HomeItemId, agents: readonly Target[], selecte
 export function spaceBlocked(spaceCount: number): string | null {
   return spaceCount >= MAX_SPACES ? `An office has at most ${MAX_SPACES} spaces` : null;
 }
+
+/** How many of the newest tickets Home lists; See all in Hire shows the rest. */
+export const PICK_UP_MAX = 5;
+
+/**
+ * The tickets Home offers to pick up, from those the Filter lets through,
+ * newest first: none already queued at the door, which nobody can hire for
+ * again, at most PICK_UP_MAX, and whether there are more to see in Hire.
+ */
+export function pickUpTickets<T extends { key: string }>(tickets: readonly T[], queue: ReadonlyArray<{ ticketKey: string }>): { shown: T[]; more: boolean } {
+  const queued = new Set(queue.map((q) => q.ticketKey));
+  const open = tickets.filter((t) => !queued.has(t.key));
+  return { shown: open.slice(0, PICK_UP_MAX), more: open.length > PICK_UP_MAX };
+}
