@@ -180,6 +180,8 @@ export function cardInputs(s: Store['state']): unknown[] {
     s.repoPersonas,
     // Which tickets have someone on them, not what each one is doing.
     s.agents.map((a) => a.ticketKey).join('\n'),
+    // How many count against the running-worker limit, so a card is let go of the limit as soon as one goes idle.
+    s.agents.filter(countsAgainstHireLimit).length,
     s.currentSpaceId,
     // The agent the space saved, which the cards start from. Not its repo, which a tick on a card saves, so the list stays open.
     s.spaces.find((sp) => sp.id === s.currentSpaceId)?.hire?.runner,

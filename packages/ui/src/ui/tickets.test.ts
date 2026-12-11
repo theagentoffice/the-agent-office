@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { CLAUDE_MODEL_MENU, fitsAssignment, type Agent, type Health, type RunnerChoice, type RunnerDefaults, type SourceStatus, type SpaceHire, type Ticket } from '@shared';
-import { boardEmpty, cardSetup, filterBoard, fitsRepo, fitsStatus, foundFor, hiddenMatchHint, sourceSummary, spaceSetup, ticketRepoKey, withFound } from './tickets.js';
+import { boardEmpty, cardInputs, cardSetup, filterBoard, fitsRepo, fitsStatus, foundFor, hiddenMatchHint, sourceSummary, spaceSetup, ticketRepoKey, withFound } from './tickets.js';
 
 describe('hire panel source summary', () => {
   for (const status of ['disabled', 'unconfigured', 'connecting', 'error'] satisfies SourceStatus[]) {
@@ -176,6 +176,29 @@ describe('what a hire card starts on', () => {
     // Back on Claude, the pick is there again.
     assert.deepEqual(cardSetup(picked, claude.runner, claude.setup), picked.setup);
     assert.deepEqual(cardSetup(undefined, codex.runner, codex.setup), codex.setup);
+  });
+});
+
+describe('when the ticket cards are drawn again', () => {
+  // One office, so only the worker differs between two snapshots of it.
+  const office = {
+    filterMine: false, filterUnassigned: false, filterSource: null, filterStatuses: [], filterRepos: [], tickets: [], repos: [], queue: [],
+    health: {}, limits: { maxConcurrentAgents: 1, deskCount: 6 }, workerDefaults: {}, autoApprove: false, personas: [], repoPersonas: [],
+    currentSpaceId: 'main', spaces: [], runner: null, runnerDefaults: {}, enabledRunners: [],
+  };
+  const state = (status: Agent['status']) => ({
+    ...office,
+    agents: [{ id: 'ava', ticketKey: 'QA-1', builtInPam: false, status, deskIndex: 0, spaceId: 'main' }],
+  }) as unknown as Parameters<typeof cardInputs>[0];
+  const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+  it('is when a worker stops counting against the running-worker limit, on the same ticket', () => {
+    assert.equal(same(cardInputs(state('working')), cardInputs(state('idle'))), false);
+    assert.equal(same(cardInputs(state('needs_you')), cardInputs(state('idle'))), false);
+  });
+
+  it('is not when a busy worker only goes on being busy', () => {
+    assert.equal(same(cardInputs(state('working')), cardInputs(state('needs_you'))), true);
   });
 });
 
