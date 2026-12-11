@@ -110,6 +110,13 @@ test.describe('Home: Tickets to pick up', () => {
     const order = await page.locator('#homePanel .home > *').evaluateAll((nodes) => nodes.map((n) => n.className));
     expect(order.indexOf('home-section home-pick-up')).toBe(order.indexOf('home-section home-learn') + 1);
     expect(order.at(-1)).toBe('home-startup');
+    // Home's cards keep their buttons small at the right, Discuss last.
+    const actions = section.locator('.ticket', { hasText: 'QA-7' }).locator('.hire-actions');
+    await expect(actions.getByRole('button')).toHaveText(['Hire a worker', 'Discuss']);
+    const row = (await actions.boundingBox())!;
+    const discuss = (await actions.getByRole('button', { name: 'Discuss' }).boundingBox())!;
+    expect(discuss.width).toBeLessThan(row.width / 3);
+    expect(discuss.x + discuss.width).toBeCloseTo(row.x + row.width, 0);
     await section.evaluate((n) => n.scrollIntoView({ block: 'start' }));
     await shot(page, '1-home-tickets');
 

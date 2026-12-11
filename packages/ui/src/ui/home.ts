@@ -261,7 +261,11 @@ export function mountHome(store: Store): void {
     const deskFree = state.agents.filter(countsAgainstHireLimit).length < state.limits.maxConcurrentAgents;
     const full = store.isSpaceFull();
     for (const ticket of filtered.inStatus.slice(0, PICK_UP_MAX)) {
-      pickUp.appendChild(ticketCard(store, ticket, { deskFree, full, queued: queued.has(ticket.key) }));
+      const card = ticketCard(store, ticket, { deskFree, full, queued: queued.has(ticket.key) });
+      // Home's cards are wide, so their buttons keep their own size at the right, Discuss last.
+      const actions = card.querySelector('.hire-actions');
+      if (actions?.firstElementChild) actions.appendChild(actions.firstElementChild);
+      pickUp.appendChild(card);
     }
     if (filtered.inStatus.length > PICK_UP_MAX) {
       pickUp.appendChild(button('See all in Hire', 'link-button home-pick-up-all', null, () => openHire(() => document.getElementById('ticketSearch'))));
