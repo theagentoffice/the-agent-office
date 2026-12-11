@@ -4,7 +4,7 @@ import type { Store, UiState, View } from '../state/store.js';
 import { trackStyle } from './cards.js';
 import { $, BUTTON_ICONS, clear, el, iconSvg, TEXT_ICONS } from './dom.js';
 import {
-  HOME_GROUPS, HOME_ITEMS, HOME_SEEN, HOME_VIEWS, checklistMode, isLead, isPrinciplesSkill, loadHome, progressLabel, saveHome, seenInOffice, showMeBlocked, showMeWorker, spaceBlocked, welcomeLine, withDone, withToggled,
+  HOME_GROUPS, HOME_ITEMS, HOME_SEEN, HOME_VIEWS, checklistMode, isLead, isPrinciplesSkill, loadHome, pickUpTickets, progressLabel, saveHome, seenInOffice, showMeBlocked, showMeWorker, spaceBlocked, welcomeLine, withDone, withToggled,
   type HomeItemId, type HomeSaved,
 } from './home-logic.js';
 import { openLibraryTab } from './library.js';
@@ -21,8 +21,6 @@ const NO_PAM = 'Pam is not in yet';
 const NO_WORKERS = 'Nobody hired yet';
 /** How long the well done shows once the last item ticks. */
 const WELL_DONE_MS = 4000;
-/** How many of the newest tickets Home lists; See all in Hire shows the rest. */
-const PICK_UP_MAX = 5;
 
 /**
  * Pick your view's sketches, drawn in the theme's colours (styles.css) so they
@@ -257,17 +255,21 @@ export function mountHome(store: Store): void {
       pickUp.appendChild(el('p', 'empty', empty));
       return;
     }
-    const queued = new Set(state.queue.map((q) => q.ticketKey));
+    const { shown, more } = pickUpTickets(filtered.inStatus, state.queue);
+    if (!shown.length) {
+      pickUp.appendChild(el('p', 'empty', 'Every ticket that fits is already queued at the door.'));
+      return;
+    }
     const deskFree = state.agents.filter(countsAgainstHireLimit).length < state.limits.maxConcurrentAgents;
     const full = store.isSpaceFull();
-    for (const ticket of filtered.inStatus.slice(0, PICK_UP_MAX)) {
-      const card = ticketCard(store, ticket, { deskFree, full, queued: queued.has(ticket.key) });
+    for (const ticket of shown) {
+      const card = ticketCard(store, ticket, { deskFree, full, queued: false });
       // Home's cards are wide, so their buttons keep their own size at the right, Discuss last.
       const actions = card.querySelector('.hire-actions');
       if (actions?.firstElementChild) actions.appendChild(actions.firstElementChild);
       pickUp.appendChild(card);
     }
-    if (filtered.inStatus.length > PICK_UP_MAX) {
+    if (more) {
       pickUp.appendChild(button('See all in Hire', 'link-button home-pick-up-all', null, () => openHire(() => document.getElementById('ticketSearch'))));
     }
   }

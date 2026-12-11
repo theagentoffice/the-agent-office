@@ -33,8 +33,8 @@ function withJira(health: Row): Row {
   return { ...health, tracker: ok, trackers: { ...health.trackers, jira: ok } };
 }
 
-/** Opens the office with Jira connected and seven tickets on its board; `full` leaves no desk free. */
-async function open(page: Page, view: string, { full = false } = {}): Promise<void> {
+/** Opens the office with Jira connected and seven tickets on its board; `full` leaves no desk free, and `queued` waits at the door. */
+async function open(page: Page, view: string, { full = false, queued = [] as string[] } = {}): Promise<void> {
   const user = { id: USER_ID, aud: 'authenticated', role: 'authenticated', email: 'qa@example.com', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' };
   const session = { access_token: 'qa-access', refresh_token: 'qa-refresh', token_type: 'bearer', expires_in: 86400, expires_at: 4102444800, user };
   await page.addInitScript(([key, value, shown]) => {
@@ -62,6 +62,7 @@ async function open(page: Page, view: string, { full = false } = {}): Promise<vo
     health: withJira(snapshot.health),
     onboarding: { ...snapshot.onboarding, done: ['power', 'code', 'hire'], tourDismissed: true },
     ...(full ? { limits: { ...snapshot.limits, deskCount: 0 } } : {}),
+    ...(queued.length ? { queue: queued.map((ticketKey) => ({ ticketKey, summary: ticketKey })) } : {}),
   });
   await page.route('**/api/state', async (route) => {
     const res = await route.fetch();
@@ -185,6 +186,13 @@ test.describe('Home: Tickets to pick up', () => {
     await card.getByRole('button', { name: 'Discuss' }).click();
     await expect.poll(() => sent).not.toBeNull();
     expect(sent).toMatchObject({ ticketKey: 'QA-7', repo: HOME, discuss: true, spaceId: 'main' });
+  });
+
+  test('leaves out tickets queued at the door, so older ones that can be picked up show', async ({ page }) => {
+    await open(page, 'office', { queued: ['QA-7', 'QA-6', 'QA-5', 'QA-4', 'QA-3'] });
+    await expect(cards(page)).toHaveText(['QA-2', 'QA-1']);
+    await expect(pickUp(page).getByRole('button', { name: 'Queued at the door' })).toHaveCount(0);
+    await expect(pickUp(page).getByRole('button', { name: 'See all in Hire' })).toHaveCount(0);
   });
 
   test('greys out its buttons in a full space, with the reason Hire gives', async ({ page }) => {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { MAX_SPACES, type Agent } from '@shared';
 import {
-  HOME_GROUPS, HOME_ITEMS, checklistMode, isPrinciplesSkill, loadHome, progressLabel, saveHome, seenInOffice, showMeBlocked, showMeWorker, spaceBlocked, welcomeLine, withDone, withToggled, type HomeSaved,
+  HOME_GROUPS, HOME_ITEMS, checklistMode, isPrinciplesSkill, loadHome, pickUpTickets, progressLabel, saveHome, seenInOffice, showMeBlocked, showMeWorker, spaceBlocked, welcomeLine, withDone, withToggled, type HomeSaved,
 } from './home-logic.js';
 
 const agent = (id: string, extra: Partial<Agent> = {}) =>
@@ -181,5 +181,22 @@ describe("Home's welcome line", () => {
     assert.equal(welcomeLine(0), 'Hire your first worker to get started');
     assert.equal(welcomeLine(1), '1 worker at their desk');
     assert.equal(welcomeLine(3), '3 workers at their desks');
+  });
+});
+
+describe("Home's tickets to pick up", () => {
+  const tickets = ['QA-9', 'QA-8', 'QA-7', 'QA-6', 'QA-5', 'QA-4', 'QA-3'].map((key) => ({ key }));
+  const keys = (queue: string[]) => {
+    const { shown, more } = pickUpTickets(tickets, queue.map((ticketKey) => ({ ticketKey })));
+    return { shown: shown.map((t) => t.key), more };
+  };
+
+  it('lists the newest five, and says Hire has more', () => {
+    assert.deepEqual(keys([]), { shown: ['QA-9', 'QA-8', 'QA-7', 'QA-6', 'QA-5'], more: true });
+  });
+
+  it('leaves out tickets queued at the door, so they do not push one that can be picked up off the list', () => {
+    assert.deepEqual(keys(['QA-9', 'QA-8', 'QA-7', 'QA-6', 'QA-5']), { shown: ['QA-4', 'QA-3'], more: false });
+    assert.deepEqual(keys(tickets.map((t) => t.key)), { shown: [], more: false });
   });
 });
