@@ -2862,21 +2862,28 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     }
   });
 
-  /** Why a skills import's link and place will not do, or null: a link, and General skills or a repo's. */
-  const importProblem = (url: unknown, scope: unknown, repo: unknown): string | null => {
+  /** Why a skills import's link and place will not do, or null: a link, and General skills or a repo, by its path. */
+  const importProblem = (url: unknown, scope: unknown, repoPath: unknown): string | null => {
     if (typeof url !== 'string' || !url.trim()) return 'url is required.';
     if (scope !== 'global' && scope !== 'repo') return 'scope must be global or repo.';
-    if (scope === 'repo' && (typeof repo !== 'string' || !repo)) return 'repo is required for repo-scoped skills.';
+    if (scope === 'repo' && (typeof repoPath !== 'string' || !repoPath)) return 'repoPath is required for repo-scoped skills.';
     return null;
   };
 
+  /** The checkout a repo import goes into, by path, as two repos can share a folder name. */
+  const importCheckout = async (repoPath: string) => {
+    const found = (await listRepos(cfg)).find((r) => r.path === repoPath);
+    if (!found) throw new Error(`Add ${repoPath} to the office to import skills into it.`);
+    return withWorktrees(found);
+  };
+
   app.post('/api/skills/import/scan', async (req, reply) => {
-    const { url, scope, repo } = (req.body ?? {}) as { url?: unknown; scope?: unknown; repo?: unknown };
-    const problem = importProblem(url, scope, repo);
+    const { url, scope, repoPath } = (req.body ?? {}) as { url?: unknown; scope?: unknown; repoPath?: unknown };
+    const problem = importProblem(url, scope, repoPath);
     if (problem) return reply.code(400).send({ error: problem });
     try {
       const { scanSkillLink } = await import('../skills/index.js');
-      const scan: SkillImportScan = await scanSkillLink(url as string, scope === 'repo' ? await skillCheckout(repo as string) : undefined);
+      const scan: SkillImportScan = await scanSkillLink(url as string, scope === 'repo' ? await importCheckout(repoPath as string) : undefined);
       return scan;
     } catch (err) {
       return fail(reply, err);
@@ -2884,13 +2891,15 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
   });
 
   app.post('/api/skills/import', async (req, reply) => {
-    const { url, scope, repo, skills } = (req.body ?? {}) as { url?: unknown; scope?: unknown; repo?: unknown; skills?: unknown };
-    const problem = importProblem(url, scope, repo)
+    const { url, scope, repoPath, skills } = (req.body ?? {}) as { url?: unknown; scope?: unknown; repoPath?: unknown; skills?: unknown };
+    const problem = importProblem(url, scope, repoPath)
       ?? (Array.isArray(skills) && skills.length && skills.every((s) => typeof s === 'string') ? null : 'skills must list the skills to import.');
     if (problem) return reply.code(400).send({ error: problem });
     try {
       const { importSkillLink } = await import('../skills/index.js');
-      const result: SkillImportResult = await importSkillLink(url as string, skills as string[], scope === 'repo' ? await skillCheckout(repo as string) : undefined, await allCheckouts());
+      const checkout = scope === 'repo' ? await importCheckout(repoPath as string) : undefined;
+      // A repo's skills link into that checkout alone, not another of the same name.
+      const result: SkillImportResult = await importSkillLink(url as string, skills as string[], checkout, checkout ? [checkout] : await allCheckouts());
       return result;
     } catch (err) {
       return fail(reply, err);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, describe, it } from 'node:test';
@@ -19,16 +19,17 @@ const { openDb, Repositories } = await import('../db/index.js');
 const { buildServer } = await import('../http/server.js');
 const { SESSION_HEADER } = await import('../session.js');
 const { forgetRepoCache } = await import('../git/repos.js');
-const { findSkills, parseSkillSource } = await import('./import.js');
+const { findSkills, installSkills, parseSkillSource } = await import('./import.js');
 const { createSkill } = await import('./library.js');
 const { linkForAllTools } = await import('./sync.js');
 
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, stdio: 'pipe' });
+const commit = (cwd: string) => git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '--allow-empty', '-m', 'skills');
 
 /** Writes a skill folder holding a SKILL.md. */
-function writeSkill(dir: string, name: string, description = `Does ${name}.`): void {
+function writeSkill(dir: string, name: string, frontmatter = `name: ${name}\ndescription: Does ${name}.`): void {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: ${description}\n---\nSteps for ${name}.\n`);
+  writeFileSync(join(dir, 'SKILL.md'), `---\n${frontmatter}\n---\nSteps for ${name}.\n`);
 }
 
 // Outside the repo: what its links point at, which must never be read.
@@ -45,6 +46,8 @@ writeFileSync(join(source, 'skills', 'create-pr', 'scripts', 'open.sh'), 'gh pr 
 symlinkSync(join(outside, 'secret.txt'), join(source, 'skills', 'create-pr', 'secret.txt'));
 writeSkill(join(source, 'plugins', 'tickets', 'skills', 'draft-ticket'), 'draft-ticket');
 writeSkill(join(source, 'skills', 'Bad_Name'), 'Bad_Name');
+writeSkill(join(source, 'skills', 'no-description'), 'no-description', 'name: no-description');
+writeSkill(join(source, 'skills', 'no-name'), 'no-name', 'description: Has no name.');
 writeSkill(join(source, 'node_modules', 'left-out'), 'left-out');
 symlinkSync(join(outside, 'sneaky'), join(source, 'skills', 'sneaky'));
 symlinkSync(outside, join(source, 'escape'));
@@ -52,18 +55,32 @@ mkdirSync(join(source, 'docs'), { recursive: true });
 writeFileSync(join(source, 'docs', 'README.md'), 'No skills here.\n');
 git(source, 'init', '-q', '-b', 'main');
 git(source, 'add', '-A');
-git(source, '-c', 'user.name=t', '-c', 'user.email=t@example.test', 'commit', '-q', '-m', 'skills');
+commit(source);
+// A branch whose name has a slash, holding one more skill.
+git(source, 'checkout', '-q', '-b', 'feature/docs');
+writeSkill(join(source, 'extra', 'release-notes'), 'release-notes');
+git(source, 'add', '-A');
+commit(source);
+git(source, 'checkout', '-q', 'main');
 
-// The link people paste, which git fetches from the local repo instead.
-const LINK = 'https://git.example.test/acme/skills.git';
+// The GitHub link people paste, which git fetches from the local repo instead.
+// gh is left off PATH, so nothing asks GitHub.
+const LINK = 'https://github.com/agent-office-test/skills-fixture';
 process.env.GIT_CONFIG_COUNT = '1';
 process.env.GIT_CONFIG_KEY_0 = `url.file://${source}.insteadOf`;
-process.env.GIT_CONFIG_VALUE_0 = LINK;
+process.env.GIT_CONFIG_VALUE_0 = `${LINK}.git`;
+const bin = join(home, 'bin');
+mkdirSync(bin);
+symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(bin, 'git'));
+process.env.PATH = bin;
 
-// A repo the office knows, to import into.
-const app = join(home, 'app');
-mkdirSync(app, { recursive: true });
-git(app, 'init', '-q', '-b', 'main');
+// Two repos the office knows with the same folder name, to import into.
+const acmeApp = join(home, 'acme', 'app');
+const customerApp = join(home, 'customer', 'app');
+for (const app of [acmeApp, customerApp]) {
+  mkdirSync(app, { recursive: true });
+  git(app, 'init', '-q', '-b', 'main');
+}
 
 after(() => {
   rmSync(home, { recursive: true, force: true });
@@ -73,12 +90,15 @@ afterEach(() => {
   for (const dir of ['.claude', '.agents', '.cursor', '.copilot', '.agent-office/skills', '.agent-office/skills-state.json']) {
     rmSync(join(home, dir), { recursive: true, force: true });
   }
+  for (const app of [acmeApp, customerApp]) {
+    for (const dir of ['.claude', '.agents', '.cursor', '.github']) rmSync(join(app, dir), { recursive: true, force: true });
+  }
 });
 
 async function office() {
   const cfg = structuredClone(DEFAULT_CONFIG);
   cfg.port = 0;
-  cfg.repos = { ...cfg.repos, default: null, byProject: {}, known: [{ path: app, baseBranch: 'main' }], roots: [] };
+  cfg.repos = { ...cfg.repos, default: null, byProject: {}, known: [acmeApp, customerApp].map((path) => ({ path, baseBranch: 'main' })), roots: [] };
   forgetRepoCache();
   const token = 'test-token';
   const server = await buildServer({
@@ -99,64 +119,100 @@ async function office() {
 }
 
 describe('reading a skills link', () => {
-  it('reads a repo, its folder links and its file links', () => {
+  it('reads a GitHub repo, and a link to a folder in one', () => {
     assert.deepEqual(parseSkillSource('anthropics/skills'), {
       ref: { url: 'https://github.com/anthropics/skills.git', name: 'skills', github: 'anthropics/skills' },
-      branch: null,
-      folder: '',
+      tree: [],
     });
-    const folder = parseSkillSource('https://github.com/anthropics/skills/tree/main/skills/pdf');
-    assert.equal(folder?.ref.github, 'anthropics/skills');
-    assert.equal(folder?.branch, 'main');
-    assert.equal(folder?.folder, 'skills/pdf');
-    assert.equal(parseSkillSource('github.com/anthropics/skills/blob/v2/skills/pdf/SKILL.md')?.folder, 'skills/pdf');
-    assert.equal(parseSkillSource('https://github.com/anthropics/skills/tree/main/my%20skills')?.folder, 'my skills');
-    assert.equal(parseSkillSource(LINK)?.ref.github, null);
+    assert.deepEqual(parseSkillSource('https://github.com/anthropics/skills/tree/main/skills/pdf')?.tree, ['main', 'skills', 'pdf']);
+    assert.deepEqual(parseSkillSource('github.com/anthropics/skills/tree/main/my%20skills')?.tree, ['main', 'my skills']);
+    assert.equal(parseSkillSource('git@github.com:anthropics/skills.git')?.ref.github, 'anthropics/skills');
   });
 
-  it('turns away what is not a repo link, or climbs out of the repo', () => {
-    for (const bad of ['', 'not a link', '/Users/me/skills', 'https://github.com/a/b/tree/main/../../etc', 'https://github.com/a/b/tree/main/%E0%A4%A']) {
+  it('turns away what is not a GitHub repo, or climbs out of the repo', () => {
+    for (const bad of [
+      '',
+      'not a link',
+      '/Users/me/skills',
+      'https://gitlab.com/acme/skills',
+      'https://127.0.0.1:8443/internal/skills.git',
+      'user@internal-host:team/skills.git',
+      'https://github.com/a/b/tree/main/../../etc',
+      'https://github.com/a/b/tree/main/%E0%A4%A',
+    ]) {
       assert.equal(parseSkillSource(bad), null, bad);
     }
   });
 });
 
 describe('finding skills in a repo', () => {
-  const ref = (folder = '') => ({ ...parseSkillSource(LINK)!, folder });
+  const ref = parseSkillSource(LINK)!.ref;
 
   it('finds nested skills, leaving out node_modules and links', () => {
-    const found = findSkills(source, ref());
+    const found = findSkills(source, '', ref);
     assert.deepEqual(found.map((s) => [s.id, s.path]), [
       ['draft-ticket', 'plugins/tickets/skills/draft-ticket'],
       ['Bad_Name', 'skills/Bad_Name'],
       ['create-pr', 'skills/create-pr'],
+      ['no-description', 'skills/no-description'],
+      ['no-name', 'skills/no-name'],
     ]);
     assert.equal(found.find((s) => s.id === 'create-pr')?.description, 'Does create-pr.');
     assert.match(found.find((s) => s.id === 'Bad_Name')?.problem ?? '', /can't be a skill name/);
   });
 
+  it('turns away a SKILL.md with no name or no description', () => {
+    const found = findSkills(source, '', ref);
+    assert.match(found.find((s) => s.id === 'no-description')?.problem ?? '', /gives no description/);
+    assert.match(found.find((s) => s.id === 'no-name')?.problem ?? '', /gives no name/);
+    assert.equal(found.find((s) => s.id === 'create-pr')?.problem, null);
+  });
+
   it('looks only in the folder a link points at', () => {
-    assert.deepEqual(findSkills(source, ref('plugins')).map((s) => s.id), ['draft-ticket']);
-    assert.deepEqual(findSkills(source, ref('skills/create-pr')).map((s) => s.id), ['create-pr']);
-    assert.deepEqual(findSkills(source, ref('docs')), []);
+    assert.deepEqual(findSkills(source, 'plugins', ref).map((s) => s.id), ['draft-ticket']);
+    assert.deepEqual(findSkills(source, 'skills/create-pr', ref).map((s) => s.id), ['create-pr']);
+    assert.deepEqual(findSkills(source, 'docs', ref), []);
   });
 
   it('refuses a folder that is missing, or a link out of the repo', () => {
-    assert.throws(() => findSkills(source, ref('nowhere')), /has no folder called nowhere/);
-    assert.throws(() => findSkills(source, ref('escape')), /has no folder called escape/);
+    assert.throws(() => findSkills(source, 'nowhere', ref), /has no folder called nowhere/);
+    assert.throws(() => findSkills(source, 'escape', ref), /has no folder called escape/);
   });
 
   it('says which names the library already has, and which a tool has of its own', () => {
     createSkill('create-pr', 'create-pr', 'Mine', 'global', null);
     writeSkill(join(home, '.claude', 'skills', 'draft-ticket'), 'draft-ticket');
-    const found = findSkills(source, ref());
+    const found = findSkills(source, '', ref);
     assert.deepEqual(found.find((s) => s.id === 'create-pr'), { id: 'create-pr', description: 'Does create-pr.', path: 'skills/create-pr', exists: true, problem: null });
     const ticket = found.find((s) => s.id === 'draft-ticket')!;
     assert.equal(ticket.exists, false);
     assert.match(ticket.problem ?? '', /Claude Code already has its own skill called draft-ticket/);
-    // In a repo, the general create-pr is no clash to replace, and draft-ticket is free.
-    const inApp = findSkills(source, ref(), { name: 'app', path: app });
+    // In a repo, draft-ticket is free.
+    const inApp = findSkills(source, '', ref, { name: 'app', path: acmeApp });
     assert.equal(inApp.find((s) => s.id === 'draft-ticket')?.problem, null);
+  });
+});
+
+describe('copying skills into the library', () => {
+  const ref = parseSkillSource(LINK)!.ref;
+
+  it('leaves the library as it was when one skill fails to copy', () => {
+    const mine = createSkill('create-pr', 'create-pr', 'Mine', 'global', null);
+    const before = readFileSync(join(mine.path, 'SKILL.md'), 'utf8');
+    // A repo whose second skill can't be read, as when the disk fails partway.
+    const broken = join(home, 'broken-repo');
+    writeSkill(join(broken, 'create-pr'), 'create-pr');
+    writeSkill(join(broken, 'locked'), 'locked');
+    writeFileSync(join(broken, 'locked', 'notes.md'), 'unreadable');
+    chmodSync(join(broken, 'locked', 'notes.md'), 0o000);
+    try {
+      assert.throws(() => installSkills(broken, '', ref, ['create-pr', 'locked'], undefined, []), /EACCES/);
+    } finally {
+      chmodSync(join(broken, 'locked', 'notes.md'), 0o644);
+    }
+    assert.equal(readFileSync(join(mine.path, 'SKILL.md'), 'utf8'), before, 'the old create-pr is kept');
+    assert.ok(!existsSync(join(home, '.agent-office', 'skills', 'global', 'locked')));
+    assert.deepEqual(readdirSync(join(home, '.agent-office')).filter((f) => f.startsWith('skill-import-')), [], 'nothing left aside');
   });
 });
 
@@ -166,8 +222,8 @@ describe('importing skills over HTTP', () => {
     const scan = await post('/api/skills/import/scan', { url: LINK, scope: 'global' });
     assert.equal(scan.statusCode, 200, scan.body);
     const found = scan.json() as SkillImportScan;
-    assert.equal(found.source, LINK);
-    assert.deepEqual(found.skills.map((s) => s.id), ['draft-ticket', 'Bad_Name', 'create-pr']);
+    assert.equal(found.source, 'agent-office-test/skills-fixture');
+    assert.deepEqual(found.skills.map((s) => s.id), ['draft-ticket', 'Bad_Name', 'create-pr', 'no-description', 'no-name']);
 
     const res = await post('/api/skills/import', { url: LINK, scope: 'global', skills: ['create-pr', 'draft-ticket'] });
     assert.equal(res.statusCode, 200, res.body);
@@ -178,6 +234,16 @@ describe('importing skills over HTTP', () => {
     assert.ok(!existsSync(join(copied, 'secret.txt')), 'a link out of the repo is not copied');
     assert.ok(!existsSync(join(copied, '.git')));
     assert.equal(readlinkSync(join(home, '.claude', 'skills', 'create-pr')), copied);
+    await server.close();
+  });
+
+  it('reads a branch whose name has a slash from a folder link', async () => {
+    const { server, post } = await office();
+    const scan = await post('/api/skills/import/scan', { url: `${LINK}/tree/feature/docs/extra`, scope: 'global' });
+    assert.equal(scan.statusCode, 200, scan.body);
+    assert.deepEqual((scan.json() as SkillImportScan).skills.map((s) => [s.id, s.path]), [['release-notes', 'extra/release-notes']]);
+    const main = await post('/api/skills/import/scan', { url: `${LINK}/tree/main/plugins`, scope: 'global' });
+    assert.deepEqual((main.json() as SkillImportScan).skills.map((s) => s.id), ['draft-ticket']);
     await server.close();
   });
 
@@ -193,22 +259,23 @@ describe('importing skills over HTTP', () => {
     await server.close();
   });
 
-  it("imports into a repo's skills, linked into its checkout", async () => {
+  it('imports into the repo picked by its path, not another of the same name', async () => {
     const { server, post } = await office();
-    const scan = await post('/api/skills/import/scan', { url: LINK, scope: 'repo', repo: 'app' });
+    const scan = await post('/api/skills/import/scan', { url: LINK, scope: 'repo', repoPath: customerApp });
     assert.equal(scan.statusCode, 200, scan.body);
-    const res = await post('/api/skills/import', { url: LINK, scope: 'repo', repo: 'app', skills: ['draft-ticket'] });
+    const res = await post('/api/skills/import', { url: LINK, scope: 'repo', repoPath: customerApp, skills: ['draft-ticket'] });
     assert.equal(res.statusCode, 200, res.body);
     const copied = join(home, '.agent-office', 'skills', 'repos', 'app', 'draft-ticket');
     assert.ok(existsSync(join(copied, 'SKILL.md')));
-    assert.equal(readlinkSync(join(app, '.claude', 'skills', 'draft-ticket')), copied);
+    assert.equal(readlinkSync(join(customerApp, '.claude', 'skills', 'draft-ticket')), copied);
+    assert.ok(!existsSync(join(acmeApp, '.claude', 'skills', 'draft-ticket')), 'not in the other app');
     assert.ok(!existsSync(join(home, '.claude', 'skills', 'draft-ticket')), 'not a general skill');
     await server.close();
   });
 
   it('copies nothing when one picked skill can not be imported', async () => {
     const { server, post } = await office();
-    for (const skills of [['create-pr', 'Bad_Name'], ['create-pr', 'left-out'], ['sneaky']]) {
+    for (const skills of [['create-pr', 'Bad_Name'], ['create-pr', 'no-description'], ['create-pr', 'left-out'], ['sneaky']]) {
       const res = await post('/api/skills/import', { url: LINK, scope: 'global', skills });
       assert.equal(res.statusCode, 400, res.body);
     }
@@ -221,10 +288,13 @@ describe('importing skills over HTTP', () => {
     const cases: Array<[string, unknown, RegExp]> = [
       ['/api/skills/import/scan', {}, /url is required/],
       ['/api/skills/import/scan', { url: LINK }, /scope must be global or repo/],
-      ['/api/skills/import/scan', { url: LINK, scope: 'repo' }, /repo is required/],
-      ['/api/skills/import/scan', { url: LINK, scope: 'repo', repo: 'nope' }, /Add nope to the office/],
-      ['/api/skills/import/scan', { url: 'not a link', scope: 'global' }, /is not a repo link/],
-      ['/api/skills/import/scan', { url: 'https://git.example.test/acme/missing.git', scope: 'global' }, /Could not/],
+      ['/api/skills/import/scan', { url: LINK, scope: 'repo' }, /repoPath is required/],
+      ['/api/skills/import/scan', { url: LINK, scope: 'repo', repoPath: '/nowhere/app' }, /Add \/nowhere\/app to the office/],
+      ['/api/skills/import/scan', { url: 'not a link', scope: 'global' }, /is not a GitHub repo link/],
+      ['/api/skills/import/scan', { url: 'https://127.0.0.1:8443/internal/skills.git', scope: 'global' }, /is not a GitHub repo link/],
+      ['/api/skills/import/scan', { url: 'https://github.com/agent-office-test/missing', scope: 'global' }, /Could not clone/],
+      ['/api/skills/import/scan', { url: `${LINK}/tree/nope/skills`, scope: 'global' }, /has no branch called nope/],
+      ['/api/skills/import/scan', { url: `${LINK}/tree/main/nowhere`, scope: 'global' }, /has no folder called nowhere/],
       ['/api/skills/import', { url: LINK, scope: 'global' }, /skills must list/],
       ['/api/skills/import', { url: LINK, scope: 'global', skills: [] }, /skills must list/],
       ['/api/skills/import', { url: LINK, scope: 'global', skills: [3] }, /skills must list/],

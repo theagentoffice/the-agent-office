@@ -17,6 +17,8 @@ import type {
   RepoAgentsInfo,
   RepoAgentsSyncInfo,
   RepoAgentToolInfo,
+  SkillImportFound,
+  SkillImportResult,
   SkillImportScan,
   SyncMatrixInfo,
   SkillsHealthInfo,
@@ -50,20 +52,7 @@ type LibraryForm =
   | { kind: 'repos'; chosen: string[]; error: string | null }
   /** A persona being made or edited; `id` is empty for a new one. */
   | { kind: 'persona'; draft: Persona; error: string | null }
-  /**
-   * Skills from a GitHub link, for General skills (`repo` null) or a repo's.
-   * `found` is what the link last read held, and `scanned` that link.
-   */
-  | {
-      kind: 'import';
-      url: string;
-      repo: string | null;
-      scanned: string;
-      found: SkillImportScan | null;
-      chosen: string[];
-      scanning: boolean;
-      error: string | null;
-    }
+  | ImportForm
   | {
       kind: 'edit';
       skillKey: string;
@@ -74,6 +63,22 @@ type LibraryForm =
       error: string | null;
       focusName: boolean;
     };
+
+/** Skills from a GitHub link, for General skills or a repo's. */
+export interface ImportForm {
+  kind: 'import';
+  url: string;
+  /** The repo picked, by path, as two can share a name; null for General skills. */
+  repoPath: string | null;
+  /** What the latest scan found, and the link and place it looked for; null until one finishes. */
+  found: SkillImportScan | null;
+  scanned: { url: string; repoPath: string | null } | null;
+  chosen: string[];
+  /** Counts the scans started, so an answer that comes back after a later one's is dropped. */
+  scans: number;
+  scanning: boolean;
+  error: string | null;
+}
 
 /** State for the Library window. */
 interface LibraryState {
@@ -1890,9 +1895,10 @@ function openNewSkillForm(): void {
   rerender();
 }
 
-/** Opens the import form, for the scope picked in the scope row. */
+/** Opens the import form, for the repo picked in the scope row, or General skills. */
 function openImportForm(): void {
-  state.form = { kind: 'import', url: '', repo: state.selectedRepo, scanned: '', found: null, chosen: [], scanning: false, error: null };
+  const repo = officeStore ? libraryRepos(officeStore).find((r) => r.name === state.selectedRepo) : undefined;
+  state.form = newImportForm(repo?.path ?? null);
   rerender();
 }
 
@@ -1929,28 +1935,76 @@ function formView(form: LibraryForm): HTMLElement {
   }
 }
 
-/** Reads the link for skills, saying which the place picked already has, then ticks the new ones. */
-async function scanImport(form: Extract<LibraryForm, { kind: 'import' }>): Promise<void> {
-  if (!form.url.trim()) {
+export function newImportForm(repoPath: string | null): ImportForm {
+  return { kind: 'import', url: '', repoPath, found: null, scanned: null, chosen: [], scans: 0, scanning: false, error: null };
+}
+
+/**
+ * Reads the link for skills in the place picked, ticking the ones new there.
+ * Only the latest scan's answer is kept: picking another place while one is
+ * out must not leave the first place's "already exists" showing.
+ */
+export async function scanImportInto(form: ImportForm, scan: (url: string, repoPath: string | null) => Promise<SkillImportScan>): Promise<void> {
+  const url = form.url.trim();
+  if (!url) {
     form.error = 'Paste a link to a GitHub repo, or to a folder in one.';
-    rerender();
     return;
   }
+  const mine = ++form.scans;
+  const repoPath = form.repoPath;
   form.scanning = true;
   form.error = null;
-  rerender();
   try {
-    const url = form.url.trim();
-    form.found = await api.skillsImportScan(url, form.repo ? 'repo' : 'global', form.repo ?? undefined);
-    form.scanned = url;
-    form.chosen = form.found.skills.filter((s) => !s.exists && !s.problem).map((s) => s.id);
+    const found = await scan(url, repoPath);
+    if (form.scans !== mine) return;
+    form.found = found;
+    form.scanned = { url, repoPath };
+    form.chosen = found.skills.filter((s) => !s.exists && !s.problem).map((s) => s.id);
   } catch (err) {
+    if (form.scans !== mine) return;
     form.found = null;
+    form.scanned = null;
     form.error = (err as Error).message;
-  } finally {
-    form.scanning = false;
-    if (state.form === form) rerender();
   }
+  form.scanning = false;
+}
+
+/** Whether the last scan found anything that can be imported, so the Import button shows. */
+export function canImport(form: ImportForm): boolean {
+  return !!form.found?.skills.some((s) => !s.problem);
+}
+
+/** The line under a found skill: why it can't be imported, that ticking it replaces the library's, or what it does. */
+export function importLine(skill: SkillImportFound, ticked: boolean, place: string): string {
+  if (skill.problem) return skill.problem;
+  if (skill.exists && ticked) return `Replaces the ${skill.id} in ${place}.`;
+  return skill.description;
+}
+
+/** What an import did, for the note above the skills. */
+export function importNote(result: SkillImportResult, source: string): string {
+  return [
+    result.added.length ? `Imported ${result.added.join(', ')} from ${source}.` : '',
+    result.replaced.length ? `Replaced ${result.replaced.join(', ')} with the copy from ${source}.` : '',
+  ].filter(Boolean).join(' ');
+}
+
+/** Scans, redrawing as it starts and when its answer is in. */
+function scanImport(form: ImportForm): void {
+  const done = scanImportInto(form, (url, repoPath) => api.skillsImportScan(url, repoPath));
+  rerender();
+  void done.then(() => { if (state.form === form) rerender(); });
+}
+
+/** The repos the import offers, named, with the path too when two share a name. */
+function importPlaces(): Array<{ value: string; label: string }> {
+  const repos = officeStore ? libraryRepos(officeStore) : [];
+  return repos.map((r) => ({ value: r.path, label: repos.filter((o) => o.name === r.name).length > 1 ? `${r.name} (${r.path})` : r.name }));
+}
+
+/** A repo's name by its path, or General skills. */
+function placeName(repoPath: string | null): string {
+  return (repoPath && officeStore?.state.repos.find((r) => r.path === repoPath)?.name) || 'General skills';
 }
 
 /**
@@ -1958,7 +2012,7 @@ async function scanImport(form: Extract<LibraryForm, { kind: 'import' }>): Promi
  * found there to copy into the library. One the library already has there is
  * left unticked; ticking it replaces the library's.
  */
-function importForm(form: Extract<LibraryForm, { kind: 'import' }>): HTMLElement {
+function importForm(form: ImportForm): HTMLElement {
   const url = el('input', 'setup-name');
   url.type = 'text';
   url.value = form.url;
@@ -1966,38 +2020,32 @@ function importForm(form: Extract<LibraryForm, { kind: 'import' }>): HTMLElement
   url.spellcheck = false;
   url.autocomplete = 'off';
   url.addEventListener('input', () => { form.url = url.value; });
+  url.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    scanImport(form);
+  });
 
-  const repos = officeStore ? libraryRepos(officeStore) : [];
-  const place = dropdown(
-    [{ value: '', label: 'General skills' }, ...repos.map((r) => ({ value: r.name, label: r.name }))],
-    form.repo ?? '',
-    'Add to',
-    (value) => {
-      form.repo = value || null;
-      // Whether each skill is already there depends on where it goes.
-      if (form.found) void scanImport(form);
-    },
-  );
+  const place = dropdown([{ value: '', label: 'General skills' }, ...importPlaces()], form.repoPath ?? '', 'Add to', (value) => {
+    form.repoPath = value || null;
+    // Whether each skill is already there depends on where it goes.
+    if (form.found) scanImport(form);
+  });
 
   const find = el('button', form.found ? 'btn' : 'btn primary', form.scanning ? 'Looking…' : 'Find skills');
   find.type = 'button';
   find.disabled = form.scanning;
-  find.addEventListener('click', () => void scanImport(form));
-  url.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    void scanImport(form);
-  });
+  find.addEventListener('click', () => scanImport(form));
 
   const fields = [
     formField('Link', url, 'A GitHub repo, or a folder in one. Private repos work when this Mac can already clone them.'),
-    formField('Add to', place, form.repo ? `Only workers in ${form.repo} use them.` : 'Every worker can use them, in any repo.'),
+    formField('Add to', place, form.repoPath ? `Only workers in ${placeName(form.repoPath)} use them.` : 'Every worker can use them, in any repo.'),
   ];
   if (form.found) fields.push(importList(form));
 
   const buttons: HTMLElement[] = [find];
-  const count = form.chosen.length;
-  if (form.found?.skills.some((s) => !s.problem)) {
+  if (canImport(form)) {
+    const count = form.chosen.length;
     const save = el('button', 'btn primary', count === 1 ? 'Import 1 skill' : `Import ${count} skills`);
     save.type = 'submit';
     save.disabled = !count || form.scanning;
@@ -2015,15 +2063,12 @@ function importForm(form: Extract<LibraryForm, { kind: 'import' }>): HTMLElement
   box.addEventListener('submit', (e) => {
     e.preventDefault();
     const save = box.querySelector<HTMLButtonElement>('button[type=submit]');
-    if (!save || !form.found || !form.chosen.length) return;
-    const source = form.found.source;
+    const { found, scanned } = form;
+    if (!save || !found || !scanned || !form.chosen.length || form.scanning) return;
     void submitForm(form, save, async () => {
-      const { added, replaced } = await api.skillsImport(form.scanned, form.chosen, form.repo ? 'repo' : 'global', form.repo ?? undefined);
-      state.selectedRepo = form.repo;
-      state.note = [
-        added.length ? `Imported ${added.join(', ')} from ${source}.` : '',
-        replaced.length ? `Replaced ${replaced.join(', ')} with the copy from ${source}.` : '',
-      ].filter(Boolean).join(' ');
+      const result = await api.skillsImport(scanned.url, form.chosen, scanned.repoPath);
+      state.selectedRepo = scanned.repoPath ? placeName(scanned.repoPath) : null;
+      state.note = importNote(result, found.source);
     });
   });
   if (!form.found && !form.scanning) queueMicrotask(() => url.focus());
@@ -2031,7 +2076,7 @@ function importForm(form: Extract<LibraryForm, { kind: 'import' }>): HTMLElement
 }
 
 /** The skills found at the link, each with a tick; the ones that can't go there say why. */
-function importList(form: Extract<LibraryForm, { kind: 'import' }>): HTMLElement {
+function importList(form: ImportForm): HTMLElement {
   const found = form.found!;
   const field = el('div', 'library-form-field');
   field.appendChild(el('b', null, `Skills in ${found.source}`));
@@ -2055,9 +2100,7 @@ function importList(form: Extract<LibraryForm, { kind: 'import' }>): HTMLElement
     name.appendChild(el('b', null, skill.id));
     if (skill.exists) name.appendChild(el('span', 'library-badge exists', 'Already exists'));
     const text = el('span', 'library-repo-text');
-    const line = skill.problem ?? (skill.exists && box.checked
-      ? `Replaces the ${skill.id} in ${form.repo ?? 'General skills'}.`
-      : skill.description);
+    const line = importLine(skill, box.checked, placeName(form.scanned?.repoPath ?? null));
     const detail = el('span', skill.problem ? 'm library-import-problem' : 'm', line);
     detail.title = line;
     text.append(name, detail);
