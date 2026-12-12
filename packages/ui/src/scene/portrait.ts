@@ -45,7 +45,7 @@ export function lookPortrait(look: AgentLook, seed: string): string | null {
 function picture(key: string, make: () => Person): string | null {
   if (cache.has(key)) return cache.get(key) ?? null;
 
-  let url: string | null = null;
+  let url: string | null;
   try {
     const { renderer, scene, cam } = (stage ??= makeStage());
     const person = make();

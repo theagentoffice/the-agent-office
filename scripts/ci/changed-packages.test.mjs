@@ -17,7 +17,7 @@ describe('selectPackages', () => {
   });
 
   it('picks every package when a shared file changes', () => {
-    for (const file of ['package.json', 'package-lock.json', 'tsconfig.base.json', '.github/workflows/ci.yml']) {
+    for (const file of ['package.json', 'package-lock.json', 'tsconfig.base.json', 'eslint.config.mjs', '.github/workflows/ci.yml']) {
       assert.deepEqual(selectPackages([file, 'README.md']), PACKAGES, file);
     }
   });

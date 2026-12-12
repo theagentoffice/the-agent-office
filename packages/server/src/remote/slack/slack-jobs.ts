@@ -551,7 +551,7 @@ export class SlackJobs {
 
   /** Sends what the relay never answered, with the same ids. */
   private flush(jobId: string): void {
-    this.chain(jobId, async () => {
+    void this.chain(jobId, async () => {
       const job = this.deps.store.getSlackJob(jobId);
       if (!job) return;
       for (const [id, post] of Object.entries(job.pending)) await this.send(job, id, post);

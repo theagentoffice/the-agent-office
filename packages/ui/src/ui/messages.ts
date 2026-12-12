@@ -1,4 +1,4 @@
-import type { UserMessage, Persona, SharePackageData } from '@shared';
+import type { Persona, SharePackageData } from '@shared';
 import { $, clear, el, setLinkedText, setRichText, escapeHtml, iconSvg, iconText, TEXT_ICONS } from './dom.js';
 import { CLASSIC_SIDE_SIZE, CLASSIC_SIDE_SPLIT_SIZE, mountPanelResize } from './panel-resize.js';
 import { classicSide } from './classic.js';

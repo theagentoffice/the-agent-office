@@ -349,7 +349,6 @@ export function mountPreviewPanel(store: Store, popOut: PopOutPage | null = null
   const waitingList = $<HTMLElement>('previewWaiting');
   const dock = $<HTMLElement>('previewDock');
   const dockGrip = $<HTMLElement>('previewDockGrip');
-  const body = $<HTMLElement>('previewBody');
   const note = $<HTMLElement>('previewNote');
   const drivingStrip = $<HTMLElement>('previewDriving');
   const loginBar = $<HTMLElement>('previewLogin');

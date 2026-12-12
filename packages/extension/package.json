@@ -7,6 +7,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "test:e2e": "node --import tsx --test e2e/extension.e2e.ts"
   },

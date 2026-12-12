@@ -318,7 +318,7 @@ describe('the session token', () => {
     bus.subscribe((e) => events.push(e.type));
     let started = 0;
     const adapter = new MobileAdapter(cfg, bus, {
-      transport: (opts) => ({ start: () => void started++, stop: () => {}, send: () => {} }) as never,
+      transport: () => ({ start: () => void started++, stop: () => {}, send: () => {} }) as never,
       keys: macKeys,
     });
     await adapter.start();

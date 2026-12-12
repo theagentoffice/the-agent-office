@@ -12,7 +12,7 @@ describe('menuItems', () => {
     const copied: string[] = [];
     const items = menuItems(fileItems, 'src/a.ts', (text) => copied.push(text));
     assert.deepEqual(items.map((i) => i.label), ['Copy', 'Download', 'Show in Finder']);
-    items[0]!.run();
+    void items[0]!.run();
     assert.deepEqual(copied, ['src/a.ts']);
   });
 
