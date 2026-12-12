@@ -129,9 +129,20 @@ describe('Pam as office manager (issue #72)', () => {
     }
   });
 
-  it('hears a goal in other words too: a multi-task project, or work split into tasks', () => {
-    for (const ask of ['Plan this multi-task project', 'Can you split this up into tasks?', 'This needs several PRs', 'Our goal is dark mode']) assert.match(ask, ASKS_FOR_GOAL);
-    for (const ask of ['Hire someone to fix the login', 'Go ahead', 'Which tasks are open?']) assert.doesNotMatch(ask, ASKS_FOR_GOAL);
+  it('hears a goal in other words too: work bigger than one ticket, in parts, across the stack, or split up', () => {
+    for (const ask of [
+      'Plan this multi-task project',
+      'Can you split this up into tasks?',
+      'This needs several PRs',
+      'Our goal is dark mode',
+      'Plan backend and frontend work for dark mode',
+      'Add the API and UI for exports',
+      'This is bigger than one ticket',
+      'Break the work down for search',
+      'Work through the billing epic',
+      'Make the change across repos',
+    ]) assert.match(ask, ASKS_FOR_GOAL, ask);
+    for (const ask of ['Hire someone to fix the login', 'Go ahead', 'Which tasks are open?', 'Add end-to-end tests for login', 'Plan the fix for the footer']) assert.doesNotMatch(ask, ASKS_FOR_GOAL, ask);
   });
 
   it('starts her idle session again when the goal tools arrive after it listed its tools, and tells a chat under way once', async () => {
@@ -169,7 +180,7 @@ describe('Pam as office manager (issue #72)', () => {
     try {
       const propose = async (args: Record<string, unknown>) => pam().callTool('propose_plan', args);
       // A repo by its name, as list_repos gives it, or by its path.
-      const t = (title: string, after: number[] = [], repo = basename(web)) => ({ title, repo, brief: `Do ${title}`, after });
+      const t = (title: string, after: number[] = [], repo = basename(web)) => ({ title, repo, brief: `Do ${title}`, after, size: 'S' });
 
       const loop = await propose({ title: 'Loop', tasks: [t('A', [2]), t('B', [1])] });
       assert.equal(loop.isError, true);
@@ -189,7 +200,7 @@ describe('Pam as office manager (issue #72)', () => {
       assert.match(text(good), new RegExp(`Goal ${goal!.id} is proposed`));
       const card = pamSaid().find((m) => m.goalId === goal!.id);
       assert.equal(card?.text, 'Plan for "Dark mode": 2 tasks.');
-      assert.deepEqual(goal!.tasks.map((task) => [task.repo, task.after, task.size]), [[api, [], null], [web, [1], 'M']]);
+      assert.deepEqual(goal!.tasks.map((task) => [task.repo, task.after, task.size]), [[api, [], 'S'], [web, [1], 'M']]);
       // No worker starts until the user approves it.
       assert.equal(manager.listAgents().filter((a) => !a.builtInPam).length, 0);
       assert.match(text(await pam().callTool('goal_status', {})), /Dark mode \(Waiting for approval, 0 of 2 finished\)/);
@@ -198,12 +209,101 @@ describe('Pam as office manager (issue #72)', () => {
     }
   });
 
+  it('warns on the card, and refuses Approve, while PR watching is off, as the office would never see a goal PR merge', async () => {
+    const o = office((cfg) => {
+      cfg.prWatch.enabled = false;
+    });
+    o.repos.setMeta('pam_goals', '1');
+    try {
+      await o.pam().callTool('propose_plan', { title: 'Blind', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'M' }] });
+      const [goal] = o.manager.goals.list();
+      const why = "PR watching is turned off for this office, so it would never see a goal's PRs merge, and the goal couldn't go on. Goals run once PR watching is on again.";
+      assert.ok(goal!.warnings.includes(why), goal!.warnings.join('\n'));
+      await assert.rejects(o.manager.goalMessage({ type: 'goal.approve', goalId: goal!.id }), (e: Error) => e.message === why);
+      assert.equal(o.manager.goals.get(goal!.id).state, 'proposed');
+      assert.equal(o.manager.listAgents().filter((a) => !a.builtInPam).length, 0);
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+
+  it('finishes a goal hire under way in its own account before switching accounts, and starts nothing after', async () => {
+    const o = office();
+    o.repos.setMeta('pam_goals', '1');
+    try {
+      await o.pam().callTool('propose_plan', { title: 'Switch', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'M' }, { title: 'B', repo: o.api, brief: 'Do B', size: 'M' }] });
+      const [goal] = o.manager.goals.list();
+      // #1's hire is being set up when the user signs in to another account.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      let reached = false;
+      const brief = o.manager['buildMemoryBriefing'].bind(o.manager);
+      o.manager['buildMemoryBriefing'] = (async (...args: Parameters<typeof brief>) => {
+        reached = true;
+        await held;
+        return brief(...args);
+      }) as never;
+      o.manager.goalAction(goal!.id, 'approve');
+      await until(() => reached);
+      let closed = false;
+      const closing = o.manager.shutdown().then(() => (closed = true));
+      await settle();
+      assert.equal(closed, false, 'the office waits for the hire under way');
+      release();
+      await closing;
+      const [a, b] = o.repos.getGoal(goal!.id)!.tasks;
+      // Its worker landed in this account, on its task; nothing else started, and nothing failed for the closing.
+      assert.equal(a!.state, 'working');
+      assert.ok(a!.agentId && o.repos.getAgent(a!.agentId), 'the worker is in this account');
+      assert.deepEqual([b!.state, b!.agentId], ['waiting', null]);
+      // The next account's database is the one open from here, and nothing of this account's is written into it.
+      o.repos.switchDatabase(openDb(':memory:'));
+      await settle();
+      assert.equal(o.repos.getGoal(goal!.id), null);
+      assert.equal(o.repos.getAgent(a!.agentId!), null);
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+
+  it('marks a goal worker the restart stopped when the office does not pick workers back up, and Retry starts it again', async () => {
+    const o = office((cfg) => {
+      cfg.agents.resumeOnStart = false;
+    });
+    o.repos.setMeta('pam_goals', '1');
+    try {
+      await o.pam().callTool('propose_plan', { title: 'Restart', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'M' }] });
+      const [goal] = o.manager.goals.list();
+      o.manager.goalAction(goal!.id, 'approve');
+      await until(() => o.repos.getGoal(goal!.id)!.tasks[0]!.state === 'working');
+      await o.manager.shutdown();
+      // The office opens again on the same database, as after a restart.
+      const again = new AgentManager(o.cfg, o.repos, { all: () => [] } as never, new EventBus(), { onHire() {}, publish() {} } as never);
+      again['makeRunner'] = () => new FakeRunner({ worktreePath: home });
+      again.restoreFromDb();
+      try {
+        await again.resumeCrashed();
+        await again.startGoals();
+        const [task] = o.repos.getGoal(goal!.id)!.tasks;
+        assert.equal(task!.state, 'failed');
+        assert.match(task!.reason!, /^\w+ stopped when the office closed\. Retry to start them again\.$/);
+        await again.goalMessage({ type: 'goal.task.action', goalId: goal!.id, n: 1, action: 'retry' });
+        assert.equal(o.repos.getGoal(goal!.id)!.tasks[0]!.state, 'working');
+        assert.equal(again.listAgents().find((a) => a.id === task!.agentId)?.sessionLive, true, 'its session started again');
+      } finally {
+        await again.shutdown();
+      }
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+
   it('acts on the goal messages the app sends by name, and refuses one with no goal, no task or a type it does not know', async () => {
     const { manager, pam, repos, web } = office();
     repos.setMeta('pam_goals', '1');
     try {
       const propose = async (title: string) => {
-        await pam().callTool('propose_plan', { title, tasks: [{ title: 'A', repo: web, brief: 'Do A' }] });
+        await pam().callTool('propose_plan', { title, tasks: [{ title: 'A', repo: web, brief: 'Do A', size: 'M' }] });
         return manager.goals.list()[0]!;
       };
       const unwanted = await propose('Unwanted');
@@ -251,7 +351,7 @@ describe('Pam as office manager (issue #72)', () => {
       accounts: async () => [],
     });
     try {
-      const t = (title: string, repo: string) => ({ title, repo, brief: `Do ${title}` });
+      const t = (title: string, repo: string) => ({ title, repo, brief: `Do ${title}`, size: 'M' });
       const result = await pam().callTool('propose_plan', { title: 'Everywhere', tasks: [t('A', web), t('B', api), t('C', local)] });
       const [goal] = manager.goals.list();
       const name = (p: string) => p.split('/').at(-1);
@@ -288,7 +388,7 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
     // A goal's hire takes its checkout at once here, as the plan would at Start work.
     const hire = o.manager.hire.bind(o.manager);
     o.manager.hire = (req, hireOpts = {}) => hire(req, { ...hireOpts, worktree: true });
-    await o.pam().callTool('propose_plan', { title: 'Login', tasks: [{ title: 'Fix login', repo: o.web, brief: 'Fix the login button' }, { title: 'Docs', repo: o.web, brief: 'Document it', after: [1] }] });
+    await o.pam().callTool('propose_plan', { title: 'Login', tasks: [{ title: 'Fix login', repo: o.web, brief: 'Fix the login button', size: 'S' }, { title: 'Docs', repo: o.web, brief: 'Document it', after: [1], size: 'S' }] });
     const [proposed] = o.manager.goals.list();
     o.manager.goalAction(proposed!.id, 'approve');
     await until(() => o.manager.listAgents().some((a) => a.goalId === proposed!.id));
@@ -382,6 +482,28 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
     }
   });
 
+  it('holds a goal PR whose check failed, or that conflicts, at Needs you with why, and tells Pam once for each', async () => {
+    const { manager, goal, worker, merges, judge, repos, pamSaid } = await goalWithPr();
+    try {
+      const told = () => pamSaid().filter((m) => m.role === 'agent' && m.text.startsWith('**Goal: Login**'));
+      await judge(worker.id, PR, { checks: 'failed' });
+      await judge(worker.id, PR, { checks: 'failed' });
+      manager.goals.flush();
+      assert.deepEqual(merges, []);
+      let [task] = repos.getGoal(goal.id)!.tasks;
+      assert.deepEqual([task!.state, task!.reason], ['needs_you', "Its PR didn't merge itself. A check failed, so it waits for a fix."]);
+      assert.equal(told().length, 1);
+      await judge(worker.id, PR, { mergeable: false });
+      manager.goals.flush();
+      [task] = repos.getGoal(goal.id)!.tasks;
+      assert.equal(task!.reason, "Its PR didn't merge itself. It conflicts with main, so it waits for a fix.");
+      assert.equal(told().length, 2);
+      assert.deepEqual(merges, []);
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
   it('counts a PR the user merged by hand as merged, and the goal carries on', async () => {
     const { manager, goal, worker, repos } = await goalWithPr();
     try {
@@ -399,7 +521,7 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
     });
     o.repos.setMeta('pam_goals', '1');
     try {
-      await o.pam().callTool('propose_plan', { title: 'Two at once', tasks: [{ title: 'A', repo: o.web, brief: 'Do A' }, { title: 'B', repo: o.api, brief: 'Do B' }] });
+      await o.pam().callTool('propose_plan', { title: 'Two at once', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'M' }, { title: 'B', repo: o.api, brief: 'Do B', size: 'M' }] });
       const [goal] = o.manager.goals.list();
       o.manager.goalAction(goal!.id, 'approve');
       await until(() => o.repos.getGoal(goal!.id)!.tasks[1]!.state !== 'waiting');
@@ -429,7 +551,7 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
       const o = office();
       o.repos.setMeta('pam_goals', '1');
       try {
-        await o.pam().callTool('propose_plan', { title: 'Held', tasks: [{ title: 'A', repo: o.web, brief: 'Do A' }, { title: 'B', repo: o.api, brief: 'Do B' }] });
+        await o.pam().callTool('propose_plan', { title: 'Held', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'M' }, { title: 'B', repo: o.api, brief: 'Do B', size: 'M' }] });
         const [goal] = o.manager.goals.list();
         let paused = false;
         const pause = () => {
@@ -475,7 +597,7 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
     });
     o.repos.setMeta('pam_goals', '1');
     try {
-      await o.pam().callTool('propose_plan', { title: 'Door', tasks: [{ title: 'A', repo: o.web, brief: 'Do A' }, { title: 'B', repo: o.api, brief: 'Do B' }] });
+      await o.pam().callTool('propose_plan', { title: 'Door', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'M' }, { title: 'B', repo: o.api, brief: 'Do B', size: 'M' }] });
       const [goal] = o.manager.goals.list();
       o.manager.goalAction(goal!.id, 'approve');
       await until(() => o.repos.getGoal(goal!.id)!.tasks[1]!.state === 'queued');
@@ -501,7 +623,7 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
     o.repos.setMeta('pam_goals', '1');
     try {
       await o.manager.hire({ task: 'Fix the footer', repo: o.web, kind: 'ask' });
-      for (let i = 0; i < 2; i++) await o.pam().callTool('propose_plan', { title: 'Same', tasks: [{ title: 'A', repo: o.web, brief: 'Do A' }] });
+      for (let i = 0; i < 2; i++) await o.pam().callTool('propose_plan', { title: 'Same', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'M' }] });
       const goals = o.manager.goals.list();
       for (const goal of goals) o.manager.goalAction(goal.id, 'approve');
       await until(() => goals.every((g) => o.repos.getGoal(g.id)!.tasks[0]!.state === 'queued'));

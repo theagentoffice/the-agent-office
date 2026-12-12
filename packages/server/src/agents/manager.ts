@@ -774,9 +774,9 @@ function planProperties(maxTasks: number): Record<string, object> {
           repo: { type: 'string', description: 'A repo from list_repos, by name or path' },
           brief: { type: 'string', description: 'What its worker should do, as you would brief a worker hired for it' },
           after: { type: 'array', items: { type: 'number' }, description: 'The numbers (from 1) of the tasks whose PRs must merge before this one starts' },
-          size: { type: 'string', enum: ['S', 'M', 'L'], description: 'A rough size' },
+          size: { type: 'string', enum: ['S', 'M', 'L'], description: 'A rough size, shown on the plan card: S for an hour or so of work, M for an afternoon, L for a day or more' },
         },
-        required: ['title', 'repo', 'brief'],
+        required: ['title', 'repo', 'brief', 'size'],
       },
     },
   };
@@ -788,17 +788,31 @@ function planProperties(maxTasks: number): Record<string, object> {
  * spends no tokens on them.
  */
 export function pamGoalsBrief(maxTasks: number): string {
-  return `As office manager, you run goals. When the user wants something bigger than one worker's task, plan it as a goal with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's PR in one repo from list_repos, with after naming the tasks whose PRs must merge first. Keep the tasks few, and independent where you can. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks it waits on have merged, and merges each PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where goals stand with goal_status. The office notes blockers, failures and finished goals in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
+  return `As office manager, you run goals. When the user wants something bigger than one worker's task, plan it as a goal with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's PR in one repo from list_repos, with after naming the tasks whose PRs must merge first and a rough size (S, M or L). Keep the tasks few, and independent where you can. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks it waits on have merged, and merges each PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where goals stand with goal_status. The office notes blockers, failures and finished goals in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
 }
 
 /** The meta key set once the user has asked Pam about goals, so her goal tools stay hers. */
 const PAM_GOALS_KEY = 'pam_goals';
 /**
- * A message to Pam that asks for a goal: names one, or work in several tasks
- * or for several workers. Kept narrow, as a match gives every later chat of
- * hers the goal part of her brief.
+ * A message to Pam that asks for a goal: names one, or work bigger than one
+ * ticket: in several parts, tasks, workers, PRs or repos, split up, on both
+ * the backend and the frontend, or an epic. Kept to that, as a match gives
+ * every later chat of hers the goal part of her brief.
  */
-export const ASKS_FOR_GOAL = /\b(?:goals?|multi-?task|(?:several|multiple|many) (?:tasks|workers|PRs)|split (?:it|this|the work) (?:up|into tasks))\b/i;
+export const ASKS_FOR_GOAL = new RegExp(
+  [
+    'goals?',
+    'multi-?(?:task|part|step|repo|ticket)',
+    '(?:several|multiple|many|a few|two|three|four|five|six) (?:tasks|tickets|workers|PRs|parts|steps|repos)',
+    '(?:more|bigger) than one (?:ticket|task|worker|PR)',
+    '(?:split|break) (?:it|this|that|the work)(?: \\w+)? (?:up|down|into)',
+    '(?:back-?end|server|api) and (?:front-?end|ui|client|web)',
+    '(?:front-?end|ui|client|web) and (?:back-?end|server|api)',
+    'across (?:repos|several repos|the stack|services)',
+    'epic',
+  ].map((p) => `\\b${p}\\b`).join('|'),
+  'i',
+);
 /** The meta key holding the chat Pam was last told pamGoalsBrief in. */
 const PAM_GOALS_CHAT_KEY = 'pam_goals_chat';
 
@@ -997,6 +1011,8 @@ export class AgentManager {
   private readonly reviewerQueue: Array<{ workerId: string; workerName: string; queuedAt: string }> = [];
   /** Guards the whole hire path, which races on desks and worktrees. */
   private hiring: Promise<unknown> = Promise.resolve();
+  /** Hires from the queue under way, which shutdown waits for along with `hiring`. */
+  private readonly queueHires = new Set<Promise<void>>();
   /** One adoption at a time: polls that land together would each seat the same worktree. */
   private adopting: Promise<void> = Promise.resolve();
   /** Set once the office is closing, so late work does not seat anyone. */
@@ -1060,6 +1076,7 @@ export class AgentManager {
         }
       },
       unqueue: (goalId) => this.unqueueGoal(goalId),
+      blocked: () => this.goalsBlocked(),
       release: (id) => {
         if (!this.live.has(id)) return;
         void this.fire(id, { removeWorktree: true }).catch((err: Error) => console.warn(`[goals] Could not let ${id} go: ${err.message}`));
@@ -1301,7 +1318,11 @@ export class AgentManager {
     if (record.status !== 'review' || record.reviewerId || l.notingApproval) return;
     if (ready.checks === 'pending' || ready.mergeable === null) return;
     // A failed check or a conflict is the worker's to fix, and the watcher has told it: wait for its next push.
-    if (ready.checks === 'failed' || ready.mergeable === false) return;
+    // A goal's task shows that it waits on the fix, and Pam hears of it once (issue #72).
+    if (ready.checks === 'failed' || ready.mergeable === false) {
+      if (this.goals.autoMerges(record)) this.goals.mergeRefused(record, ready.checks === 'failed' ? 'A check failed, so it waits for a fix.' : `It conflicts with ${ready.base}, so it waits for a fix.`);
+      return;
+    }
     // The goal's approval turns it on for that goal's own PRs alone, with the repo's switch off.
     const goal = this.goals.autoMerges(record);
     const on = repoAutomation(this.cfg, record.repoPath).autoMerge || goal;
@@ -2055,6 +2076,8 @@ export class AgentManager {
   }
 
   private async doHire(req: HireRequest, opts: HireOptions = {}): Promise<Agent> {
+    // Closing this account, or switching to another: whatever it would write belongs to neither.
+    if (this.closing) throw new HireError('The office is closing this account. Try again in a moment.');
     const task = req.task?.trim();
     if (!req.ticketKey && !task) {
       throw new HireError('Give the worker either a work order or something to do.');
@@ -9457,7 +9480,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   }
 
   private async drainQueue(): Promise<void> {
-    while (this.hireQueue.length && this.runningCount() < this.cfg.agents.maxConcurrent) {
+    while (!this.closing && this.hireQueue.length && this.runningCount() < this.cfg.agents.maxConcurrent) {
       const next = this.hireQueue.shift();
       if (!next) break;
       this.bus.emit({ type: 'queue.update', queue: this.queueView() });
@@ -9467,9 +9490,12 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         onDropped?.(null);
         continue;
       }
+      // Tracked, as a hire from the queue is not in the hire line a closing office waits for.
+      const seating = this.doHire(req, { ...(fromPam ? { fromPam } : {}), ...(goalId != null ? { goalId, stillWanted } : {}) })
+        .then(async (hired) => void (await onHired?.(hired)));
+      this.queueHires.add(seating);
       try {
-        const hired = await this.doHire(req, { ...(fromPam ? { fromPam } : {}), ...(goalId != null ? { goalId, stillWanted } : {}) });
-        await onHired?.(hired);
+        await seating;
       } catch (err) {
         // Its goal stopped wanting it as it was seated, so nobody was started: it is dropped, not failed.
         if (err instanceof HireError && err.reason === 'withdrawn') {
@@ -9478,6 +9504,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         }
         this.bus.toast(`Could not start ${next.ticketKey ? displayKey(next.ticketKey) : 'that job'}: ${(err as Error).message}`, 'error', null, 'ticket_start');
         onDropped?.((err as Error).message);
+      } finally {
+        this.queueHires.delete(seating);
       }
     }
   }
@@ -9632,7 +9660,10 @@ Do NOT save facts specific to this one ticket. The office will show you related 
 
   async shutdown(): Promise<void> {
     this.closing = true;
-    this.goals.stop();
+    // Hires under way finish first, while this account's database is still the one open,
+    // so nothing of theirs is written into the next account's; no new one starts.
+    await this.goals.stop();
+    await Promise.all([this.hiring, ...this.queueHires]);
     this.stopPrWatcher();
     await Promise.all(
       [...this.live.values()].map(async (l) => {
@@ -9798,6 +9829,15 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   }
 
   /**
+   * Why no goal can run in this office now (issue #72), or null. Only PR
+   * watching sees a PR merge, by hand or by the office, and starts what waits
+   * on it, so with it off a goal would stall at its first PR.
+   */
+  private goalsBlocked(): string | null {
+    return this.cfg.prWatch.enabled ? null : "PR watching is turned off for this office, so it would never see a goal's PRs merge, and the goal couldn't go on. Goals run once PR watching is on again.";
+  }
+
+  /**
    * Why a goal's PRs in each repo could never merge themselves, found as its
    * plan is proposed so the card says so before anyone approves it: reviews or
    * PR watching off, the repo's automation stopped, not on GitHub, no approval
@@ -9807,7 +9847,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   private async mergeReadiness(paths: string[]): Promise<string[]> {
     const warnings: string[] = [];
     if (!this.cfg.agents.review.enabled) warnings.push('Reviews are off in Settings, so no PR is ever approved to merge itself.');
-    if (!this.cfg.prWatch.enabled) warnings.push('PR watching is off in Settings, so the office never merges a PR.');
+    const blocked = this.goalsBlocked();
+    if (blocked) warnings.push(blocked);
     const known = await listRepos(this.cfg);
     for (const path of paths) {
       const name = basename(path);

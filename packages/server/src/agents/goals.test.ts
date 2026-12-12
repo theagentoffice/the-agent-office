@@ -8,7 +8,7 @@ import { findLoop, GoalError, GoalRunner, readPlan, taskBrief, type GoalOffice, 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
 /** A task for readPlan, in Pam's words. */
-const task = (title: string, after: number[] = [], repo = 'web') => ({ title, repo, brief: `Do ${title}`, after });
+const task = (title: string, after: number[] = [], repo = 'web') => ({ title, repo, brief: `Do ${title}`, after, size: 'M' });
 
 /**
  * A runner over a real database, with a stand-in office: each hire seats a
@@ -33,6 +33,7 @@ function office(opts: { maxRunning?: number } = {}) {
   });
   let full = false;
   let refuse: string | null = null;
+  let blocked: string | null = null;
   const seat = (goal: Goal, n: number): Agent => {
     const agent = { id: `a-${goal.id}-${n}`, name: `Worker ${n}`, goalId: goal.id, status: 'working', prUrl: null, bubble: '', lastError: null } as unknown as Agent;
     workers.set(agent.id, agent);
@@ -56,6 +57,7 @@ function office(opts: { maxRunning?: number } = {}) {
         q.hire.onDropped(null);
       }
     },
+    blocked: () => blocked,
     release: (id) => {
       released.push(id);
       workers.delete(id);
@@ -102,7 +104,7 @@ function office(opts: { maxRunning?: number } = {}) {
     };
     return (fail?: string) => finish(fail);
   };
-  return { repos, bus, runner, workers, hired, told, resumed, rechecked, released, queued, unqueued, events, set, propose, states, fake, free, holdHire, full: (on: boolean) => (full = on), refuse: (why: string | null) => (refuse = why) };
+  return { repos, bus, runner, workers, hired, told, resumed, rechecked, released, queued, unqueued, events, set, propose, states, fake, free, holdHire, full: (on: boolean) => (full = on), refuse: (why: string | null) => (refuse = why), block: (why: string | null) => (blocked = why) };
 }
 
 describe('readPlan: what propose_plan refuses (issue #72)', () => {
@@ -114,13 +116,15 @@ describe('readPlan: what propose_plan refuses (issue #72)', () => {
     assert.throws(() => readPlan({ title: '', tasks: [task('A')] }, 6), /Give the goal a title/);
     assert.throws(() => readPlan({ title: 'None', tasks: [] }, 6), /List the tasks/);
     assert.throws(() => readPlan({ title: 'No repo', tasks: [{ title: 'A', brief: 'x' }] }, 6), /#1 needs a repo/);
-    assert.throws(() => readPlan({ title: 'Size', tasks: [{ ...task('A'), size: 'XL' }] }, 6), /size must be S, M or L/);
+    assert.throws(() => readPlan({ title: 'Size', tasks: [{ ...task('A'), size: 'XL' }] }, 6), /#1 needs a rough size: S, M or L/);
+    // The card shows every task's rough size, so a task without one is refused too.
+    assert.throws(() => readPlan({ title: 'Size', tasks: [task('A'), { ...task('B'), size: undefined }] }, 6), /#2 needs a rough size: S, M or L/);
   });
 
   it('takes six tasks that wait on each other in a line, with their sizes', () => {
-    const plan = readPlan({ title: '  Dark   mode ', tasks: [task('A'), { ...task('B', [1, 1]), size: 'm' }, task('C', [2]), task('D', [3]), task('E', [4]), task('F', [5, 1])] }, 6);
+    const plan = readPlan({ title: '  Dark   mode ', tasks: [{ ...task('A'), size: 'S' }, { ...task('B', [1, 1]), size: 'l' }, task('C', [2]), task('D', [3]), task('E', [4]), task('F', [5, 1])] }, 6);
     assert.equal(plan.title, 'Dark mode');
-    assert.deepEqual(plan.tasks.map((t) => [t.after, t.size]), [[[], null], [[1], 'M'], [[2], null], [[3], null], [[4], null], [[1, 5], null]]);
+    assert.deepEqual(plan.tasks.map((t) => [t.after, t.size]), [[[], 'S'], [[1], 'L'], [[2], 'M'], [[3], 'M'], [[4], 'M'], [[1, 5], 'M']]);
     assert.equal(findLoop(plan.tasks), null);
   });
 });
@@ -527,6 +531,91 @@ describe('GoalRunner', () => {
     assert.equal(o.runner.list().length, 35);
   });
 
+  it('refuses Skip and Retry on a plan nobody has approved, so it can never finish unapproved', async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Unapproved', tasks: [task('A')] }, 6));
+    await assert.rejects(o.runner.taskAction(goal.id, 1, 'skip'), /^GoalError: Goal \d+ is waiting for approval\. Approve and start it first\.$/);
+    await assert.rejects(o.runner.taskAction(goal.id, 1, 'retry'), /waiting for approval/);
+    assert.equal(o.repos.getGoal(goal.id)!.state, 'proposed');
+    assert.deepEqual(o.states(goal.id), ['#1 waiting']);
+  });
+
+  it('runs no goal while the office would never see its PRs merge, and pauses a running one, saying why, when the office opens so', async () => {
+    const o = office();
+    const why = "PR watching is turned off for this office, so it would never see a goal's PRs merge.";
+    const goal = o.propose(readPlan({ title: 'Blind', tasks: [task('A'), task('B', [1])] }, 6));
+    o.block(why);
+    assert.throws(() => o.runner.approve(goal.id), new RegExp(why.replace(/[.']/g, '.')));
+    o.block(null);
+    o.runner.approve(goal.id);
+    await tick();
+    o.runner.pause(goal.id);
+    o.block(why);
+    assert.throws(() => o.runner.resume(goal.id), /PR watching is turned off/);
+    o.block(null);
+    o.runner.resume(goal.id);
+    // Turned off while it ran: the office pauses it as it next opens the account, and Pam hears why.
+    o.block(why);
+    await o.runner.startAll();
+    o.runner.flush();
+    assert.equal(o.repos.getGoal(goal.id)!.state, 'paused');
+    assert.match(o.told.join('\n'), /\*\*Goal: Blind\*\*\n- Paused: PR watching is turned off/);
+    assert.deepEqual(o.hired, ['#1'], 'nothing more started');
+  });
+
+  it('marks a goal worker a restart stopped, and nobody picked back up, so its task says so, and Retry starts it again', async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Stopped', tasks: [task('A'), task('B')] }, 6));
+    o.runner.approve(goal.id);
+    await tick();
+    // #1's worker was cut off by the restart and not resumed; #2's ended its turn, and its session is still there.
+    Object.assign(o.workers.get(`a-${goal.id}-1`)!, { status: 'idle', sessionLive: false });
+    Object.assign(o.workers.get(`a-${goal.id}-2`)!, { status: 'idle', sessionLive: true });
+    await o.runner.startAll();
+    o.runner.flush();
+    const [a, b] = o.repos.getGoal(goal.id)!.tasks;
+    assert.deepEqual([a!.state, a!.reason], ['failed', 'Worker 1 stopped when the office closed. Retry to start them again.']);
+    assert.equal(b!.state, 'working');
+    assert.match(o.told[0]!, /#1 A: Worker 1 stopped when the office closed/);
+    await o.runner.taskAction(goal.id, 1, 'retry');
+    assert.deepEqual(o.resumed, [`a-${goal.id}-1`]);
+    assert.equal(o.states(goal.id)[0], '#1 working');
+  });
+
+  it('starts nothing once the office closes the account, waits for the start under way, and keeps Pam\'s notes for when it opens again', async () => {
+    const o = office();
+    // #1 and #2 are both ready; #1's hire is under way as the office closes, and is refused for it.
+    const goal = o.propose(readPlan({ title: 'Closing', tasks: [task('A'), task('B')] }, 6));
+    const finish = o.holdHire(1);
+    o.runner.approve(goal.id);
+    await tick();
+    let stopped = false;
+    const stopping = o.runner.stop().then(() => (stopped = true));
+    await tick();
+    assert.equal(stopped, false, 'it waits for the start under way');
+    finish('The office is closing this account. Try again in a moment.');
+    await stopping;
+    assert.deepEqual(o.states(goal.id), ['#1 waiting', '#2 waiting'], 'refused for the closing, not failed');
+    assert.deepEqual(o.hired, [], '#2 never starts');
+    assert.equal(await o.runner.startReady(goal.id).then((said) => said.length), 0);
+
+  });
+
+  it("keeps what happens once the office has closed the account for Pam, and tells her when it opens again", async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Later', tasks: [task('A')] }, 6));
+    o.runner.approve(goal.id);
+    await tick();
+    await o.runner.stop();
+    // Its worker hit an error as it was being stopped.
+    o.set(`a-${goal.id}-1`, 'error', { lastError: 'boom' });
+    await tick();
+    assert.deepEqual(o.told, [], 'nothing is said while the account is closed');
+    new GoalRunner(o.repos, new EventBus(), o.fake, () => ({ maxTasks: 6, maxRunning: 2 }), 0).restore();
+    assert.equal(o.told.length, 1);
+    assert.match(o.told[0]!, /\*\*Goal: Later\*\*\n- #1 A: Worker 1 hit an error: boom/);
+  });
+
   it('describes a goal for goal_status, and briefs a task with the goal around it', async () => {
     const o = office();
     const goal = o.propose(readPlan({ title: 'Docs', tasks: [{ ...task('API'), size: 'S' }, task('Site', [1])] }, 6), ['web has no CI checks, so its PRs need a person to merge them.']);
@@ -534,7 +623,7 @@ describe('GoalRunner', () => {
     assert.match(status, /^Goal \d+: Docs \(Waiting for approval, 0 of 2 finished\)/);
     assert.match(status, /Warning: web has no CI checks/);
     assert.match(status, /1\. API \[web, S\]: Waiting\n {3}Brief: Do API/);
-    assert.match(status, /2\. Site \[web\]: Waiting Waits on #1\./);
+    assert.match(status, /2\. Site \[web, M\]: Waiting Waits on #1\./);
     assert.match(o.runner.status(), /Goal \d+: Docs/);
     assert.throws(() => o.runner.status(999), /No goal 999/);
     const brief = taskBrief(goal, goal.tasks[1]!);

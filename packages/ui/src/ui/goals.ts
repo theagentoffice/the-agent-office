@@ -9,7 +9,6 @@ import {
   BUILT_IN_PAM_ID,
   GOAL_STATE_LABELS,
   GOAL_TASK_STATE_LABELS,
-  goalClosed,
   goalProgress,
   taskFinished,
   taskWaitsOn,
@@ -39,11 +38,12 @@ export function goalLine(goal: Goal): string {
 
 /**
  * What one task offers from the Goals tab: Retry once it failed, or once its PR
- * didn't merge itself; Skip until it is finished. Neither once the goal is over.
- * A worker's own question is answered in its chat instead.
+ * didn't merge itself; Skip until it is finished. Neither before the plan is
+ * approved, or once the goal is over. A worker's own question is answered in its chat instead.
  */
 export function taskActions(goal: Goal, task: GoalTask): { retry: boolean; skip: boolean } {
-  if (goalClosed(goal)) return { retry: false, skip: false };
+  // Only an approved goal's tasks move on: a skip could finish a plan nobody approved.
+  if (goal.state !== 'running' && goal.state !== 'paused') return { retry: false, skip: false };
   return { retry: task.state === 'failed' || (task.state === 'needs_you' && !!task.prUrl), skip: !taskFinished(task) };
 }
 

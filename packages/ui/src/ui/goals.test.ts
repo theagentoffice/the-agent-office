@@ -32,6 +32,10 @@ test('a task offers Retry once it failed or its PR did not merge itself, and Ski
   assert.deepEqual(taskActions(g, task(1, 'working')), { retry: false, skip: true });
   assert.deepEqual(taskActions(g, task(1, 'merged')), { retry: false, skip: false });
   assert.deepEqual(taskActions(goal('cancelled', []), task(1, 'failed')), { retry: false, skip: false });
+  assert.deepEqual(taskActions(goal('paused', []), task(1, 'failed')), { retry: true, skip: true });
+  // A plan nobody approved yet, or a changed one waiting again, offers neither: a skip could finish it unapproved.
+  assert.deepEqual(taskActions(goal('proposed', []), task(1, 'waiting')), { retry: false, skip: false });
+  assert.deepEqual(taskActions(goal('proposed', []), task(1, 'failed')), { retry: false, skip: false });
 });
 
 test('a task says its repo, size and what it still waits on', () => {

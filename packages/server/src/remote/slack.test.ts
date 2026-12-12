@@ -16,7 +16,7 @@ const { makePermissionRequest } = await import('../agents/events.js');
 const { EventBus } = await import('../bus.js');
 const { openDb, Repositories } = await import('../db/index.js');
 const { IdeaService } = await import('../ideas.js');
-import { NO_SLACK, type Agent, type HireRequest, type RunnerMode, type Ticket } from '../protocol.js';
+import { NO_SLACK, type Agent, type Goal, type GoalTask, type HireRequest, type RunnerMode, type Ticket } from '../protocol.js';
 import type { RunnerOptions } from '../agents/runner.js';
 import type { SlackMessage } from './slack.js';
 
@@ -490,6 +490,24 @@ describe('asking anything', () => {
     const post = posts(sent).at(-1)!;
     assert.equal(post.ephemeral, false);
     assert.match(String(post.text), /^Rita is on RPT-9100, working\.\nRPT-77 is In Progress with Sam\./);
+  });
+
+  it("tells the model only the goals whose every repo the workspace covers, so a goal's other repos never reach it", async () => {
+    const { svc, cfg, ideas, prompts } = await office({ answer: 'Dark mode is 1 of 2 finished.' });
+    // This workspace covers web; the vault repo is kept out of Slack.
+    cfg.slack.repos = { '/code/vault': NO_SLACK };
+    const t = (n: number, title: string, repo: string, state: GoalTask['state']): GoalTask => ({ n, title, repo, brief: `Do ${title}`, after: [], size: 'M', state, reason: null, agentId: null, prUrl: null });
+    const goal = (id: number, title: string, tasks: GoalTask[]): Goal => ({ id, title, state: 'running', tasks, warnings: [], createdAt: '', updatedAt: '' });
+    svc.attach({
+      ideas,
+      target: () => ({ project: 'RPT', issueType: 'User Story' }),
+      board: () => ({ tickets: [], workers: [], goals: [goal(1, 'Dark mode', [t(1, 'Tokens', '/code/web', 'merged'), t(2, 'Toggle', '/code/web', 'working')]), goal(2, 'Key rotation', [t(1, 'Rotate', '/code/web', 'working'), t(2, 'Vault keys', '/code/vault', 'waiting')])] }),
+      repoFor: async () => '/code/web',
+    });
+    await svc.handle(request({ action: 'ask', question: 'how are the goals going?', messageTs: '1700000000.000009' }));
+    const prompt = prompts.at(-1)!;
+    assert.match(prompt, /Goals:\nGoal 1: Dark mode \(Running, 1 of 2 finished\)/);
+    assert.doesNotMatch(prompt, /Key rotation|Vault keys|vault/);
   });
 
   it('does not read the thread for a question that only says "this"', async () => {

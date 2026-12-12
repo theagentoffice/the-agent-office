@@ -140,12 +140,19 @@ test.describe('Goals', () => {
     await expect(card).toContainText("sitekit isn't on GitHub");
     await expect(card.getByRole('button', { name: 'Edit' })).toBeVisible();
     await expect(card.getByRole('button', { name: 'Discard' })).toBeVisible();
+    await expect(card).toContainText('size M');
+
+    // Until it is approved, the Goals tab offers no Retry or Skip: nothing of the plan moves on.
+    await page.locator('#workersPanel .side-tabs').getByRole('tab', { name: 'Goals' }).click();
+    const goals = page.locator('#goalsPanel');
+    await goals.locator('.goal-row', { hasText: 'Dark mode' }).click();
+    await expect(goals.locator('.goal-task')).toHaveCount(3);
+    await expect(goals.getByRole('button', { name: /^(Retry|Skip) task/ })).toHaveCount(0);
 
     // Approve once: the office runs it from here.
     await card.getByRole('button', { name: 'Approve and start' }).click();
     await expect(card).toContainText('Running');
     await card.getByRole('button', { name: 'Open in Goals' }).click();
-    const goals = page.locator('#goalsPanel');
     await expect(goals).toBeVisible();
     // No coding agent is signed in here, so the hire fails, and the task says why.
     await expect(goals.locator('.goal-task').first()).toContainText('Failed', { timeout: 30_000 });

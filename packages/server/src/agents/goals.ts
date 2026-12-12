@@ -31,7 +31,7 @@ export interface PlannedTask {
   repo: string;
   brief: string;
   after: number[];
-  size: GoalTaskSize | null;
+  size: GoalTaskSize;
 }
 
 export interface Plan {
@@ -73,9 +73,10 @@ export function readPlan(args: Record<string, unknown>, maxTasks: number): Plan 
       if (d === n) throw new GoalError(`Task #${n} waits on itself, so it could never start.`);
       if (d < 1 || d > raw.length) throw new GoalError(`Task #${n} waits on #${d}, which is not in the plan.`);
     }
-    const size = task.size == null || task.size === '' ? null : String(task.size).toUpperCase();
-    if (size !== null && !(GOAL_TASK_SIZES as readonly string[]).includes(size)) throw new GoalError(`Task #${n}'s size must be S, M or L.`);
-    return { title: taskTitle, repo, brief, after: [...new Set(after as number[])].sort((a, b) => a - b), size: size as GoalTaskSize | null };
+    // The card shows each task's rough size, so every task has one.
+    const size = task.size == null ? '' : String(task.size).trim().toUpperCase();
+    if (!(GOAL_TASK_SIZES as readonly string[]).includes(size)) throw new GoalError(`Task #${n} needs a rough size: S, M or L.`);
+    return { title: taskTitle, repo, brief, after: [...new Set(after as number[])].sort((a, b) => a - b), size: size as GoalTaskSize };
   });
   const loop = findLoop(tasks);
   if (loop) throw new GoalError(`Tasks ${andList(loop.map((n) => `#${n}`))} wait on each other in a loop, so none of them could start.`);
@@ -125,6 +126,8 @@ export interface GoalOffice {
   unqueue(goalId: number): void;
   /** Lets go of a worker whose task a changed plan replaced, or gave to another, as it was being hired. */
   release(agentId: string): void;
+  /** Why no goal can run in this office now, as when it would never see a PR merge; null when goals can run. */
+  blocked(): string | null;
   /** A worker at a desk, or null once it has left. */
   worker(id: string): Agent | null;
   /** Says something in Pam's chat, which she is told with the user's next message. */
@@ -152,6 +155,10 @@ export class GoalRunner {
   private readonly starting = new Set<string>();
   private notes: Array<{ goal: string; line: string }> = [];
   private noteTimer: NodeJS.Timeout | null = null;
+  /** False once the office closes this account: nothing more starts, and Pam's notes wait in its database. */
+  private open = true;
+  /** startReady runs under way, which closing waits for, so their writes land in this account's database. */
+  private readonly starts = new Set<Promise<string[]>>();
 
   constructor(
     private readonly store: Repositories,
@@ -207,6 +214,8 @@ export class GoalRunner {
   approve(id: unknown): Goal {
     const goal = this.get(id);
     if (goal.state !== 'proposed') throw new GoalError(`Goal ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}, not waiting for approval.`);
+    const blocked = this.office.blocked();
+    if (blocked) throw new GoalError(blocked);
     const { maxRunning } = this.limits();
     const others = this.store.listGoals(['running', 'paused']).filter((g) => g.id !== goal.id);
     if (others.length >= maxRunning) {
@@ -237,6 +246,8 @@ export class GoalRunner {
   resume(id: unknown): Goal {
     const goal = this.get(id);
     if (goal.state !== 'paused') throw new GoalError(`Goal ${goal.id} is not paused.`);
+    const blocked = this.office.blocked();
+    if (blocked) throw new GoalError(blocked);
     const running = this.save({ ...goal, state: 'running' });
     void this.startReady(running.id);
     return running;
@@ -262,6 +273,8 @@ export class GoalRunner {
     if (!task) throw new GoalError(`Goal ${goal.id} has no task ${String(n)}.`, true);
     if (action !== 'retry' && action !== 'skip') throw new GoalError('action must be retry or skip.');
     if (goalClosed(goal)) throw new GoalError(`Goal ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}.`);
+    // Nothing of a plan the user hasn't approved moves on, a skip that would finish it included.
+    if (goal.state === 'proposed') throw new GoalError(`Goal ${goal.id} is waiting for approval. Approve and start it first.`);
     if (action === 'skip') {
       if (taskFinished(task)) throw new GoalError(`Task #${task.n} is already ${GOAL_TASK_STATE_LABELS[task.state].toLowerCase()}.`);
       const skipped = this.setTask(goal.id, task.n, { state: 'skipped', reason: null });
@@ -274,7 +287,8 @@ export class GoalRunner {
   private async retry(goal: Goal, task: GoalTask): Promise<Goal> {
     if (task.state !== 'failed' && task.state !== 'needs_you') throw new GoalError(`Task #${task.n} has not failed, so there is nothing to retry.`);
     const worker = task.agentId ? this.office.worker(task.agentId) : null;
-    if (worker?.status === 'error') {
+    // A worker that hit an error, or that a restart stopped and nobody picked back up.
+    if (worker && (worker.status === 'error' || (worker.status === 'idle' && !worker.sessionLive))) {
       this.setTask(goal.id, task.n, { state: 'working', reason: null });
       await this.office.resume(worker.id);
     } else if (worker && worker.prUrl && worker.status === 'review') {
@@ -295,14 +309,22 @@ export class GoalRunner {
    * Hires for every task of a running goal whose tasks it waits on have
    * merged or were skipped, through the normal hire path. Returns what happened, for Pam.
    */
-  async startReady(id: number): Promise<string[]> {
+  startReady(id: number): Promise<string[]> {
+    if (!this.open) return Promise.resolve([]);
+    const run = this.startReadyNow(id);
+    this.starts.add(run);
+    void run.finally(() => this.starts.delete(run)).catch(() => undefined);
+    return run;
+  }
+
+  private async startReadyNow(id: number): Promise<string[]> {
     const first = this.store.getGoal(id);
     if (!first || first.state !== 'running') return [];
     const said: string[] = [];
     for (const { n } of first.tasks) {
-      // Read afresh for each task: a pause, cancel or change while the last hire was under way stops the rest.
+      // Read afresh for each task: a pause, cancel or change while the last hire was under way stops the rest, as does the office closing.
       const goal = this.store.getGoal(id);
-      if (!goal || goal.state !== 'running') break;
+      if (!this.open || !goal || goal.state !== 'running') break;
       const task = goal.tasks.find((t) => t.n === n);
       const key = `${id}:${n}`;
       if (!task || task.state !== 'waiting' || taskWaitsOn(goal, task) || this.starting.has(key)) continue;
@@ -328,7 +350,8 @@ export class GoalRunner {
       } catch (err) {
         const reason = `No worker could be hired: ${(err as Error).message}`;
         // The user may have skipped it, or paused, cancelled or changed the goal, while the hire was under way: their step stands.
-        if (this.wanted(id, task)) {
+        // One refused as the office closed is tried again when it opens.
+        if (this.open && this.wanted(id, task)) {
           this.setTask(id, n, { state: 'failed', reason });
           this.note(goal, `#${n} ${task.title} failed. ${reason}`);
         }
@@ -340,9 +363,29 @@ export class GoalRunner {
     return said;
   }
 
-  /** Starts what is ready in every running goal, once the office has opened the account and its workers can be hired. */
+  /**
+   * Once the office has opened the account and its workers can be hired:
+   * marks each goal worker a restart stopped, and nobody picked back up, so
+   * its task shows it for Retry; then starts what is ready in every running
+   * goal. If goals can't run in this office now, running ones are paused, with why.
+   */
   async startAll(): Promise<void> {
-    for (const goal of this.store.listGoals(['running'])) await this.startReady(goal.id);
+    for (const goal of this.store.listGoals(['running', 'paused'])) {
+      for (const task of goal.tasks) {
+        const worker = task.state === 'working' && task.agentId ? this.office.worker(task.agentId) : null;
+        if (!worker || worker.status !== 'idle' || worker.sessionLive) continue;
+        const reason = `${worker.name} stopped when the office closed. Retry to start them again.`;
+        this.note(this.setTask(goal.id, task.n, { state: 'failed', reason }), `#${task.n} ${task.title}: ${reason}`);
+      }
+    }
+    const blocked = this.office.blocked();
+    for (const goal of this.store.listGoals(['running'])) {
+      if (!blocked) {
+        await this.startReady(goal.id);
+        continue;
+      }
+      this.note(this.save({ ...goal, state: 'paused' }), `Paused: ${blocked}`);
+    }
   }
 
   /**
@@ -469,6 +512,7 @@ export class GoalRunner {
    * worker may have merged, failed or left meanwhile. Hires nothing; startAll does.
    */
   restore(): void {
+    this.open = true;
     // What Pam had yet to be told when the office stopped, told now, in the account it is about.
     this.notes = savedNotes(this.store.getMeta(NOTES_KEY));
     if (this.notes.length) this.flush();
@@ -512,11 +556,15 @@ export class GoalRunner {
     return [...open, ...recent].map((g) => describeGoal(g, false)).join('\n\n');
   }
 
-  /** What Pam is told, gathered for a moment so things that happen together reach her as one message. */
+  /**
+   * What Pam is told, gathered for a moment so things that happen together
+   * reach her as one message. Saved as it comes, so once the office has closed
+   * this account it waits there, and she is told when the account opens again.
+   */
   private note(goal: Goal, line: string): void {
     this.notes.push({ goal: goal.title, line });
     this.store.setMeta(NOTES_KEY, JSON.stringify(this.notes));
-    if (this.noteTimer) return;
+    if (this.noteTimer || !this.open) return;
     this.noteTimer = setTimeout(() => this.flush(), this.noteDelayMs);
     this.noteTimer.unref?.();
   }
@@ -536,9 +584,16 @@ export class GoalRunner {
     this.office.tellPam(`${text}\n\nThe Goals tab has the details.`);
   }
 
-  /** Stops gathering, for the office closing: whatever was gathered is said now. */
-  stop(): void {
-    this.flush();
+  /**
+   * For the office closing this account, or switching to another: nothing
+   * more starts, and this waits for the starts under way, so all they write
+   * lands in this account. What Pam has yet to be told stays saved for when it opens again.
+   */
+  async stop(): Promise<void> {
+    this.open = false;
+    if (this.noteTimer) clearTimeout(this.noteTimer);
+    this.noteTimer = null;
+    await Promise.all(this.starts);
   }
 
   private setTask(id: number, n: number, patch: Partial<GoalTask>): Goal {
@@ -558,7 +613,7 @@ export class GoalRunner {
 }
 
 /** Whether two tasks are the same work: the same title, repo, brief and tasks waited on. */
-function sameTask(a: PlannedTask, b: PlannedTask): boolean {
+function sameTask(a: Omit<PlannedTask, 'size'>, b: Omit<PlannedTask, 'size'>): boolean {
   return a.title === b.title && a.repo === b.repo && a.brief === b.brief && a.after.join() === b.after.join();
 }
 
