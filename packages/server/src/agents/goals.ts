@@ -126,8 +126,6 @@ export interface GoalOffice {
   unqueue(goalId: number): void;
   /** Lets go of a worker whose task a changed plan replaced, or gave to another, as it was being hired. */
   release(agentId: string): void;
-  /** Why no goal can run in this office now, as when it would never see a PR merge; null when goals can run. */
-  blocked(): string | null;
   /** A worker at a desk, or null once it has left. */
   worker(id: string): Agent | null;
   /** Says something in Pam's chat, which she is told with the user's next message. */
@@ -214,8 +212,6 @@ export class GoalRunner {
   approve(id: unknown): Goal {
     const goal = this.get(id);
     if (goal.state !== 'proposed') throw new GoalError(`Goal ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}, not waiting for approval.`);
-    const blocked = this.office.blocked();
-    if (blocked) throw new GoalError(blocked);
     const { maxRunning } = this.limits();
     const others = this.store.listGoals(['running', 'paused']).filter((g) => g.id !== goal.id);
     if (others.length >= maxRunning) {
@@ -246,8 +242,6 @@ export class GoalRunner {
   resume(id: unknown): Goal {
     const goal = this.get(id);
     if (goal.state !== 'paused') throw new GoalError(`Goal ${goal.id} is not paused.`);
-    const blocked = this.office.blocked();
-    if (blocked) throw new GoalError(blocked);
     const running = this.save({ ...goal, state: 'running' });
     void this.startReady(running.id);
     return running;
@@ -366,8 +360,7 @@ export class GoalRunner {
   /**
    * Once the office has opened the account and its workers can be hired:
    * marks each goal worker a restart stopped, and nobody picked back up, so
-   * its task shows it for Retry; then starts what is ready in every running
-   * goal. If goals can't run in this office now, running ones are paused, with why.
+   * its task shows it for Retry; then starts what is ready in every running goal.
    */
   async startAll(): Promise<void> {
     for (const goal of this.store.listGoals(['running', 'paused'])) {
@@ -378,14 +371,7 @@ export class GoalRunner {
         this.note(this.setTask(goal.id, task.n, { state: 'failed', reason }), `#${task.n} ${task.title}: ${reason}`);
       }
     }
-    const blocked = this.office.blocked();
-    for (const goal of this.store.listGoals(['running'])) {
-      if (!blocked) {
-        await this.startReady(goal.id);
-        continue;
-      }
-      this.note(this.save({ ...goal, state: 'paused' }), `Paused: ${blocked}`);
-    }
+    for (const goal of this.store.listGoals(['running'])) await this.startReady(goal.id);
   }
 
   /**

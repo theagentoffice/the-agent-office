@@ -228,9 +228,9 @@ async function main(): Promise<void> {
 
   // Initialize PR watching if enabled. The watcher polls GitHub for PR status
   // on the workers' own PRs the user turned watching on for, and messages them to
-  // fix failing checks, conflicts, or review comments.
+  // fix failing checks, conflicts, or review comments. With it off, only goal
+  // PRs are watched, to see them merge (issue #72).
   const startPrWatcher = async (): Promise<void> => {
-    if (!cfg.prWatch.enabled) return;
     agents.initPrWatcher(repoGitHub.api());
   };
 

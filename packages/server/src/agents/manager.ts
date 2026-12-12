@@ -1046,6 +1046,12 @@ export class AgentManager {
   private readonly hireRequests = new Map<string, HireAsk>();
   /** Watches the PRs the user turned watching on for, for failures, conflicts, and review comments. */
   private prWatcher: PrWatcher | null = null;
+  /**
+   * With PR watching off, goal workers' PRs are still watched, only to see
+   * them merge, so a PR merged by hand carries its goal on (issue #72). It
+   * tells no worker of checks or comments, and merges nothing.
+   */
+  private goalMergeWatcher: PrWatcher | null = null;
   /** Automatic QA and Auto-development; set by the server once it is built. */
   automation: AutomationHooks | null = null;
   /** Slack, for post_to_slack; set once it is built. */
@@ -1076,7 +1082,6 @@ export class AgentManager {
         }
       },
       unqueue: (goalId) => this.unqueueGoal(goalId),
-      blocked: () => this.goalsBlocked(),
       release: (id) => {
         if (!this.live.has(id)) return;
         void this.fire(id, { removeWorktree: true }).catch((err: Error) => console.warn(`[goals] Could not let ${id} go: ${err.message}`));
@@ -1104,6 +1109,7 @@ export class AgentManager {
    * source is authenticated, to watch the PRs the user turned watching on for.
    */
   initPrWatcher(api: GitHubApi): void {
+    if (!this.cfg.prWatch.enabled) return this.initGoalMergeWatcher(api);
     if (this.prWatcher) return;
     const config = this.cfg.prWatch;
     this.prWatcher = new PrWatcher(config, api, {
@@ -1131,6 +1137,31 @@ export class AgentManager {
     this.repos.keepPrWatches(owners.map((r) => r.prUrl!));
     // PRs saved before ownership was recorded are checked now, so their workers keep View PR.
     for (const l of this.live.values()) if (ownsPr(l.record) && !l.record.prOwned) void this.confirmPrOwner(l, l.record.prUrl!);
+  }
+
+  /** The watcher that sees goal PRs merge while PR watching is off, with every goal worker's PR already up (issue #72). */
+  private initGoalMergeWatcher(api: GitHubApi): void {
+    if (this.goalMergeWatcher) return;
+    const nothing = { failedChecks: false, conflicts: false, reviewComments: false };
+    // On for itself alone: the office's own PR watching stays off.
+    this.goalMergeWatcher = new PrWatcher({ ...this.cfg.prWatch, enabled: true, triggers: nothing }, api, {
+      load: (prUrl) => this.repos.getPrWatch(prUrl),
+      save: (prUrl, json) => this.repos.savePrWatch(prUrl, json),
+      drop: (prUrl) => this.repos.deletePrWatch(prUrl),
+    });
+    // A merge or a close, and nothing else.
+    this.goalMergeWatcher.onEvent((event) => {
+      if (!('problems' in event)) void this.handlePrEvent(event);
+    });
+    this.goalMergeWatcher.start();
+    for (const l of this.live.values()) this.watchGoalMerge(l);
+  }
+
+  /** Watches a goal worker's own PR to see it merge, while PR watching is off. */
+  private watchGoalMerge(l: LiveAgent): void {
+    const { record } = l;
+    if (!this.goalMergeWatcher || record.goalId == null || !ownsPr(record)) return;
+    if (this.goalMergeWatcher.watch(record.id, record.name, record.prUrl!, record.branch)) this.goalMergeWatcher.checkNow(record.prUrl!);
   }
 
   /**
@@ -1260,6 +1291,7 @@ export class AgentManager {
   /** Stops watching a worker's PR as it leaves its desk, so a rehire starts with watching off. */
   private stopPrWatch(record: Agent): void {
     if (record.prUrl) this.prWatcher?.unwatch(record.prUrl, record.id);
+    if (record.prUrl) this.goalMergeWatcher?.unwatch(record.prUrl, record.id);
     record.prWatch = offPrWatch();
     this.repos.updateAgent(record.id, { prWatchOn: false });
   }
@@ -1504,6 +1536,8 @@ export class AgentManager {
   stopPrWatcher(): void {
     this.prWatcher?.stop();
     this.prWatcher = null;
+    this.goalMergeWatcher?.stop();
+    this.goalMergeWatcher = null;
   }
 
   get limits(): Limits {
@@ -6027,7 +6061,9 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       // is. Both go by the branch, which a new PR may be on.
       void this.refreshBranch(l, prUrl).then(() => this.confirmPrOwner(l, prUrl)).then(() => {
         if (this.live.get(l.record.id) !== l || l.record.prUrl !== prUrl) return;
-        if (l.record.prWatch?.on || ((l.record.autoStart || l.record.goalId != null || this.cfg.prWatch.autoWatch) && ownsPr(l.record))) this.followPr(l, prUrl);
+        // With PR watching off, a goal's PR is still watched, only to see it merge (issue #72).
+        if (this.goalMergeWatcher && l.record.goalId != null) this.watchGoalMerge(l);
+        else if (l.record.prWatch?.on || ((l.record.autoStart || l.record.goalId != null || this.cfg.prWatch.autoWatch) && ownsPr(l.record))) this.followPr(l, prUrl);
         void this.ensurePrFooter(l.record, prUrl);
       }).catch((err: Error) => console.warn(`[agents] Could not follow ${l.record.name} to ${prUrl}: ${err.message}`));
 
@@ -9829,15 +9865,6 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   }
 
   /**
-   * Why no goal can run in this office now (issue #72), or null. Only PR
-   * watching sees a PR merge, by hand or by the office, and starts what waits
-   * on it, so with it off a goal would stall at its first PR.
-   */
-  private goalsBlocked(): string | null {
-    return this.cfg.prWatch.enabled ? null : "PR watching is turned off for this office, so it would never see a goal's PRs merge, and the goal couldn't go on. Goals run once PR watching is on again.";
-  }
-
-  /**
    * Why a goal's PRs in each repo could never merge themselves, found as its
    * plan is proposed so the card says so before anyone approves it: reviews or
    * PR watching off, the repo's automation stopped, not on GitHub, no approval
@@ -9847,8 +9874,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   private async mergeReadiness(paths: string[]): Promise<string[]> {
     const warnings: string[] = [];
     if (!this.cfg.agents.review.enabled) warnings.push('Reviews are off in Settings, so no PR is ever approved to merge itself.');
-    const blocked = this.goalsBlocked();
-    if (blocked) warnings.push(blocked);
+    // Its goal PRs are still watched to see them merge (goalMergeWatcher), so merged by hand they carry the goal on.
+    if (!this.cfg.prWatch.enabled) warnings.push('PR watching is turned off for this office, so it never merges a PR itself. Merge each one by hand: the office still sees it merge, and the goal carries on.');
     const known = await listRepos(this.cfg);
     for (const path of paths) {
       const name = basename(path);

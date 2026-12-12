@@ -209,19 +209,51 @@ describe('Pam as office manager (issue #72)', () => {
     }
   });
 
-  it('warns on the card, and refuses Approve, while PR watching is off, as the office would never see a goal PR merge', async () => {
+  it('with PR watching off, warns to merge by hand, still runs the goal, and sees a goal PR merged by hand, starting what waits on it', async () => {
     const o = office((cfg) => {
       cfg.prWatch.enabled = false;
+      cfg.agents.review.enabled = false;
     });
     o.repos.setMeta('pam_goals', '1');
+    const PR = 'https://github.com/acme/web/pull/12';
     try {
-      await o.pam().callTool('propose_plan', { title: 'Blind', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'M' }] });
+      // A goal's hire takes its checkout at once here, as the plan would at Start work.
+      const hire = o.manager.hire.bind(o.manager);
+      o.manager.hire = (req, hireOpts = {}) => hire(req, { ...hireOpts, worktree: true });
+      await o.pam().callTool('propose_plan', { title: 'By hand', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'S' }, { title: 'B', repo: o.web, brief: 'Do B', after: [1], size: 'S' }] });
       const [goal] = o.manager.goals.list();
-      const why = "PR watching is turned off for this office, so it would never see a goal's PRs merge, and the goal couldn't go on. Goals run once PR watching is on again.";
-      assert.ok(goal!.warnings.includes(why), goal!.warnings.join('\n'));
-      await assert.rejects(o.manager.goalMessage({ type: 'goal.approve', goalId: goal!.id }), (e: Error) => e.message === why);
-      assert.equal(o.manager.goals.get(goal!.id).state, 'proposed');
-      assert.equal(o.manager.listAgents().filter((a) => !a.builtInPam).length, 0);
+      assert.ok(goal!.warnings.includes('PR watching is turned off for this office, so it never merges a PR itself. Merge each one by hand: the office still sees it merge, and the goal carries on.'), goal!.warnings.join('\n'));
+      o.manager.goalAction(goal!.id, 'approve');
+      await until(() => o.manager.listAgents().some((a) => a.goalId === goal!.id));
+      const worker = o.manager.listAgents().find((a) => a.goalId === goal!.id)!;
+
+      // GitHub, as the office reads it: the PR stays open until the user merges it by hand.
+      let merged = false;
+      const asked: string[] = [];
+      o.manager.initPrWatcher({
+        fetch: async <T>(path: string): Promise<T | null> => {
+          asked.push(path);
+          if (path !== '/repos/acme/web/pulls/12') return null;
+          return { state: merged ? 'closed' : 'open', merged, mergeable: true, head: { ref: worker.branch, sha: 'abc1234' }, base: { ref: 'main' } } as T;
+        },
+        patch: async () => {
+          throw new Error('nothing is written to GitHub');
+        },
+      } as never);
+      assert.equal(o.manager['prWatcher'], null, 'PR watching itself stays off');
+
+      writeFileSync(join(worker.worktreePath, 'a.md'), 'a\n');
+      execFileSync('git', ['-C', worker.worktreePath, 'add', '.']);
+      execFileSync('git', ['-C', worker.worktreePath, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'a']);
+      o.runners.find((r) => r === o.manager['live'].get(worker.id)!.runner)!.reply(`Opened ${PR}`);
+      await until(() => asked.includes('/repos/acme/web/pulls/12'));
+      assert.equal(o.repos.getGoal(goal!.id)!.tasks[0]!.state, 'pr_open');
+
+      merged = true;
+      o.manager['goalMergeWatcher']!.checkNow(PR);
+      await until(() => o.repos.getGoal(goal!.id)!.tasks[1]!.state === 'working');
+      assert.deepEqual(o.repos.getGoal(goal!.id)!.tasks.map((t) => t.state), ['merged', 'working']);
+      assert.ok(asked.every((path) => path.startsWith('/repos/acme/web/')), asked.join('\n'));
     } finally {
       await o.manager.shutdown();
     }

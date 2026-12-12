@@ -33,7 +33,6 @@ function office(opts: { maxRunning?: number } = {}) {
   });
   let full = false;
   let refuse: string | null = null;
-  let blocked: string | null = null;
   const seat = (goal: Goal, n: number): Agent => {
     const agent = { id: `a-${goal.id}-${n}`, name: `Worker ${n}`, goalId: goal.id, status: 'working', prUrl: null, bubble: '', lastError: null } as unknown as Agent;
     workers.set(agent.id, agent);
@@ -57,7 +56,6 @@ function office(opts: { maxRunning?: number } = {}) {
         q.hire.onDropped(null);
       }
     },
-    blocked: () => blocked,
     release: (id) => {
       released.push(id);
       workers.delete(id);
@@ -104,7 +102,7 @@ function office(opts: { maxRunning?: number } = {}) {
     };
     return (fail?: string) => finish(fail);
   };
-  return { repos, bus, runner, workers, hired, told, resumed, rechecked, released, queued, unqueued, events, set, propose, states, fake, free, holdHire, full: (on: boolean) => (full = on), refuse: (why: string | null) => (refuse = why), block: (why: string | null) => (blocked = why) };
+  return { repos, bus, runner, workers, hired, told, resumed, rechecked, released, queued, unqueued, events, set, propose, states, fake, free, holdHire, full: (on: boolean) => (full = on), refuse: (why: string | null) => (refuse = why) };
 }
 
 describe('readPlan: what propose_plan refuses (issue #72)', () => {
@@ -538,29 +536,6 @@ describe('GoalRunner', () => {
     await assert.rejects(o.runner.taskAction(goal.id, 1, 'retry'), /waiting for approval/);
     assert.equal(o.repos.getGoal(goal.id)!.state, 'proposed');
     assert.deepEqual(o.states(goal.id), ['#1 waiting']);
-  });
-
-  it('runs no goal while the office would never see its PRs merge, and pauses a running one, saying why, when the office opens so', async () => {
-    const o = office();
-    const why = "PR watching is turned off for this office, so it would never see a goal's PRs merge.";
-    const goal = o.propose(readPlan({ title: 'Blind', tasks: [task('A'), task('B', [1])] }, 6));
-    o.block(why);
-    assert.throws(() => o.runner.approve(goal.id), new RegExp(why.replace(/[.']/g, '.')));
-    o.block(null);
-    o.runner.approve(goal.id);
-    await tick();
-    o.runner.pause(goal.id);
-    o.block(why);
-    assert.throws(() => o.runner.resume(goal.id), /PR watching is turned off/);
-    o.block(null);
-    o.runner.resume(goal.id);
-    // Turned off while it ran: the office pauses it as it next opens the account, and Pam hears why.
-    o.block(why);
-    await o.runner.startAll();
-    o.runner.flush();
-    assert.equal(o.repos.getGoal(goal.id)!.state, 'paused');
-    assert.match(o.told.join('\n'), /\*\*Goal: Blind\*\*\n- Paused: PR watching is turned off/);
-    assert.deepEqual(o.hired, ['#1'], 'nothing more started');
   });
 
   it('marks a goal worker a restart stopped, and nobody picked back up, so its task says so, and Retry starts it again', async () => {
