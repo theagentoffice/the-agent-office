@@ -11,6 +11,8 @@ const home = realpathSync(mkdtempSync(join(tmpdir(), 'agent-office-skill-import-
 process.env.HOME = home;
 process.env.AGENT_OFFICE_HOME = join(home, '.agent-office');
 delete process.env.AGENT_OFFICE_CONFIG;
+// Only the git settings below: CI machines set Git LFS up for every user, which the stand-in for it can't speak to.
+process.env.GIT_CONFIG_NOSYSTEM = '1';
 mkdirSync(process.env.AGENT_OFFICE_HOME, { recursive: true });
 writeFileSync(join(process.env.AGENT_OFFICE_HOME, 'config.json'), '{}');
 const { EventBus } = await import('../bus.js');

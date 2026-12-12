@@ -160,7 +160,9 @@ export function runCapped(cmd: string, args: string[], target: string, opts: { e
     child.on('close', (code) => {
       if (stopped === 'big') return settle(new TooBig());
       if (stopped === 'slow') return settle(new Error(`${cmd} timed out`));
-      if (code !== 0) return settle(new Error(`${cmd} ${args.join(' ')} failed: ${stderr.trim()}`));
+      // Not "Cloning into …", which git always says first, but why it failed.
+      const why = stderr.split('\n').filter((line) => line.trim() && !line.startsWith('Cloning into')).join('\n');
+      if (code !== 0) return settle(new Error(`${cmd} ${args.join(' ')} failed: ${why || `exit code ${code}`}`));
       // It can finish between two looks, so one last one.
       void bytesOver(target, IMPORT_LIMITS.downloadBytes).then((over) => settle(over ? new TooBig() : null));
     });
