@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, statSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, describe, it } from 'node:test';
@@ -19,7 +19,7 @@ const { openDb, Repositories } = await import('../db/index.js');
 const { buildServer } = await import('../http/server.js');
 const { SESSION_HEADER } = await import('../session.js');
 const { forgetRepoCache } = await import('../git/repos.js');
-const { IMPORT_LIMITS, findSkills, installSkills, parseSkillSource } = await import('./import.js');
+const { IMPORT_LIMITS, findSkills, installSkills, parseSkillSource, runCapped } = await import('./import.js');
 const { createSkill } = await import('./library.js');
 const { linkForAllTools } = await import('./sync.js');
 
@@ -253,31 +253,60 @@ describe('copying skills into the library', () => {
   });
 });
 
-describe('limits on what an import reads', () => {
-  const ref = parseSkillSource(LINK)!.ref;
-  const withLimit = (limit: Partial<typeof IMPORT_LIMITS>, check: () => void) => {
-    const before = { ...IMPORT_LIMITS };
-    Object.assign(IMPORT_LIMITS, limit);
-    try {
-      check();
-    } finally {
-      Object.assign(IMPORT_LIMITS, before);
-    }
-  };
+/** Runs `check` with some of the import limits changed, putting them back after. */
+async function withLimit(limit: Partial<typeof IMPORT_LIMITS>, check: () => void | Promise<void>): Promise<void> {
+  const before = { ...IMPORT_LIMITS };
+  Object.assign(IMPORT_LIMITS, limit);
+  try {
+    await check();
+  } finally {
+    Object.assign(IMPORT_LIMITS, before);
+  }
+}
 
-  it('stops looking through a repo with too many files', () => {
-    withLimit({ searched: 5 }, () => assert.throws(() => findSkills(source, '', ref), /too many files to look through/));
+describe('limits on what a download writes', () => {
+  it('stops a download past the cap, and what it started too', async () => {
+    const target = join(home, 'endless');
+    mkdirSync(target);
+    // Like gh starting git: the program writing is a child of the one run.
+    const writer = `( while :; do printf '%01000d' 0 >> "$0/f"; /bin/sleep 0.02; done ) & wait`;
+    await withLimit({ downloadBytes: 5_000 }, async () => {
+      await assert.rejects(runCapped('/bin/sh', ['-c', writer, target], target, { env: process.env, timeoutMs: 30_000, everyMs: 50 }), (err: Error) => err.constructor.name === 'TooBig');
+    });
+    const size = statSync(join(target, 'f')).size;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(statSync(join(target, 'f')).size, size, 'nothing still writing');
   });
 
-  it('turns away a SKILL.md too big to be a skill', () => {
-    withLimit({ skillMdBytes: 10 }, () => {
+  it('turns away a repo too big to download, keeping nothing of it', async () => {
+    const before = readdirSync(tmpdir()).filter((f) => f.startsWith('agent-office-skill-import-')).length;
+    await withLimit({ downloadBytes: 1_000 }, async () => {
+      const { server, post } = await office();
+      const res = await post('/api/skills/import/scan', { url: `${LINK}/tree/main/docs`, scope: 'global' });
+      assert.equal(res.statusCode, 400, res.body);
+      assert.match((res.json() as { error: string }).error, /holds more than 0 MB, too much to download/);
+      await server.close();
+    });
+    assert.equal(readdirSync(tmpdir()).filter((f) => f.startsWith('agent-office-skill-import-')).length, before);
+  });
+});
+
+describe('limits on what an import reads', () => {
+  const ref = parseSkillSource(LINK)!.ref;
+
+  it('stops looking through a repo with too many files', async () => {
+    await withLimit({ searched: 5 }, () => assert.throws(() => findSkills(source, '', ref), /too many files to look through/));
+  });
+
+  it('turns away a SKILL.md too big to be a skill', async () => {
+    await withLimit({ skillMdBytes: 10 }, () => {
       assert.match(findSkills(source, 'skills/create-pr', ref)[0]?.problem ?? '', /too big to be a skill/);
     });
   });
 
-  it('copies nothing past the files or bytes one import may hold', () => {
+  it('copies nothing past the files or bytes one import may hold', async () => {
     for (const limit of [{ files: 1 }, { bytes: 10 }]) {
-      withLimit(limit, () => assert.throws(() => installSkills(source, '', ref, ['create-pr'], undefined, []), /too much to import at once/));
+      await withLimit(limit, () => assert.throws(() => installSkills(source, '', ref, ['create-pr'], undefined, []), /too much to import at once/));
     }
     assert.ok(!existsSync(join(home, '.agent-office', 'skills', 'global', 'create-pr')));
   });

@@ -161,4 +161,15 @@ describe('importing skills from GitHub', () => {
     assert.equal(form.found, null);
     assert.equal(canImport(form), false);
   });
+
+  it("drops an error about the old link once the link is changed", async () => {
+    const form = newImportForm(null);
+    form.url = 'acme/missing-a';
+    await scanImportInto(form, async () => { throw new Error('Could not clone acme/missing-a.'); });
+    assert.equal(form.error, 'Could not clone acme/missing-a.');
+    assert.equal(setImportUrl(form, 'acme/missing-a  '), false, 'the same link');
+    assert.equal(form.error, 'Could not clone acme/missing-a.');
+    assert.equal(setImportUrl(form, 'acme/repo-b'), true);
+    assert.equal(form.error, null);
+  });
 });

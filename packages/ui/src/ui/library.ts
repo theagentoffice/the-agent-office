@@ -1970,21 +1970,23 @@ export async function scanImportInto(form: ImportForm, scan: (url: string, repoP
 }
 
 /**
- * Takes what is typed in the Link box. Once it differs from the link the list
- * came from, the list goes, and so does a scan still out, so Import never
- * takes skills from a link other than the one showing. Answers whether the
- * list went.
+ * Takes what is typed in the Link box. Once the link changes, what was shown
+ * for the old one goes: the list, a scan still out, and any error, so Import
+ * never takes skills from a link other than the one showing. Answers whether
+ * anything went, for a redraw.
  */
 export function setImportUrl(form: ImportForm, url: string): boolean {
+  const changed = url.trim() !== form.url.trim();
   form.url = url;
-  if (!form.found && !form.scanning) return false;
-  if (form.scanned?.url === url.trim() && !form.scanning) return false;
+  if (!changed) return false;
+  const shown = !!(form.found || form.scanning || form.error);
   form.scans++;
   form.found = null;
   form.scanned = null;
   form.chosen = [];
   form.scanning = false;
-  return true;
+  form.error = null;
+  return shown;
 }
 
 /** Whether the last scan found anything that can be imported, so the Import button shows. */

@@ -8,13 +8,14 @@
  * importing them downloads the repo once.
  */
 
+import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
+import { lstat, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, relative, sep } from 'node:path';
 import { activeStateDir } from '../config.js';
 import { explainCloneFailure, hasGitHubCli, parseRepoRef, type RepoRef } from '../git/clone.js';
 import { skillNameProblem, type SkillImportFound, type SkillImportResult, type SkillImportScan } from '../protocol.js';
-import { run } from '../util.js';
 import { ensureSkillsDir, getGlobalSkillsDir, getRepoSkillsDir, getRepoSkill, getSkill, parseFrontmatter, readSkill } from './library.js';
 import { linkForAllTools, skillNameTaken, type RepoCheckout } from './sync.js';
 
@@ -88,6 +89,83 @@ function forget(key: string): void {
 }
 
 class NoSuchBranch extends Error {}
+class TooBig extends Error {}
+
+/** Whether a folder holds more than `cap` bytes, counted without holding up the office, and stopping once past it. */
+async function bytesOver(dir: string, cap: number): Promise<boolean> {
+  let total = 0;
+  const walk = async (folder: string): Promise<boolean> => {
+    let entries;
+    try {
+      entries = await readdir(folder, { withFileTypes: true });
+    } catch {
+      return false; // Not made yet, or moved by git as it works.
+    }
+    for (const entry of entries) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) {
+        if (await walk(path)) return true;
+      } else {
+        total += await lstat(path).then((s) => s.size, () => 0);
+        if (total > cap) return true;
+      }
+    }
+    return false;
+  };
+  return walk(dir);
+}
+
+/**
+ * Runs a download into `target`, stopping it, and the programs it started,
+ * once `target` holds more than `IMPORT_LIMITS.downloadBytes` (rejecting with
+ * TooBig) or after `timeoutMs`. A repo could hold a file of any size, and
+ * nothing else stops git writing it all to disk.
+ */
+export function runCapped(cmd: string, args: string[], target: string, opts: { env: NodeJS.ProcessEnv; timeoutMs: number; everyMs?: number }): Promise<void> {
+  return new Promise((resolve, reject) => {
+    // Its own process group, so stopping it stops the git that gh starts too.
+    const child = spawn(cmd, args, { env: opts.env, detached: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderr.length < 64_000) stderr += chunk.toString();
+    });
+    let stopped: 'big' | 'slow' | null = null;
+    const stop = (why: 'big' | 'slow') => {
+      stopped = why;
+      try {
+        process.kill(-child.pid!, 'SIGKILL');
+      } catch {
+        // Already gone.
+      }
+    };
+    const timer = setTimeout(() => stop('slow'), opts.timeoutMs);
+    let checking = false;
+    const watch = setInterval(() => {
+      if (checking || stopped) return;
+      checking = true;
+      void bytesOver(target, IMPORT_LIMITS.downloadBytes)
+        .then((over) => { if (over) stop('big'); })
+        .finally(() => { checking = false; });
+    }, opts.everyMs ?? 500);
+    let settled = false;
+    const settle = (err: Error | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearInterval(watch);
+      if (err) reject(err);
+      else resolve();
+    };
+    child.on('error', settle);
+    child.on('close', (code) => {
+      if (stopped === 'big') return settle(new TooBig());
+      if (stopped === 'slow') return settle(new Error(`${cmd} timed out`));
+      if (code !== 0) return settle(new Error(`${cmd} ${args.join(' ')} failed: ${stderr.trim()}`));
+      // It can finish between two looks, so one last one.
+      void bytesOver(target, IMPORT_LIMITS.downloadBytes).then((over) => settle(over ? new TooBig() : null));
+    });
+  });
+}
 
 /**
  * Downloads the branch a link names, and answers the folder in it. The parts
@@ -118,20 +196,23 @@ async function cloneShallow(ref: RepoRef, branch: string | null, target: string)
   const onBranch = branch ? ['--branch', branch] : [];
   const timeoutMs = 5 * 60_000;
   const noBranch = (message: string) => !!branch && /remote branch .* not found/i.test(message);
+  const tooBig = () => new Error(`${ref.github} holds more than ${Math.round(IMPORT_LIMITS.downloadBytes / 1024 / 1024)} MB, too much to download for its skills.`);
   if (await hasGitHubCli()) {
     try {
-      await run('gh', ['repo', 'clone', ref.github!, target, '--', '--depth', '1', ...onBranch], { env, timeoutMs });
+      await runCapped('gh', ['repo', 'clone', ref.github!, target, '--', '--depth', '1', ...onBranch], target, { env, timeoutMs });
       return;
     } catch (err) {
       rmSync(target, { recursive: true, force: true });
+      if (err instanceof TooBig) throw tooBig();
       if (noBranch((err as Error).message)) throw new NoSuchBranch();
       // Otherwise maybe not signed in, when gh will not download even a public repo, which git can.
     }
   }
   try {
-    await run('git', ['clone', '--depth', '1', ...onBranch, '--', ref.url, target], { env, timeoutMs });
+    await runCapped('git', ['clone', '--depth', '1', ...onBranch, '--', ref.url, target], target, { env, timeoutMs });
   } catch (err) {
     rmSync(target, { recursive: true, force: true });
+    if (err instanceof TooBig) throw tooBig();
     const message = (err as Error).message;
     if (noBranch(message)) throw new NoSuchBranch();
     throw new Error(explainCloneFailure(ref, message));
@@ -142,11 +223,17 @@ async function cloneShallow(ref: RepoRef, branch: string | null, target: string)
 const SKIPPED = new Set(['.git', 'node_modules']);
 
 /**
- * What an import reads, so a huge repo can't fill the disk or hold up the
- * office: the files and folders a search looks through, a SKILL.md's size,
- * and the files and bytes one import copies.
+ * What an import takes in, so a huge repo can't fill the disk or hold up the
+ * office: the bytes a download may write, the files and folders a search
+ * looks through, a SKILL.md's size, and the files and bytes one import copies.
  */
-export const IMPORT_LIMITS = { searched: 50_000, skillMdBytes: 1024 * 1024, files: 2_000, bytes: 50 * 1024 * 1024 };
+export const IMPORT_LIMITS = {
+  downloadBytes: 500 * 1024 * 1024,
+  searched: 50_000,
+  skillMdBytes: 1024 * 1024,
+  files: 2_000,
+  bytes: 50 * 1024 * 1024,
+};
 
 const isFile = (path: string): boolean => {
   try {
