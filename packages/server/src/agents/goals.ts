@@ -14,6 +14,7 @@ import {
   type GoalTask,
   type GoalTaskAction,
   type GoalTaskSize,
+  type GoalTaskState,
 } from '../protocol.js';
 
 /** Refused by a goal action: a plan the office can't run, or a step that doesn't fit where the goal is. */
@@ -122,6 +123,8 @@ export interface GoalOffice {
   hire(goal: Goal, task: GoalTask, queued: QueuedHire): Promise<Agent | 'queued'>;
   /** Drops a goal's hires waiting at the door, as it is paused, cancelled or changed; each reports back through onDropped. */
   unqueue(goalId: number): void;
+  /** Lets go of a worker hired for a task its goal no longer wanted by the time the hire landed. */
+  release(agentId: string): void;
   /** A worker at a desk, or null once it has left. */
   worker(id: string): Agent | null;
   /** Says something in Pam's chat, which she is told with the user's next message. */
@@ -192,8 +195,7 @@ export class GoalRunner {
     const next = plan.tasks.map((t, i): GoalTask => ({ ...t, n: i + 1, repo: repos[i]!, state: 'waiting', reason: null, agentId: null, prUrl: null }));
     for (const old of goal.tasks.filter((t) => t.state !== 'waiting')) {
       const now = next[old.n - 1];
-      const same = now && now.title === old.title && now.repo === old.repo && now.brief === old.brief && now.after.join() === old.after.join();
-      if (!same) throw new GoalError(`Task #${old.n} has started, so it stays as it is: keep it at #${old.n} with the same title, repo, brief and after.`);
+      if (!now || !sameTask(now, old)) throw new GoalError(`Task #${old.n} has started, so it stays as it is: keep it at #${old.n} with the same title, repo, brief and after.`);
       next[old.n - 1] = old;
     }
     const changed = this.save({ ...goal, title: plan.title, warnings, tasks: next, state: 'proposed' });
@@ -294,35 +296,41 @@ export class GoalRunner {
    * merged or were skipped, through the normal hire path. Returns what happened, for Pam.
    */
   async startReady(id: number): Promise<string[]> {
-    const goal = this.store.getGoal(id);
-    if (!goal || goal.state !== 'running') return [];
+    const first = this.store.getGoal(id);
+    if (!first || first.state !== 'running') return [];
     const said: string[] = [];
-    for (const task of goal.tasks) {
-      const key = `${id}:${task.n}`;
-      if (task.state !== 'waiting' || taskWaitsOn(goal, task) || this.starting.has(key)) continue;
+    for (const { n } of first.tasks) {
+      // Read afresh for each task: a pause, cancel or change while the last hire was under way stops the rest.
+      const goal = this.store.getGoal(id);
+      if (!goal || goal.state !== 'running') break;
+      const task = goal.tasks.find((t) => t.n === n);
+      const key = `${id}:${n}`;
+      if (!task || task.state !== 'waiting' || taskWaitsOn(goal, task) || this.starting.has(key)) continue;
       this.starting.add(key);
       try {
-        const latest = this.store.getGoal(id)!;
-        const hired = await this.office.hire(latest, task, {
-          onHired: (agent) => this.hired(id, task.n, agent),
-          stillWanted: () => this.stillQueued(id, task.n),
-          onDropped: (why) => this.dropped(id, task.n, why),
+        const hired = await this.office.hire(goal, task, {
+          onHired: (agent) => void this.hired(id, task, agent),
+          stillWanted: () => this.wanted(id, task, ['queued']),
+          onDropped: (why) => this.dropped(id, task, why),
         });
         if (hired === 'queued') {
-          if (this.stillWaiting(id, task.n)) this.setTask(id, task.n, { state: 'queued' });
-          said.push(`#${task.n} ${task.title} is queued for a free desk.`);
+          if (this.wanted(id, task)) {
+            this.setTask(id, n, { state: 'queued' });
+            said.push(`#${n} ${task.title} is queued for a free desk.`);
+          } else if (this.store.getGoal(id)?.state !== 'running') this.office.unqueue(id);
+        } else if (this.hired(id, task, hired)) {
+          said.push(`#${n} ${task.title}: ${hired.name} was hired.`);
         } else {
-          this.hired(id, task.n, hired);
-          said.push(`#${task.n} ${task.title}: ${hired.name} was hired.`);
+          said.push(`#${n} ${task.title}: ${hired.name} was let go, as the goal changed while they were being hired.`);
         }
       } catch (err) {
         const reason = `No worker could be hired: ${(err as Error).message}`;
-        // The user may have skipped it while the hire was under way: their step stands.
-        if (this.stillWaiting(id, task.n)) {
-          this.setTask(id, task.n, { state: 'failed', reason });
-          this.note(goal, `#${task.n} ${task.title} failed. ${reason}`);
+        // The user may have skipped it, or paused, cancelled or changed the goal, while the hire was under way: their step stands.
+        if (this.wanted(id, task)) {
+          this.setTask(id, n, { state: 'failed', reason });
+          this.note(goal, `#${n} ${task.title} failed. ${reason}`);
         }
-        said.push(`#${task.n} ${task.title} failed. ${reason}`);
+        said.push(`#${n} ${task.title} failed. ${reason}`);
       } finally {
         this.starting.delete(key);
       }
@@ -336,28 +344,38 @@ export class GoalRunner {
   }
 
   /**
-   * A worker was seated for a task. One the user skipped while the hire was
-   * under way stays skipped, with its worker on it for them to finish with.
+   * A worker was seated for `task`, as it read when the hire began: true if it
+   * stays on it. One the user skipped while the hire was under way stays
+   * skipped, with its worker on it for them to finish with. One whose goal was
+   * paused, cancelled or changed meanwhile is no longer wanted, so its worker
+   * is let go and the task waits as it was.
    */
-  private hired(id: number, n: number, agent: Agent): void {
-    if (!this.stillWaiting(id, n)) {
-      this.setTask(id, n, { agentId: agent.id });
-      return;
+  private hired(id: number, task: GoalTask, agent: Agent): boolean {
+    if (this.wanted(id, task)) {
+      this.setTask(id, task.n, { state: 'working', reason: null, agentId: agent.id, prUrl: agent.prUrl });
+      return true;
     }
-    this.setTask(id, n, { state: 'working', reason: null, agentId: agent.id, prUrl: agent.prUrl });
+    const now = this.store.getGoal(id)?.tasks.find((t) => t.n === task.n);
+    const same = !!now && sameTask(now, task) && !now.agentId;
+    if (same && now.state === 'skipped') {
+      this.setTask(id, task.n, { agentId: agent.id });
+      return true;
+    }
+    this.office.release(agent.id);
+    if (same && now.state === 'queued') this.setTask(id, task.n, { state: 'waiting' });
+    return false;
   }
 
-  /** Whether a task is still where the hire for it left it: waiting, or queued at the door, with nobody on it. */
-  private stillWaiting(id: number, n: number): boolean {
-    const task = this.store.getGoal(id)?.tasks.find((t) => t.n === n);
-    return !!task && !task.agentId && (task.state === 'waiting' || task.state === 'queued');
-  }
-
-  /** Whether a hire waiting at the door may still be seated: its goal runs, and its task still waits for it. */
-  private stillQueued(id: number, n: number): boolean {
+  /**
+   * Whether the goal still wants a hire for `task`, as it read when the hire
+   * began: the goal runs, and the task is that same one, in `states`, with
+   * nobody on it. Not after a pause, a cancel, or a changed plan, which may
+   * put another task at its number.
+   */
+  private wanted(id: number, task: GoalTask, states: readonly GoalTaskState[] = ['waiting', 'queued']): boolean {
     const goal = this.store.getGoal(id);
-    const task = goal?.tasks.find((t) => t.n === n);
-    return goal?.state === 'running' && task?.state === 'queued' && !task.agentId;
+    const now = goal?.tasks.find((t) => t.n === task.n);
+    return goal?.state === 'running' && !!now && sameTask(now, task) && !now.agentId && states.includes(now.state);
   }
 
   /**
@@ -365,10 +383,10 @@ export class GoalRunner {
    * waits to start again once the goal runs, or it could not be seated, so it
    * failed with why, for Retry, and Pam hears of it.
    */
-  private dropped(id: number, n: number, why: string | null): void {
-    const goal = this.store.getGoal(id);
-    const task = goal?.tasks.find((t) => t.n === n);
-    if (!goal || !task || task.state !== 'queued' || task.agentId) return;
+  private dropped(id: number, queued: GoalTask, why: string | null): void {
+    const { n } = queued;
+    const task = this.store.getGoal(id)?.tasks.find((t) => t.n === n);
+    if (!task || !sameTask(task, queued) || task.state !== 'queued' || task.agentId) return;
     if (why === null) {
       this.setTask(id, n, { state: 'waiting' });
       return;
@@ -541,6 +559,11 @@ export class GoalRunner {
   private publish(goal: Goal): void {
     this.bus.emit({ type: 'goal.updated', goal });
   }
+}
+
+/** Whether two tasks are the same work: the same title, repo, brief and tasks waited on. */
+function sameTask(a: PlannedTask, b: PlannedTask): boolean {
+  return a.title === b.title && a.repo === b.repo && a.brief === b.brief && a.after.join() === b.after.join();
 }
 
 /** What Pam had yet to be told, as saved; nothing for anything that isn't. */

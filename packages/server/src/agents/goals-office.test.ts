@@ -196,6 +196,32 @@ describe('Pam as office manager (issue #72)', () => {
     }
   });
 
+  it('acts on the goal messages the app sends by name, and refuses one with no goal, no task or a type it does not know', async () => {
+    const { manager, pam, repos, web } = office();
+    repos.setMeta('pam_goals', '1');
+    try {
+      const propose = async (title: string) => {
+        await pam().callTool('propose_plan', { title, tasks: [{ title: 'A', repo: web, brief: 'Do A' }] });
+        return manager.goals.list()[0]!;
+      };
+      const unwanted = await propose('Unwanted');
+      await assert.rejects(manager.goalMessage({ type: 'goal.start', goalId: unwanted.id }), /^GoalError: type must be goal\.approve, goal\.discard, goal\.pause, goal\.resume, goal\.cancel or goal\.task\.action\.$/);
+      await assert.rejects(manager.goalMessage(null), /type must be/);
+      await assert.rejects(manager.goalMessage({ type: 'goal.approve' }), /goalId must be a goal number/);
+      await assert.rejects(manager.goalMessage({ type: 'goal.approve', goalId: '1' }), /goalId must be a goal number/);
+      await assert.rejects(manager.goalMessage({ type: 'goal.approve', goalId: 999 }), (e: Error & { notFound?: boolean }) => e.notFound === true);
+      assert.equal((await manager.goalMessage({ type: 'goal.discard', goalId: unwanted.id })).state, 'discarded');
+
+      const goal = await propose('Wanted');
+      assert.equal((await manager.goalMessage({ type: 'goal.approve', goalId: goal.id })).state, 'running');
+      await assert.rejects(manager.goalMessage({ type: 'goal.task.action', goalId: goal.id, action: 'skip' }), /n must be a task number/);
+      await assert.rejects(manager.goalMessage({ type: 'goal.task.action', goalId: goal.id, n: 1, action: 'redo' }), /action must be retry or skip/);
+      assert.equal((await manager.goalMessage({ type: 'goal.task.action', goalId: goal.id, n: 1, action: 'skip' })).state, 'done');
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
   it('warns on the plan about repos whose PRs can never merge themselves: no GitHub, no policy, no checks, a required review', async () => {
     const { manager, pam, repos, web, api, cfg } = office();
     repos.setMeta('pam_goals', '1');
@@ -391,6 +417,36 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
       o.manager.goalAction(goal!.id, 'resume');
       await until(() => o.repos.getGoal(goal!.id)!.tasks[1]!.state === 'working');
       assert.equal(o.manager.listAgents().filter((a) => a.goalId === goal!.id).length, 1);
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+
+  it('lets go of the worker whose hire was under way when the goal was paused, and starts nothing else', async () => {
+    const o = office();
+    o.repos.setMeta('pam_goals', '1');
+    try {
+      await o.pam().callTool('propose_plan', { title: 'Held', tasks: [{ title: 'A', repo: o.web, brief: 'Do A' }, { title: 'B', repo: o.api, brief: 'Do B' }] });
+      const [goal] = o.manager.goals.list();
+      // The first hire is held until the user has paused the goal.
+      let finish!: () => void;
+      const held = new Promise<void>((resolve) => (finish = resolve));
+      const hire = o.manager.hire.bind(o.manager);
+      const landed: string[] = [];
+      o.manager.hire = async (req, hireOpts = {}) => {
+        await held;
+        const agent = await hire(req, hireOpts);
+        landed.push(agent.id);
+        return agent;
+      };
+      o.manager.goalAction(goal!.id, 'approve');
+      await settle();
+      o.manager.goalAction(goal!.id, 'pause');
+      finish();
+      await until(() => landed.length === 1 && !o.manager.listAgents().some((a) => a.id === landed[0]));
+      await settle();
+      assert.equal(landed.length, 1, 'only the held hire happened, and its worker was let go');
+      assert.deepEqual(o.repos.getGoal(goal!.id)!.tasks.map((t) => [t.state, t.agentId]), [['waiting', null], ['waiting', null]]);
     } finally {
       await o.manager.shutdown();
     }

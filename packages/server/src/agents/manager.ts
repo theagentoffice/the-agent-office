@@ -16,6 +16,7 @@ import type {
   WaitingMessage,
   AgentKind,
   Goal,
+  GoalStep,
   GoalTaskAction,
   BackgroundCommand,
   AgentStatus,
@@ -58,6 +59,7 @@ import {
   DEFAULT_LOOK,
   displayKey,
   errorSignature,
+  GOAL_STEPS,
   knownNames,
   HELPER_MODES,
   helperMessageCap,
@@ -1054,6 +1056,10 @@ export class AgentManager {
         }
       },
       unqueue: (goalId) => this.unqueueGoal(goalId),
+      release: (id) => {
+        if (!this.live.has(id)) return;
+        void this.fire(id, { removeWorktree: true }).catch((err: Error) => console.warn(`[goals] Could not let ${id} go: ${err.message}`));
+      },
       worker: (id) => {
         const l = this.live.get(id);
         return l ? this.view(l) : null;
@@ -9850,8 +9856,23 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     }
   }
 
+  /**
+   * A goal message from the app (issue #72): a step on a whole goal, or Retry
+   * or Skip on one of its tasks. Refuses one that names no goal, no task, or a
+   * type the office doesn't know.
+   */
+  async goalMessage(message: unknown): Promise<Goal> {
+    const m = (message && typeof message === 'object' ? message : {}) as Record<string, unknown>;
+    const step = GOAL_STEPS.find((s) => m.type === `goal.${s}`);
+    if (!step && m.type !== 'goal.task.action') throw new GoalError(`type must be ${GOAL_STEPS.map((s) => `goal.${s}`).join(', ')} or goal.task.action.`);
+    if (!Number.isInteger(m.goalId)) throw new GoalError('goalId must be a goal number.');
+    if (step) return this.goalAction(m.goalId, step);
+    if (!Number.isInteger(m.n)) throw new GoalError('n must be a task number.');
+    return this.goalTaskAction(m.goalId, m.n, m.action);
+  }
+
   /** The user's step on a goal, from its card or the Goals tab; Pam hears of it with the next message. */
-  goalAction(id: unknown, action: 'approve' | 'discard' | 'pause' | 'resume' | 'cancel'): Goal {
+  goalAction(id: unknown, action: GoalStep): Goal {
     const goal = this.goals[action](id);
     const did = { approve: 'approved', discard: 'discarded', pause: 'paused', resume: 'resumed', cancel: 'cancelled' }[action];
     this.addPamNote(`[Office note: the user ${did} goal ${goal.id}, "${goal.title}".]`);

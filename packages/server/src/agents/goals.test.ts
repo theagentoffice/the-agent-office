@@ -23,6 +23,7 @@ function office(opts: { maxRunning?: number } = {}) {
   const told: string[] = [];
   const resumed: string[] = [];
   const rechecked: string[] = [];
+  const released: string[] = [];
   const queued: Array<{ goalId: number; seat: () => Agent; hire: QueuedHire }> = [];
   const unqueued: number[] = [];
   const events: Goal[] = [];
@@ -53,6 +54,10 @@ function office(opts: { maxRunning?: number } = {}) {
         q.hire.onDropped(null);
       }
     },
+    release: (id) => {
+      released.push(id);
+      workers.delete(id);
+    },
     worker: (id) => workers.get(id) ?? null,
     tellPam: (text) => told.push(text),
     resume: async (id) => void resumed.push(id),
@@ -73,7 +78,20 @@ function office(opts: { maxRunning?: number } = {}) {
     if (fail) return q.hire.onDropped(fail);
     q.hire.onHired(q.seat());
   };
-  return { repos, bus, runner, workers, hired, told, resumed, rechecked, queued, unqueued, events, set, propose, states, fake, free, full: (on: boolean) => (full = on), refuse: (why: string | null) => (refuse = why) };
+  /** Holds the next hires of task `n` until `finish`, as a slow hire is under way, then lets them land or fail. */
+  const holdHire = (n: number) => {
+    let finish!: (fail?: string) => void;
+    const held = new Promise<string | undefined>((resolve) => (finish = resolve));
+    const hire = fake.hire;
+    fake.hire = async (g, t, q) => {
+      if (t.n !== n) return hire(g, t, q);
+      const fail = await held;
+      if (fail) throw new Error(fail);
+      return hire(g, t, q);
+    };
+    return (fail?: string) => finish(fail);
+  };
+  return { repos, bus, runner, workers, hired, told, resumed, rechecked, released, queued, unqueued, events, set, propose, states, fake, free, holdHire, full: (on: boolean) => (full = on), refuse: (why: string | null) => (refuse = why) };
 }
 
 describe('readPlan: what propose_plan refuses (issue #72)', () => {
@@ -328,20 +346,12 @@ describe('GoalRunner', () => {
   it('keeps a task the user skipped while its hire was still under way skipped, whether the hire fails or lands', async () => {
     for (const outcome of ['fails', 'lands'] as const) {
       const o = office();
-      let finish!: () => void;
-      const slow = new Promise<void>((resolve) => (finish = resolve));
       const goal = o.propose(readPlan({ title: 'Race', tasks: [task('A'), task('B', [1])] }, 6));
-      const hire = o.fake.hire;
-      o.fake.hire = async (g, t, queued) => {
-        if (t.n !== 1) return hire(g, t, queued);
-        await slow;
-        if (outcome === 'fails') throw new Error('Claude Code is not logged in.');
-        return hire(g, t, queued);
-      };
+      const finish = o.holdHire(1);
       o.runner.approve(goal.id);
       await tick();
       await o.runner.taskAction(goal.id, 1, 'skip');
-      finish();
+      finish(outcome === 'fails' ? 'Claude Code is not logged in.' : undefined);
       await tick();
       const [a, b] = o.repos.getGoal(goal.id)!.tasks;
       assert.equal(a!.state, 'skipped', outcome);
@@ -349,6 +359,57 @@ describe('GoalRunner', () => {
       assert.equal(b!.state, 'working', outcome);
       assert.doesNotMatch(o.told.join('\n'), /failed/, 'Pam is not told of a failure the user moved past');
     }
+  });
+
+  it('lets go of a worker whose hire landed after the goal was paused, cancelled or changed, and starts nothing more', async () => {
+    for (const step of ['pause', 'cancel', 'update'] as const) {
+      const o = office();
+      // #1 and #2 are both ready; #1's hire is slow.
+      const goal = o.propose(readPlan({ title: 'Held', tasks: [task('A'), task('B')] }, 6));
+      const finish = o.holdHire(1);
+      o.runner.approve(goal.id);
+      await tick();
+      if (step === 'pause') o.runner.pause(goal.id);
+      if (step === 'cancel') o.runner.cancel(goal.id);
+      // A changed plan puts another task at #1, which nobody has approved.
+      if (step === 'update') o.runner.update(goal.id, readPlan({ title: 'Held', tasks: [task('A2'), task('B')] }, 6), ['/code/web', '/code/web'], []);
+      finish();
+      await tick();
+      assert.deepEqual(o.released, [`a-${goal.id}-1`], `${step}: the worker hired for #1 is let go`);
+      assert.deepEqual(o.hired, ['#1'], `${step}: #2 never starts`);
+      const [a] = o.repos.getGoal(goal.id)!.tasks;
+      assert.deepEqual([a!.title, a!.state, a!.agentId], [step === 'update' ? 'A2' : 'A', 'waiting', null], step);
+    }
+  });
+
+  it('marks nothing failed, and tells Pam nothing, when a hire fails after its goal was paused', async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Quiet', tasks: [task('A')] }, 6));
+    const finish = o.holdHire(1);
+    o.runner.approve(goal.id);
+    await tick();
+    o.runner.pause(goal.id);
+    finish('Claude Code is not logged in.');
+    await tick();
+    o.runner.flush();
+    assert.deepEqual(o.states(goal.id), ['#1 waiting']);
+    assert.deepEqual(o.told, []);
+  });
+
+  it('lets go of a worker seated from the queue after the goal was paused while it was being seated', async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Door', tasks: [task('A')] }, 6));
+    o.full(true);
+    o.runner.approve(goal.id);
+    await tick();
+    // The office has taken it from the queue and is seating it as the user pauses.
+    const q = o.queued.shift()!;
+    assert.equal(q.hire.stillWanted(), true);
+    o.runner.pause(goal.id);
+    q.hire.onHired(q.seat());
+    assert.deepEqual(o.released, [`a-${goal.id}-1`]);
+    assert.deepEqual(o.states(goal.id), ['#1 waiting']);
+    assert.equal(o.repos.getGoal(goal.id)!.tasks[0]!.agentId, null);
   });
 
   it('fails a task no worker could be hired for, and says why', async () => {

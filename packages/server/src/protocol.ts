@@ -1476,6 +1476,20 @@ export interface Goal {
 /** What the user does to one task from the Goals tab: hire again, or move on without it. */
 export type GoalTaskAction = 'retry' | 'skip';
 
+/** What the user does to a whole goal, from Pam's plan card or the Goals tab. */
+export type GoalStep = 'approve' | 'discard' | 'pause' | 'resume' | 'cancel';
+export const GOAL_STEPS: readonly GoalStep[] = ['approve', 'discard', 'pause', 'resume', 'cancel'];
+
+/**
+ * What the app sends to act on a goal (issue #72), to POST /api/goals/message:
+ * goal.approve, goal.discard, goal.pause, goal.resume or goal.cancel for the
+ * whole goal, or goal.task.action to Retry or Skip one of its tasks. The office
+ * answers with the goal as it now is, and goal.updated tells every window.
+ */
+export type GoalClientMessage =
+  | { type: `goal.${GoalStep}`; goalId: number }
+  | { type: 'goal.task.action'; goalId: number; n: number; action: GoalTaskAction };
+
 /** A goal no longer moving on, kept for the Goals tab. */
 export function goalClosed(goal: Pick<Goal, 'state'>): boolean {
   return goal.state === 'done' || goal.state === 'cancelled' || goal.state === 'discarded';

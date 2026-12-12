@@ -868,25 +868,10 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
 
   app.get('/api/goals', async () => ({ goals: agents.goals.list() }));
 
-  /** A goal's id or task number from the path: a whole number, or else as given, which every goal route refuses as missing. */
-  const goalId = (raw: string): number | string => (/^\d{1,9}$/.test(raw) ? Number(raw) : raw);
-
-  /** Approve and start, Discard, Pause, Resume and Cancel, from Pam's plan card and the Goals tab. */
-  for (const action of ['approve', 'discard', 'pause', 'resume', 'cancel'] as const) {
-    app.post<{ Params: { id: string } }>(`/api/goals/:id/${action}`, async (req, reply) => {
-      try {
-        return { goal: agents.goalAction(goalId(req.params.id), action) };
-      } catch (err) {
-        return fail(reply, err);
-      }
-    });
-  }
-
-  /** Retry or Skip on one task, from the Goals tab. */
-  app.post<{ Params: { id: string; n: string } }>('/api/goals/:id/tasks/:n/action', async (req, reply) => {
-    const { action } = (req.body ?? {}) as { action?: unknown };
+  /** A goal message (GoalClientMessage): Approve and start, Discard, Pause, Resume or Cancel from Pam's plan card and the Goals tab, or Retry or Skip on one task. */
+  app.post('/api/goals/message', async (req, reply) => {
     try {
-      return { goal: await agents.goalTaskAction(goalId(req.params.id), goalId(req.params.n), action) };
+      return { goal: await agents.goalMessage(req.body) };
     } catch (err) {
       return fail(reply, err);
     }

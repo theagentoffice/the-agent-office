@@ -17,6 +17,7 @@ import {
   type AgentStatus,
   type Goal,
   type GoalTask,
+  type GoalStep,
   type GoalTaskAction,
   type Message,
 } from '@shared';
@@ -47,7 +48,7 @@ export function taskActions(goal: Goal, task: GoalTask): { retry: boolean; skip:
 }
 
 /** The steps a goal offers in the state it is in. */
-export function goalSteps(goal: Goal): Array<'approve' | 'discard' | 'pause' | 'resume' | 'cancel'> {
+export function goalSteps(goal: Goal): GoalStep[] {
   switch (goal.state) {
     case 'proposed':
       // A changed plan that already has work under way is cancelled rather than thrown away.
@@ -77,13 +78,13 @@ async function step(store: Store, run: () => Promise<unknown>): Promise<void> {
   }
 }
 
-function goalButton(store: Store, goal: Goal, action: ReturnType<typeof goalSteps>[number]): HTMLButtonElement {
+function goalButton(store: Store, goal: Goal, action: GoalStep): HTMLButtonElement {
   const button = el('button', `btn small${action === 'approve' ? ' primary' : action === 'cancel' || action === 'discard' ? ' danger' : ''}`, STEP_LABELS[action]);
   button.type = 'button';
   button.dataset.focus = `goal-${goal.id}-${action}`;
   button.addEventListener('click', () => {
     button.disabled = true;
-    void step(store, () => api.goalAction(goal.id, action)).finally(() => (button.disabled = false));
+    void step(store, () => api.goalMessage({ type: `goal.${action}`, goalId: goal.id })).finally(() => (button.disabled = false));
   });
   return button;
 }
@@ -138,7 +139,7 @@ function taskRow(store: Store, goal: Goal, task: GoalTask, agents: Agent[]): HTM
     button.setAttribute('aria-label', `${action === 'retry' ? 'Retry' : 'Skip'} task ${task.n}, ${task.title}`);
     button.addEventListener('click', () => {
       button.disabled = true;
-      void step(store, () => api.goalTaskAction(goal.id, task.n, action)).finally(() => (button.disabled = false));
+      void step(store, () => api.goalMessage({ type: 'goal.task.action', goalId: goal.id, n: task.n, action })).finally(() => (button.disabled = false));
     });
     actions.appendChild(button);
   }
