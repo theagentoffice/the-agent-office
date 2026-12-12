@@ -72,6 +72,8 @@ import type {
   WorkerInstructionId,
   WorkerInstructions,
   Snapshot,
+  SkillImportResult,
+  SkillImportScan,
   SyncMatrixInfo,
   TicketQuery,
   ToolkitUsageInfo,
@@ -520,6 +522,11 @@ export const api = {
     post<{ skill: unknown }>('/api/skills', { id, name, description, scope, repo, instructions }),
   skillsUpdate: (id: string, scope: 'global' | 'repo', repo: string | undefined, updates: { name?: string; description?: string; content?: string }) =>
     call<{ skill: unknown }>(`/api/skills/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ ...updates, scope, repo }) }),
+  /** `repoPath` is the repo the skills would go into, or null for General skills. */
+  skillsImportScan: (url: string, repoPath: string | null) =>
+    post<SkillImportScan>('/api/skills/import/scan', { url, scope: repoPath ? 'repo' : 'global', repoPath: repoPath ?? undefined }),
+  skillsImport: (url: string, skills: string[], repoPath: string | null) =>
+    post<SkillImportResult>('/api/skills/import', { url, skills, scope: repoPath ? 'repo' : 'global', repoPath: repoPath ?? undefined }),
   skillsSetRepos: (paths: string[]) =>
     call<{ libraryRepos: string[] }>('/api/skills/repos', { method: 'PUT', body: JSON.stringify({ paths }) }),
   skillsDelete: (id: string, scope: 'global' | 'repo', repo?: string) =>

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import type { SkillImportFound, SkillImportScan } from '@shared';
 import type { Store } from '../state/store.js';
-import { libraryShows, mountLibrary, openLibraryItem, openLibraryTab } from './library.js';
+import { canImport, importLine, importNote, libraryShows, mountLibrary, newImportForm, openLibraryItem, openLibraryTab, scanImportInto, setImportUrl } from './library.js';
 
 describe('opening the Toolkit on a tab', () => {
   it('shows MCP servers, not the Agents tab it starts on', () => {
@@ -24,5 +25,151 @@ describe('opening the Toolkit on a tab', () => {
     assert.deepEqual(libraryShows(), { tab: 'agents', form: 'persona' });
     openLibraryTab('mcps');
     assert.deepEqual(libraryShows(), { tab: 'mcps', form: null });
+  });
+});
+
+const found = (id: string, more: Partial<SkillImportFound> = {}): SkillImportFound =>
+  ({ id, description: `Does ${id}.`, path: `skills/${id}`, exists: false, problem: null, ...more });
+const scanOf = (...skills: SkillImportFound[]): SkillImportScan => ({ source: 'acme/skills', skills });
+
+/** A scan answered when the test says so. */
+function later() {
+  let answer!: (scan: SkillImportScan) => void;
+  let refuse!: (err: Error) => void;
+  const promise = new Promise<SkillImportScan>((resolve, reject) => { answer = resolve; refuse = reject; });
+  return { promise, answer, refuse };
+}
+
+describe('importing skills from GitHub', () => {
+  it('asks for a link before looking', async () => {
+    const form = newImportForm(null);
+    await scanImportInto(form, () => assert.fail('no scan without a link'));
+    assert.equal(form.error, 'Paste a link to a GitHub repo, or to a folder in one.');
+    assert.equal(form.scans, 0);
+  });
+
+  it('ticks the new skills, leaving one already there and one that cannot go there', async () => {
+    const form = newImportForm('/work/app');
+    form.url = '  https://github.com/acme/skills  ';
+    const asked: Array<[string, string | null]> = [];
+    await scanImportInto(form, async (url, repoPath) => {
+      asked.push([url, repoPath]);
+      return scanOf(found('create-pr'), found('deploy', { exists: true }), found('Bad_Name', { problem: 'Its folder name can\'t be a skill name.' }));
+    });
+    assert.deepEqual(asked, [['https://github.com/acme/skills', '/work/app']]);
+    assert.deepEqual(form.chosen, ['create-pr']);
+    assert.deepEqual(form.scanned, { url: 'https://github.com/acme/skills', repoPath: '/work/app' });
+    assert.equal(form.scanning, false);
+    assert.equal(canImport(form), true);
+  });
+
+  it('says why a link could not be read, and offers nothing to import', async () => {
+    const form = newImportForm(null);
+    form.url = 'acme/missing';
+    await scanImportInto(form, async () => { throw new Error('Could not clone acme/missing.'); });
+    assert.equal(form.error, 'Could not clone acme/missing.');
+    assert.equal(form.found, null);
+    assert.equal(form.scanned, null);
+    assert.equal(canImport(form), false);
+  });
+
+  it('offers no Import when nothing at the link can be imported', async () => {
+    const form = newImportForm(null);
+    form.url = 'acme/skills';
+    await scanImportInto(form, async () => scanOf());
+    assert.equal(canImport(form), false);
+    await scanImportInto(form, async () => scanOf(found('Bad_Name', { problem: 'No.' })));
+    assert.equal(canImport(form), false);
+  });
+
+  it("keeps the latest place's answer when an earlier scan answers last", async () => {
+    const form = newImportForm('/work/a/app');
+    form.url = 'acme/skills';
+    const forA = later();
+    const forB = later();
+    const first = scanImportInto(form, () => forA.promise);
+    form.repoPath = '/work/b/app';
+    const second = scanImportInto(form, () => forB.promise);
+
+    // B already has deploy; A does not.
+    forB.answer(scanOf(found('deploy', { exists: true })));
+    await second;
+    assert.equal(form.scanning, false);
+    forA.answer(scanOf(found('deploy')));
+    await first;
+
+    assert.equal(form.found?.skills[0]?.exists, true);
+    assert.deepEqual(form.chosen, [], 'deploy is not ticked to replace B\'s by surprise');
+    assert.deepEqual(form.scanned, { url: 'acme/skills', repoPath: '/work/b/app' });
+  });
+
+  it('stays busy until the latest scan answers, and drops an earlier failure', async () => {
+    const form = newImportForm(null);
+    form.url = 'acme/skills';
+    const early = later();
+    const late = later();
+    const first = scanImportInto(form, () => early.promise);
+    const second = scanImportInto(form, () => late.promise);
+    early.refuse(new Error('Could not reach the server.'));
+    await first;
+    assert.equal(form.scanning, true);
+    assert.equal(form.error, null);
+    late.answer(scanOf(found('create-pr')));
+    await second;
+    assert.equal(form.scanning, false);
+    assert.deepEqual(form.chosen, ['create-pr']);
+  });
+
+  it('says what each found skill is, and warns before replacing', () => {
+    assert.equal(importLine(found('create-pr'), true, 'General skills'), 'Does create-pr.');
+    assert.equal(importLine(found('deploy', { exists: true }), false, 'app'), 'Does deploy.');
+    assert.equal(importLine(found('deploy', { exists: true }), true, 'app'), 'Replaces the deploy in app.');
+    assert.equal(importLine(found('x', { problem: 'Its SKILL.md gives no name.' }), false, 'app'), 'Its SKILL.md gives no name.');
+  });
+
+  it('notes what was added and what was replaced', () => {
+    assert.equal(importNote({ added: ['docx', 'xlsx'], replaced: [] }, 'acme/skills'), 'Imported docx, xlsx from acme/skills.');
+    assert.equal(importNote({ added: ['docx'], replaced: ['pdf'] }, 'acme/skills'), 'Imported docx from acme/skills. Replaced pdf with the copy from acme/skills.');
+    assert.equal(importNote({ added: [], replaced: ['pdf'] }, 'acme/skills'), 'Replaced pdf with the copy from acme/skills.');
+  });
+
+  it('drops the list once the link is changed, so Import never takes skills from another link', async () => {
+    const form = newImportForm(null);
+    form.url = 'acme/repo-a';
+    await scanImportInto(form, async () => scanOf(found('create-pr')));
+    assert.equal(canImport(form), true);
+
+    assert.equal(setImportUrl(form, 'acme/repo-a '), false, 'spaces around it are the same link');
+    assert.equal(canImport(form), true);
+    assert.equal(setImportUrl(form, 'acme/repo-b'), true);
+    assert.equal(form.found, null);
+    assert.equal(form.scanned, null);
+    assert.deepEqual(form.chosen, []);
+    assert.equal(canImport(form), false);
+    assert.equal(setImportUrl(form, 'acme/repo-bc'), false, 'nothing left to drop');
+  });
+
+  it('drops a scan still out for a link since changed', async () => {
+    const form = newImportForm(null);
+    form.url = 'acme/repo-a';
+    const forA = later();
+    const scanning = scanImportInto(form, () => forA.promise);
+    assert.equal(setImportUrl(form, 'acme/repo-b'), true);
+    assert.equal(form.scanning, false);
+    forA.answer(scanOf(found('create-pr')));
+    await scanning;
+    assert.equal(form.found, null);
+    assert.equal(canImport(form), false);
+  });
+
+  it("drops an error about the old link once the link is changed", async () => {
+    const form = newImportForm(null);
+    form.url = 'acme/missing-a';
+    await scanImportInto(form, async () => { throw new Error('Could not clone acme/missing-a.'); });
+    assert.equal(form.error, 'Could not clone acme/missing-a.');
+    assert.equal(setImportUrl(form, 'acme/missing-a  '), false, 'the same link');
+    assert.equal(form.error, 'Could not clone acme/missing-a.');
+    assert.equal(setImportUrl(form, 'acme/repo-b'), true);
+    assert.equal(form.error, null);
   });
 });
