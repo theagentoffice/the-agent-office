@@ -3014,6 +3014,11 @@ dialog.message-dialog[open] { display: flex; }
 .library-repo-option:hover { background: var(--panel-2); }
 .library-repo-text { display: flex; flex-direction: column; min-width: 0; }
 .library-repo-text .m { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-repo-option.blocked { cursor: default; }
+.library-import-name { display: flex; align-items: center; gap: 6px; }
+.library-import-list .m { font-size: 12px; }
+.library-import-problem { color: var(--red); }
+.library-badge.exists { background: rgba(var(--amber-rgb), 0.25); color: var(--amber-ink); }
 .library-add-repo.btn.small { min-height: 28px; margin-left: 2px; padding: 0 10px; font-size: 13px; box-shadow: none; }
 .library-main { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .library-toolbar {

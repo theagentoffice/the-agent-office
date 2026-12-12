@@ -3106,6 +3106,31 @@ export function skillNameProblem(name: string): string | null {
   return null;
 }
 
+/** A skill found in a GitHub repo, offered for import into General skills or a repo's. */
+export interface SkillImportFound {
+  /** Its folder name, which becomes its name in the library. */
+  id: string;
+  description: string;
+  /** Its folder in the repo, e.g. `skills/create-pr`. */
+  path: string;
+  /** The library already has a skill of this name there; importing it replaces that one. */
+  exists: boolean;
+  /** Why it can't be imported there, or null when it can. */
+  problem: string | null;
+}
+
+/** What a GitHub link holds: the repo, as `owner/name`, and the skills found in it. */
+export interface SkillImportScan {
+  source: string;
+  skills: SkillImportFound[];
+}
+
+/** The skills an import added, and the ones it replaced. */
+export interface SkillImportResult {
+  added: string[];
+  replaced: string[];
+}
+
 /** A skill's row in the sync matrix: a repo skill can share its id with a global one, or one in another repo. */
 export function skillMatrixKey(skill: Pick<SkillInfo, 'id' | 'scope' | 'repo'>): string {
   return skill.scope === 'repo' && skill.repo ? `${skill.repo}/${skill.id}` : skill.id;

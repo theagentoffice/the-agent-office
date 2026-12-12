@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
-import { CLASSIC_STYLES, EDITORS, errorSignature, PERMISSION_LEVELS, QUESTS, RUNNER_CHOICES, TOOLKIT_USAGE_DAYS, USER_ROOM_PREFIX, VOICE_MAX_SECONDS, VOICE_MIN_SECONDS, VOICE_SAMPLE_RATE, XP, repoPersonaId, ticketId, skillMatrixKey, skillNameProblem, type AutoCompact, type ToolkitUsageInfo, type WorkerUsage, type AgentDiffCount, type TerminalState, type WorkerFile, type WorkerFiles, type McpServersInfo, type RepoAgentsInfo, type Editor, type Health, type HintId, type HireRequest, type TicketQuery, type TrackerSettingsUpdate, type PermissionAnswer, type PermissionLevel, type QuestionAnswer, type QuestionAnswers, type RunnerChoice, type RunnerHealth, type SecretNames, type SavedLogins, type OfficeLogins, type RunnerMode, type IdeaUpdate, type NewIdea, type RemoteSettings, type FactorySettings, type Settings, type SlackSettings, type Snapshot, type WorkerLook, type WorkerSetup, type QuestId, type RepoChoice, type TrackingSource, GLOBAL_REPO, type VoiceRewrite, type VoiceSettings, type VoiceTranscript, type LockedBugReport } from '../protocol.js';
+import { CLASSIC_STYLES, EDITORS, errorSignature, PERMISSION_LEVELS, QUESTS, RUNNER_CHOICES, TOOLKIT_USAGE_DAYS, USER_ROOM_PREFIX, VOICE_MAX_SECONDS, VOICE_MIN_SECONDS, VOICE_SAMPLE_RATE, XP, repoPersonaId, ticketId, skillMatrixKey, skillNameProblem, type AutoCompact, type ToolkitUsageInfo, type WorkerUsage, type AgentDiffCount, type TerminalState, type WorkerFile, type WorkerFiles, type McpServersInfo, type RepoAgentsInfo, type SkillImportResult, type SkillImportScan, type Editor, type Health, type HintId, type HireRequest, type TicketQuery, type TrackerSettingsUpdate, type PermissionAnswer, type PermissionLevel, type QuestionAnswer, type QuestionAnswers, type RunnerChoice, type RunnerHealth, type SecretNames, type SavedLogins, type OfficeLogins, type RunnerMode, type IdeaUpdate, type NewIdea, type RemoteSettings, type FactorySettings, type Settings, type SlackSettings, type Snapshot, type WorkerLook, type WorkerSetup, type QuestId, type RepoChoice, type TrackingSource, GLOBAL_REPO, type VoiceRewrite, type VoiceSettings, type VoiceTranscript, type LockedBugReport } from '../protocol.js';
 import { activeStateDir, expandPath, factoryOrgUrl, previewPorts, savePreviewPort, setActiveUsername, STATE_DIR, rememberRepo, resolveEditor, resolveRunnerChoice, resolveRunnerMode, reviewsBeforePr, saveConfigFields, saveConfigValue, COVERAGE_CADENCES, type Config, type CoverageCadence, type RepoAutomation } from '../config.js';
 import { cloneRepo, cloneRoot, findCloned, lookUpRepo } from '../git/clone.js';
 import { codeFolders, describeRepo, forgetRepoCache, listRepos } from '../git/repos.js';
@@ -2859,6 +2859,41 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
       return { skill };
     } catch (err) {
       return reply.code(400).send({ error: (err as Error).message });
+    }
+  });
+
+  /** Why a skills import's link and place will not do, or null: a link, and General skills or a repo's. */
+  const importProblem = (url: unknown, scope: unknown, repo: unknown): string | null => {
+    if (typeof url !== 'string' || !url.trim()) return 'url is required.';
+    if (scope !== 'global' && scope !== 'repo') return 'scope must be global or repo.';
+    if (scope === 'repo' && (typeof repo !== 'string' || !repo)) return 'repo is required for repo-scoped skills.';
+    return null;
+  };
+
+  app.post('/api/skills/import/scan', async (req, reply) => {
+    const { url, scope, repo } = (req.body ?? {}) as { url?: unknown; scope?: unknown; repo?: unknown };
+    const problem = importProblem(url, scope, repo);
+    if (problem) return reply.code(400).send({ error: problem });
+    try {
+      const { scanSkillLink } = await import('../skills/index.js');
+      const scan: SkillImportScan = await scanSkillLink(url as string, scope === 'repo' ? await skillCheckout(repo as string) : undefined);
+      return scan;
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  app.post('/api/skills/import', async (req, reply) => {
+    const { url, scope, repo, skills } = (req.body ?? {}) as { url?: unknown; scope?: unknown; repo?: unknown; skills?: unknown };
+    const problem = importProblem(url, scope, repo)
+      ?? (Array.isArray(skills) && skills.length && skills.every((s) => typeof s === 'string') ? null : 'skills must list the skills to import.');
+    if (problem) return reply.code(400).send({ error: problem });
+    try {
+      const { importSkillLink } = await import('../skills/index.js');
+      const result: SkillImportResult = await importSkillLink(url as string, skills as string[], scope === 'repo' ? await skillCheckout(repo as string) : undefined, await allCheckouts());
+      return result;
+    } catch (err) {
+      return fail(reply, err);
     }
   });
 

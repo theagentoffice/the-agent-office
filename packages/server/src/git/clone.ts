@@ -146,7 +146,7 @@ export function cloneRepo(cfg: Config, raw: string): Promise<RepoChoice> {
   return job;
 }
 
-async function hasGitHubCli(): Promise<boolean> {
+export async function hasGitHubCli(): Promise<boolean> {
   try {
     await run('gh', ['--version'], { timeoutMs: 5_000 });
     return true;
