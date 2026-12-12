@@ -118,12 +118,12 @@ test.describe('Hire panel Discuss default', () => {
     await openHire(page);
   });
 
-  test('Discuss is the first, highlighted button on the ask card and on every ticket card', async ({ page }) => {
+  test('Discuss is the second, highlighted button on the ask card and on every ticket card', async ({ page }) => {
     for (const actions of [page.locator('.ticket.ask .hire-actions'), page.locator('#ticketList .ticket:not(.ask) .hire-actions').first()]) {
-      await expect(actions.locator('button').first()).toHaveText('Discuss');
-      await expect(actions.locator('button').first()).toHaveClass(/primary/);
-      await expect(actions.locator('button').nth(1)).toHaveText('Hire a worker');
-      await expect(actions.locator('button').nth(1)).not.toHaveClass(/primary/);
+      await expect(actions.locator('button').first()).toHaveText('Hire a worker');
+      await expect(actions.locator('button').first()).not.toHaveClass(/primary/);
+      await expect(actions.locator('button').nth(1)).toHaveText('Discuss');
+      await expect(actions.locator('button').nth(1)).toHaveClass(/primary/);
     }
   });
 
