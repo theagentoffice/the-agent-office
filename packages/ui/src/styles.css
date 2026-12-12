@@ -4570,6 +4570,8 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .space-tab-wrap:has(.space-tab:focus-visible) { outline: 1px solid var(--amber); outline-offset: -1px; }
 :root[data-classic='ide'] .space-add { width: 28px; }
 :root[data-classic='ide'] .space-swatch { border-width: 1px; border-radius: var(--ide-radius); }
+/* The tabs by name alone, as an editor's are; the list of spaces keeps its pictures. */
+:root[data-classic='ide'] .space-tab .space-swatch { display: none; }
 :root[data-classic='ide'] .space-add-input { min-height: 26px; }
 :root[data-classic='ide'] .space-tab-wrap.drop-before { box-shadow: -3px 0 0 var(--amber); }
 :root[data-classic='ide'] .space-tab-wrap.drop-after { box-shadow: 3px 0 0 var(--amber); }
