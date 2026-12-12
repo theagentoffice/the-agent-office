@@ -503,7 +503,7 @@ function askCard(store: Store): AskCard {
   });
 
   const row = el('div', 'row hire-actions');
-  row.append(discussBtn, btn);
+  row.append(btn, discussBtn);
   card.appendChild(row);
   const voice = mountVoice(store, input, { in: card, before: row });
 
@@ -983,7 +983,7 @@ export function ticketCard(
   btn.addEventListener('click', () => void hire(btn, false));
   discussBtn.addEventListener('click', () => void hire(discussBtn, true));
   const actions = el('div', 'row hire-actions');
-  actions.append(discussBtn, btn);
+  actions.append(btn, discussBtn);
   // Queued, the one button says so; a second would only repeat it.
   discussBtn.hidden = opts.queued;
   card.appendChild(actions);
