@@ -14,7 +14,6 @@ import {
   type GoalTask,
   type GoalTaskAction,
   type GoalTaskSize,
-  type GoalTaskState,
 } from '../protocol.js';
 
 /** Refused by a goal action: a plan the office can't run, or a step that doesn't fit where the goal is. */
@@ -107,7 +106,7 @@ function andList(items: string[]): string {
 export interface QueuedHire {
   /** It was seated. */
   onHired: (agent: Agent) => void;
-  /** Asked just before it is seated: false drops it, as when its goal was paused, cancelled or changed. */
+  /** Asked as it is hired, last just before its worker is briefed: false starts nobody, as when its goal was paused, cancelled or changed. */
   stillWanted: () => boolean;
   /** It was dropped: `why` it could not be seated, or null when it was no longer wanted. */
   onDropped: (why: string | null) => void;
@@ -117,13 +116,14 @@ export interface QueuedHire {
 export interface GoalOffice {
   /**
    * Hires a worker for a task through the normal hire path, its desks and
-   * queue: the worker, or 'queued' when it waits at the door, which reports
-   * back through `queued`. Throws why nobody could be hired.
+   * queue: the worker, 'queued' when it waits at the door, which reports back
+   * through `queued`, or 'withdrawn' when `stillWanted` said no before the
+   * worker was briefed, so nobody was started. Throws why nobody could be hired.
    */
-  hire(goal: Goal, task: GoalTask, queued: QueuedHire): Promise<Agent | 'queued'>;
+  hire(goal: Goal, task: GoalTask, queued: QueuedHire): Promise<Agent | 'queued' | 'withdrawn'>;
   /** Drops a goal's hires waiting at the door, as it is paused, cancelled or changed; each reports back through onDropped. */
   unqueue(goalId: number): void;
-  /** Lets go of a worker hired for a task its goal no longer wanted by the time the hire landed. */
+  /** Lets go of a worker whose task a changed plan replaced, or gave to another, as it was being hired. */
   release(agentId: string): void;
   /** A worker at a desk, or null once it has left. */
   worker(id: string): Agent | null;
@@ -310,10 +310,12 @@ export class GoalRunner {
       try {
         const hired = await this.office.hire(goal, task, {
           onHired: (agent) => void this.hired(id, task, agent),
-          stillWanted: () => this.wanted(id, task, ['queued']),
+          stillWanted: () => this.wanted(id, task),
           onDropped: (why) => this.dropped(id, task, why),
         });
-        if (hired === 'queued') {
+        if (hired === 'withdrawn') {
+          said.push(`#${n} ${task.title} was not started: the goal was paused, cancelled or changed as its worker was being hired.`);
+        } else if (hired === 'queued') {
           if (this.wanted(id, task)) {
             this.setTask(id, n, { state: 'queued' });
             said.push(`#${n} ${task.title} is queued for a free desk.`);
@@ -321,7 +323,7 @@ export class GoalRunner {
         } else if (this.hired(id, task, hired)) {
           said.push(`#${n} ${task.title}: ${hired.name} was hired.`);
         } else {
-          said.push(`#${n} ${task.title}: ${hired.name} was let go, as the goal changed while they were being hired.`);
+          said.push(`#${n} ${task.title}: ${hired.name} was let go, as the plan changed while they were being hired.`);
         }
       } catch (err) {
         const reason = `No worker could be hired: ${(err as Error).message}`;
@@ -344,38 +346,32 @@ export class GoalRunner {
   }
 
   /**
-   * A worker was seated for `task`, as it read when the hire began: true if it
-   * stays on it. One the user skipped while the hire was under way stays
-   * skipped, with its worker on it for them to finish with. One whose goal was
-   * paused, cancelled or changed meanwhile is no longer wanted, so its worker
-   * is let go and the task waits as it was.
+   * A worker was started for `task`, as it read when the hire began, the goal
+   * still wanting it then: true if it stays on it. A goal paused or cancelled
+   * since keeps it, as workers already at work keep going, and one the user
+   * skipped since stays skipped, with the worker on it for them to finish
+   * with. One whose task a changed plan replaced, or someone else took, is let go.
    */
   private hired(id: number, task: GoalTask, agent: Agent): boolean {
-    if (this.wanted(id, task)) {
-      this.setTask(id, task.n, { state: 'working', reason: null, agentId: agent.id, prUrl: agent.prUrl });
-      return true;
-    }
     const now = this.store.getGoal(id)?.tasks.find((t) => t.n === task.n);
-    const same = !!now && sameTask(now, task) && !now.agentId;
-    if (same && now.state === 'skipped') {
-      this.setTask(id, task.n, { agentId: agent.id });
-      return true;
+    if (!now || !sameTask(now, task) || now.agentId || !['waiting', 'queued', 'skipped'].includes(now.state)) {
+      this.office.release(agent.id);
+      return false;
     }
-    this.office.release(agent.id);
-    if (same && now.state === 'queued') this.setTask(id, task.n, { state: 'waiting' });
-    return false;
+    this.setTask(id, task.n, now.state === 'skipped' ? { agentId: agent.id } : { state: 'working', reason: null, agentId: agent.id, prUrl: agent.prUrl });
+    return true;
   }
 
   /**
    * Whether the goal still wants a hire for `task`, as it read when the hire
-   * began: the goal runs, and the task is that same one, in `states`, with
-   * nobody on it. Not after a pause, a cancel, or a changed plan, which may
-   * put another task at its number.
+   * began: the goal runs, and the task is that same one, waiting or queued,
+   * with nobody on it. Not after a pause, a cancel, a skip, or a changed plan,
+   * which may put another task at its number.
    */
-  private wanted(id: number, task: GoalTask, states: readonly GoalTaskState[] = ['waiting', 'queued']): boolean {
+  private wanted(id: number, task: GoalTask): boolean {
     const goal = this.store.getGoal(id);
     const now = goal?.tasks.find((t) => t.n === task.n);
-    return goal?.state === 'running' && !!now && sameTask(now, task) && !now.agentId && states.includes(now.state);
+    return goal?.state === 'running' && !!now && sameTask(now, task) && !now.agentId && (now.state === 'waiting' || now.state === 'queued');
   }
 
   /**

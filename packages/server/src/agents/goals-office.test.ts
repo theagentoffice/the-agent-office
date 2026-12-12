@@ -26,8 +26,10 @@ after(() => rmSync(home, { recursive: true, force: true }));
 class FakeRunner extends BaseRunner {
   readonly mode: RunnerMode = 'acp';
   readonly prompts: string[] = [];
+  starts = 0;
   disposed = false;
   override async start(): Promise<void> {
+    this.starts++;
     this._started = true;
   }
   override async prompt(text: string): Promise<void> {
@@ -422,31 +424,71 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
     }
   });
 
-  it('lets go of the worker whose hire was under way when the goal was paused, and starts nothing else', async () => {
-    const o = office();
+  it('starts and briefs nobody for a task whose goal is paused as it is hired: before the worker is made, as it is set up, or as its agent starts', async () => {
+    for (const when of ['before', 'setup', 'start'] as const) {
+      const o = office();
+      o.repos.setMeta('pam_goals', '1');
+      try {
+        await o.pam().callTool('propose_plan', { title: 'Held', tasks: [{ title: 'A', repo: o.web, brief: 'Do A' }, { title: 'B', repo: o.api, brief: 'Do B' }] });
+        const [goal] = o.manager.goals.list();
+        let paused = false;
+        const pause = () => {
+          if (!paused) o.manager.goalAction(goal!.id, 'pause');
+          paused = true;
+        };
+        if (when === 'before') {
+          const hire = o.manager.hire.bind(o.manager);
+          o.manager.hire = async (req, hireOpts = {}) => (pause(), hire(req, hireOpts));
+        }
+        if (when === 'setup') {
+          const brief = o.manager['buildMemoryBriefing'].bind(o.manager);
+          o.manager['buildMemoryBriefing'] = (async (...args: Parameters<typeof brief>) => (pause(), brief(...args))) as never;
+        }
+        if (when === 'start') {
+          const make = o.manager['makeRunner'];
+          o.manager['makeRunner'] = ((...args: Parameters<typeof make>) => {
+            const runner = make(...args) as InstanceType<typeof FakeRunner>;
+            const start = runner.start.bind(runner);
+            runner.start = async () => (pause(), start());
+            return runner;
+          }) as never;
+        }
+        const made = o.runners.length;
+        o.manager.goalAction(goal!.id, 'approve');
+        await until(() => paused && o.manager.listAgents().filter((a) => !a.builtInPam).length === 0);
+        await settle();
+        const fresh = o.runners.slice(made);
+        assert.deepEqual(fresh.map((r) => r.prompts), when === 'before' ? [] : [[]], `${when}: no worker was briefed`);
+        if (when !== 'before') assert.equal(fresh[0]!.starts, when === 'start' ? 1 : 0, `${when}: its agent started only if the pause came after`);
+        assert.ok(fresh.every((r) => r.disposed), `${when}: its runner was stopped`);
+        assert.deepEqual(o.repos.getGoal(goal!.id)!.tasks.map((t) => [t.state, t.agentId]), [['waiting', null], ['waiting', null]], when);
+        assert.equal(o.manager.goals.get(goal!.id).state, 'paused');
+      } finally {
+        await o.manager.shutdown();
+      }
+    }
+  });
+
+  it('starts and briefs nobody from the queue for a goal paused as its task is seated, and marks nothing failed', async () => {
+    const o = office((cfg) => {
+      cfg.agents.maxConcurrent = 1;
+    });
     o.repos.setMeta('pam_goals', '1');
     try {
-      await o.pam().callTool('propose_plan', { title: 'Held', tasks: [{ title: 'A', repo: o.web, brief: 'Do A' }, { title: 'B', repo: o.api, brief: 'Do B' }] });
+      await o.pam().callTool('propose_plan', { title: 'Door', tasks: [{ title: 'A', repo: o.web, brief: 'Do A' }, { title: 'B', repo: o.api, brief: 'Do B' }] });
       const [goal] = o.manager.goals.list();
-      // The first hire is held until the user has paused the goal.
-      let finish!: () => void;
-      const held = new Promise<void>((resolve) => (finish = resolve));
-      const hire = o.manager.hire.bind(o.manager);
-      const landed: string[] = [];
-      o.manager.hire = async (req, hireOpts = {}) => {
-        await held;
-        const agent = await hire(req, hireOpts);
-        landed.push(agent.id);
-        return agent;
-      };
       o.manager.goalAction(goal!.id, 'approve');
+      await until(() => o.repos.getGoal(goal!.id)!.tasks[1]!.state === 'queued');
+      // B is seated once A's desk frees, and the user pauses as it is set up.
+      const brief = o.manager['buildMemoryBriefing'].bind(o.manager);
+      o.manager['buildMemoryBriefing'] = (async (...args: Parameters<typeof brief>) => (o.manager.goalAction(goal!.id, 'pause'), brief(...args))) as never;
+      const made = o.runners.length;
+      await o.manager.fire(o.manager.listAgents().find((a) => a.goalId === goal!.id)!.id, { removeWorktree: false });
+      await until(() => o.repos.getGoal(goal!.id)!.tasks[1]!.state === 'waiting');
       await settle();
-      o.manager.goalAction(goal!.id, 'pause');
-      finish();
-      await until(() => landed.length === 1 && !o.manager.listAgents().some((a) => a.id === landed[0]));
-      await settle();
-      assert.equal(landed.length, 1, 'only the held hire happened, and its worker was let go');
-      assert.deepEqual(o.repos.getGoal(goal!.id)!.tasks.map((t) => [t.state, t.agentId]), [['waiting', null], ['waiting', null]]);
+      assert.deepEqual(o.runners.slice(made).map((r) => r.prompts), [[]], 'B was never briefed');
+      assert.equal(o.manager.listAgents().filter((a) => a.goalId === goal!.id).length, 0);
+      assert.deepEqual(o.repos.getGoal(goal!.id)!.tasks.map((t) => [t.state, t.reason === null]), [['failed', false], ['waiting', true]], 'B is not failed');
     } finally {
       await o.manager.shutdown();
     }

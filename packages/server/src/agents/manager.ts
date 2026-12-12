@@ -591,7 +591,11 @@ interface HireOptions {
   autoStart?: boolean;
   /** A task of this goal (issue #72), whose approved plan authorised the work. */
   goalId?: number;
-  /** Asked just before a hire that waited at the door is seated: false drops it, as for a goal paused or cancelled meanwhile. */
+  /**
+   * Asked as the hire goes, last just before its worker is briefed: false
+   * withdraws it, so nobody is started, as for a goal paused, cancelled or
+   * changed meanwhile. A hire that waited at the door is asked before it is seated too.
+   */
   stillWanted?: () => boolean;
   /** A hire that waited at the door was dropped: why it could not be seated, or null when it was no longer wanted. */
   onDropped?: (why: string | null) => void;
@@ -1051,7 +1055,7 @@ export class AgentManager {
         try {
           return await this.hire({ task: taskBrief(goal, task), repo: task.repo }, { fromPam: true, goalId: goal.id, ...queued });
         } catch (err) {
-          if (err instanceof HireError && err.reason === 'queued') return 'queued';
+          if (err instanceof HireError && (err.reason === 'queued' || err.reason === 'withdrawn')) return err.reason;
           throw err;
         }
       },
@@ -2134,6 +2138,13 @@ export class AgentManager {
     const notes = notesDir(key);
     mkdirSync(notes, { recursive: true });
 
+    // A goal's hire is asked again as it goes, so a goal paused, cancelled or
+    // changed meanwhile starts nobody (issue #72): here, before anything is made.
+    const withdraw = () => {
+      if (opts.stillWanted && !opts.stillWanted()) throw new HireError('Its goal no longer wants this hire.', 'withdrawn');
+    };
+    withdraw();
+
     // A Slack job's worker has to reproduce the bug before it has a plan, so
     // its checkout is made now rather than when a plan is approved (issue #574).
     let checkout: WorktreePlan | null = null;
@@ -2283,7 +2294,10 @@ export class AgentManager {
       const reportLinks = record.builtInPam ? [] : findReportLinks(detail?.body ?? task ?? '');
       const reports = reportLinks.length ? `\n\n## Bug report\n\n${await this.pickUpReports(l, reportLinks, detail ? 'ticket' : opts.fromPam ? 'pam' : 'chat', detail?.body ?? null)}` : '';
 
+      // Before its agent starts, and again before it is briefed, once it has.
+      withdraw();
       await runner.start();
+      withdraw();
       const brief = this.briefFor(
         record,
         (ticketBrief ??
@@ -2308,6 +2322,11 @@ export class AgentManager {
       await runner.prompt(brief, files);
       this.setStatus(l, 'working', kind === 'ticket' ? 'Reading the ticket' : 'Reading your request');
     } catch (err) {
+      if (err instanceof HireError && err.reason === 'withdrawn') {
+        // Never briefed, so it goes as a fired worker does, with its runner stopped.
+        await this.fire(id, { removeWorktree: true }).catch((e: Error) => console.warn(`[agents] Could not let ${id} go: ${e.message}`));
+        throw err;
+      }
       this.fail(l, (err as Error).message);
     }
 
@@ -9449,9 +9468,14 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         continue;
       }
       try {
-        const hired = await this.doHire(req, { ...(fromPam ? { fromPam } : {}), ...(goalId != null ? { goalId } : {}) });
+        const hired = await this.doHire(req, { ...(fromPam ? { fromPam } : {}), ...(goalId != null ? { goalId, stillWanted } : {}) });
         await onHired?.(hired);
       } catch (err) {
+        // Its goal stopped wanting it as it was seated, so nobody was started: it is dropped, not failed.
+        if (err instanceof HireError && err.reason === 'withdrawn') {
+          onDropped?.(null);
+          continue;
+        }
         this.bus.toast(`Could not start ${next.ticketKey ? displayKey(next.ticketKey) : 'that job'}: ${(err as Error).message}`, 'error', null, 'ticket_start');
         onDropped?.((err as Error).message);
       }
@@ -10119,7 +10143,7 @@ const OPEN_PR_NOW = 'Push your branch and open the PR now, then print its link o
 export class HireError extends Error {
   constructor(
     message: string,
-    readonly reason: 'full' | 'queued' | 'not_found' | 'bad_request' = 'bad_request',
+    readonly reason: 'full' | 'queued' | 'not_found' | 'bad_request' | 'withdrawn' = 'bad_request',
   ) {
     super(message);
     this.name = 'HireError';
