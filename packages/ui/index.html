@@ -14,10 +14,12 @@
     <script>
       try {
         var classic = localStorage.getItem('agent-office.view') === 'classic' && localStorage.getItem('agent-office.classic');
-        if (classic === 'dark' || classic === 'light') document.documentElement.dataset.theme = classic;
-        // The old IDE style followed the Mac, as the page does with no theme marked.
-        if (classic === 'dark' || classic === 'light' || classic === 'ide') document.documentElement.dataset.classic = 'ide';
-        else if (localStorage.getItem('agent-office.room') === 'mono') document.documentElement.dataset.colour = 'mono';
+        // The old IDE style followed the Mac, so it is Dark or Light as the Mac is set now, as loadClassicStyle reads it.
+        if (classic === 'ide') classic = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        if (classic === 'dark' || classic === 'light') {
+          document.documentElement.dataset.theme = classic;
+          document.documentElement.dataset.classic = 'ide';
+        } else if (localStorage.getItem('agent-office.room') === 'mono') document.documentElement.dataset.colour = 'mono';
       } catch {}
     </script>
   </head>

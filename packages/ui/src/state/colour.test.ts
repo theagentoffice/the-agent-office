@@ -94,20 +94,22 @@ describe('marking the page', () => {
     const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
     const head = html.slice(0, html.indexOf('</head>'));
     const script = /<script>([^<]*)<\/script>/.exec(head)?.[1] ?? '';
-    const marked = (style: string): Record<string, string> => {
+    const marked = (style: string, macDark = false): Record<string, string> => {
       const items = new Map<string, string>();
       const storage = { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v) };
       saveView('classic', storage);
       if (style === 'ide') storage.setItem('agent-office.classic', 'ide');
       else saveClassicStyle(style as 'standard' | 'dark' | 'light', storage);
       const dataset: Record<string, string> = {};
-      new Function('localStorage', 'document', script)(storage, { documentElement: { dataset } });
+      const matchMedia = (query: string) => ({ matches: query === '(prefers-color-scheme: dark)' && macDark });
+      new Function('localStorage', 'document', 'matchMedia', script)(storage, { documentElement: { dataset } }, matchMedia);
       return dataset;
     };
     assert.deepEqual(marked('dark'), { classic: 'ide', theme: 'dark' });
     assert.deepEqual(marked('light'), { classic: 'ide', theme: 'light' });
-    // The old IDE style follows the Mac, as loadClassicStyle reads it from the Mac.
-    assert.deepEqual(marked('ide'), { classic: 'ide' });
+    // The old IDE style is Dark or Light as the Mac is set, as loadClassicStyle reads it, since the palettes need data-theme.
+    assert.deepEqual(marked('ide', true), { classic: 'ide', theme: 'dark' });
+    assert.deepEqual(marked('ide', false), { classic: 'ide', theme: 'light' });
     assert.deepEqual(marked('standard'), {});
   });
 
@@ -200,12 +202,16 @@ describe('the IDE palette', () => {
     assert.deepEqual([...used].filter((k) => !tokens(IDE).has(k)), []);
   });
 
-  it('goes dark with the Mac, or the app, set to dark, the same in both, changing only colours it sets in light', () => {
+  it('goes dark with the app set to dark, changing only colours it sets in light', () => {
     const light = tokens(IDE);
-    const mac = tokens(`${IDE}:not([data-theme='light'])`);
-    const app = tokens(`${IDE}[data-theme='dark']`);
-    assert.deepEqual([...app], [...mac]);
-    assert.deepEqual([...mac.keys()].filter((k) => !light.has(k)), []);
+    const dark = tokens(`${IDE}[data-theme='dark']`);
+    assert.deepEqual([...dark.keys()].filter((k) => !light.has(k)), []);
+  });
+
+  it('keeps its accent written as channels the same as the accent itself, light and dark', () => {
+    for (const palette of [tokens(IDE), tokens(`${IDE}[data-theme='dark']`)]) {
+      assert.deepEqual(channels(palette.get('--amber-rgb')!), channels(palette.get('--amber')!));
+    }
   });
 });
 
