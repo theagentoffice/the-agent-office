@@ -70,6 +70,35 @@ export function ticketMatches(ticket: Ticket, search: string): boolean {
   return displayKey(ticket.key).toLowerCase().includes(q) || ticket.summary.toLowerCase().includes(q);
 }
 
+/** A line on the first-day card, and whether it says something went wrong. */
+export interface Hint {
+  text: string;
+  bad: boolean;
+}
+
+/** The repos in the first-day checklist matching what was typed in its filter: by name or folder. */
+export function reposMatching<T extends { label: string }>(repos: T[], filter: string): T[] {
+  const q = filter.trim().toLowerCase();
+  return q ? repos.filter((r) => r.label.toLowerCase().includes(q)) : repos;
+}
+
+/** What the first-day checklist says once the home folder is looked through: what to do, that it found none, or why it could not look. */
+export function foundReposHint(found: unknown[] | Error): Hint {
+  if (found instanceof Error) return { text: `Couldn't look for repos on your Mac: ${found.message}`, bad: true };
+  return found.length
+    ? { text: 'Found on your Mac. Tick the repos workers can work in:', bad: false }
+    : { text: 'No repos found in your home folder yet.', bad: false };
+}
+
+/** What it says after the Mac's folder picker: no folder picked, nothing new in it, the repo or repos it found, or why that failed. */
+export function pickedReposHint(path: string | null, found: Array<{ name: string }> | Error = []): Hint {
+  if (found instanceof Error) return { text: found.message, bad: true };
+  if (!path) return { text: 'No folder picked.', bad: false };
+  if (!found.length) return { text: `No repos in ${path} that the office doesn't have yet.`, bad: true };
+  if (found.length === 1) return { text: `Found ${found[0]!.name}, ticked below.`, bad: false };
+  return { text: `Found ${found.length} repos in ${path}. Tick the ones to add.`, bad: false };
+}
+
 /**
  * The tickets to pick a first task from. With nothing typed, the ones
  * assigned to you on the board. With a search, matching tickets from the

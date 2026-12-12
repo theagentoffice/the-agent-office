@@ -2,7 +2,7 @@ import { DEFAULT_LOOK, QUESTS, RUNNER_CHOICES, SIGN_IN, displayKey, runnerLabel,
 import { api, type SignInState } from '../net/client.js';
 import { portrait } from '../scene/portrait.js';
 import { officeView } from '../scene/office.js';
-import { QUEST_SPOTS, agentReady, firstDayShown, questXpLabel, stepStates, ticketsToShow, type StepState } from '../scene/quests.js';
+import { QUEST_SPOTS, agentReady, firstDayShown, foundReposHint, pickedReposHint, questXpLabel, reposMatching, stepStates, ticketsToShow, type Hint, type StepState } from '../scene/quests.js';
 import type { Store } from '../state/store.js';
 import { accessToken } from './auth.js';
 import { $, clear, el, iconSvg, searchClear, TEXT_ICONS } from './dom.js';
@@ -141,6 +141,7 @@ export function mountOnboarding(store: Store): void {
       say.textContent = text;
       say.className = bad ? 'guide-hint' : 'guide-hint ok';
     };
+    const show = (hint: Hint): void => tell(hint.text, hint.bad);
     const repos: Array<{ name: string; path: string; label: string }> = [];
     const ticked = new Set<string>();
 
@@ -161,9 +162,7 @@ export function mountOnboarding(store: Store): void {
       list.hidden = !repos.length;
       go.hidden = !repos.length;
       filterBox.hidden = repos.length <= FILTER_FROM;
-      const q = filterBox.hidden ? '' : filter.value.trim().toLowerCase();
-      for (const r of repos) {
-        if (q && !r.label.toLowerCase().includes(q)) continue;
+      for (const r of reposMatching(repos, filterBox.hidden ? '' : filter.value)) {
         const line = el('label', 'guide-repo');
         const box = el('input');
         box.type = 'checkbox';
@@ -221,22 +220,15 @@ export function mountOnboarding(store: Store): void {
       api
         .chooseFolder('Pick a repo, or a folder with repos in it')
         .then(async ({ path }) => {
-          if (!path) {
-            tell('No folder picked.');
-            return;
-          }
-          const { repos: inside } = await api.foundRepos(path);
-          if (!inside.length) {
-            tell(`No repos in ${path} that the office doesn't have yet.`, true);
-            return;
-          }
+          const inside = path ? (await api.foundRepos(path)).repos : [];
+          show(pickedReposHint(path, inside));
+          if (!inside.length) return;
           if (inside.length === 1) ticked.add(inside[0]!.path);
           filter.value = '';
           filter.dispatchEvent(new Event('input'));
           merge(inside);
-          tell(inside.length === 1 ? `Found ${inside[0]!.name}, ticked below.` : `Found ${inside.length} repos in ${path}. Tick the ones to add.`);
         })
-        .catch((err) => tell((err as Error).message, true))
+        .catch((err) => show(pickedReposHint(null, err as Error)))
         .finally(() => (find.disabled = false));
     };
 
@@ -244,10 +236,10 @@ export function mountOnboarding(store: Store): void {
     api
       .foundRepos()
       .then(({ repos: found }) => {
-        tell(found.length ? 'Found on your Mac. Tick the repos workers can work in:' : 'No repos found in your home folder yet.');
+        show(foundReposHint(found));
         merge(found);
       })
-      .catch((err) => tell((err as Error).message, true));
+      .catch((err) => show(foundReposHint(err as Error)));
     into.append(say, filterBox, list, row);
   };
 
