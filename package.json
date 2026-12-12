@@ -5,7 +5,7 @@
   "description": "One coding agent per Jira or 8090 ticket, shown as workers in a 3D voxel office.",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13"
   },
   "workspaces": [
     "packages/server",
