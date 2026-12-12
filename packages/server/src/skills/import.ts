@@ -138,8 +138,6 @@ async function cloneShallow(ref: RepoRef, branch: string | null, target: string)
 
 /** Folders not searched for skills. */
 const SKIPPED = new Set(['.git', 'node_modules']);
-/** How many folders down from the link's folder skills are looked for. */
-const MAX_DEPTH = 6;
 
 const isFile = (path: string): boolean => {
   try {
@@ -152,27 +150,27 @@ const isFile = (path: string): boolean => {
 /** The folders holding a SKILL.md, from `start` down, never through a link or inside a skill. */
 function skillFolders(start: string): string[] {
   const found: string[] = [];
-  const walk = (dir: string, depth: number): void => {
+  const walk = (dir: string): void => {
     if (isFile(join(dir, 'SKILL.md'))) {
       found.push(dir);
       return;
     }
-    if (depth >= MAX_DEPTH) return;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.isDirectory() && !SKIPPED.has(entry.name)) walk(join(dir, entry.name), depth + 1);
+      if (entry.isDirectory() && !SKIPPED.has(entry.name)) walk(join(dir, entry.name));
     }
   };
-  walk(start, 0);
+  walk(start);
   return found.sort();
 }
 
 /** Why a SKILL.md lacks what the tools need, a name and a description in its frontmatter, or null. */
 function frontmatterProblem(content: string): string | null {
   const head = /^---\s*\n([\s\S]*?)\n---/.exec(content)?.[1];
-  const { frontmatter } = parseFrontmatter(content);
+  // Typed loosely: `name: true` comes back as a boolean.
+  const { name, description } = parseFrontmatter(content).frontmatter as { name: unknown; description: unknown };
   // parseFrontmatter makes up a name when there is none, so look for the line.
-  if (head === undefined || !/^name:/m.test(head) || !frontmatter.name.trim()) return 'Its SKILL.md gives no name.';
-  if (!frontmatter.description.trim()) return 'Its SKILL.md gives no description, which agents read to decide when to use it.';
+  if (head === undefined || !/^name:/m.test(head) || typeof name !== 'string' || !name.trim()) return 'Its SKILL.md gives no name.';
+  if (typeof description !== 'string' || !description.trim()) return 'Its SKILL.md gives no description, which agents read to decide when to use it.';
   return null;
 }
 
@@ -195,19 +193,18 @@ export function findSkills(root: string, folder: string, ref: RepoRef, repo?: Re
   }
   if ((start !== realRoot && !start.startsWith(realRoot + sep)) || !statSync(start).isDirectory()) throw missing();
 
-  const seen = new Set<string>();
-  return skillFolders(start).map((dir) => {
-    const id = dir === realRoot ? ref.name : basename(dir);
+  const folders = skillFolders(start).map((dir) => ({ dir, id: dir === realRoot ? ref.name : basename(dir) }));
+  return folders.map(({ dir, id }) => {
     const content = readFileSync(join(dir, 'SKILL.md'), 'utf8');
     const exists = !!librarySkill(id, repo);
     const nameProblem = skillNameProblem(id);
     const problem = nameProblem
       ? `Its folder name can't be a skill name. ${nameProblem}`
-      : seen.has(id)
-        ? `Another skill at this link is also called ${id}.`
+      : folders.filter((f) => f.id === id).length > 1
+        ? `Another skill at this link is also called ${id}, so neither can be told apart.`
         : (frontmatterProblem(content) ?? (exists ? null : skillNameTaken(id, repo)));
-    seen.add(id);
-    return { id, description: parseFrontmatter(content).frontmatter.description, path: relative(realRoot, dir) || '.', exists, problem };
+    const { description } = parseFrontmatter(content).frontmatter as { description: unknown };
+    return { id, description: typeof description === 'string' ? description : '', path: relative(realRoot, dir) || '.', exists, problem };
   });
 }
 

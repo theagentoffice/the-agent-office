@@ -2870,10 +2870,18 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     return null;
   };
 
-  /** The checkout a repo import goes into, by path, as two repos can share a folder name. */
+  /**
+   * The checkout a repo import goes into, by path. The library keeps a repo's
+   * skills by its name, so a repo sharing its name with another is refused:
+   * importing into one would change the other's skills too.
+   */
   const importCheckout = async (repoPath: string) => {
-    const found = (await listRepos(cfg)).find((r) => r.path === repoPath);
+    const repos = await listRepos(cfg);
+    const found = repos.find((r) => r.path === repoPath);
     if (!found) throw new Error(`Add ${repoPath} to the office to import skills into it.`);
+    if (repos.some((r) => r.name === found.name && r.path !== found.path)) {
+      throw new Error(`Another repo in the office is also called ${found.name}, and the library keeps a repo's skills by its name, so they would share them. Rename one of the folders to import into it.`);
+    }
     return withWorktrees(found);
   };
 

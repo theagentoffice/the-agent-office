@@ -48,6 +48,11 @@ writeSkill(join(source, 'plugins', 'tickets', 'skills', 'draft-ticket'), 'draft-
 writeSkill(join(source, 'skills', 'Bad_Name'), 'Bad_Name');
 writeSkill(join(source, 'skills', 'no-description'), 'no-description', 'name: no-description');
 writeSkill(join(source, 'skills', 'no-name'), 'no-name', 'description: Has no name.');
+writeSkill(join(source, 'skills', 'odd-name'), 'odd-name', 'name: true\ndescription: Its name is not words.');
+writeSkill(join(source, 'skills', 'odd-description'), 'odd-description', 'name: odd-description\ndescription: false');
+writeSkill(join(source, 'dupes', 'one', 'review'), 'review');
+writeSkill(join(source, 'dupes', 'two', 'review'), 'review');
+writeSkill(join(source, 'plugins', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'deep-skill'), 'deep-skill');
 writeSkill(join(source, 'node_modules', 'left-out'), 'left-out');
 symlinkSync(join(outside, 'sneaky'), join(source, 'skills', 'sneaky'));
 symlinkSync(outside, join(source, 'escape'));
@@ -74,10 +79,11 @@ mkdirSync(bin);
 symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(bin, 'git'));
 process.env.PATH = bin;
 
-// Two repos the office knows with the same folder name, to import into.
+// Repos the office knows to import into: two with the same folder name, and one of its own.
 const acmeApp = join(home, 'acme', 'app');
 const customerApp = join(home, 'customer', 'app');
-for (const app of [acmeApp, customerApp]) {
+const web = join(home, 'solo', 'web');
+for (const app of [acmeApp, customerApp, web]) {
   mkdirSync(app, { recursive: true });
   git(app, 'init', '-q', '-b', 'main');
 }
@@ -90,7 +96,7 @@ afterEach(() => {
   for (const dir of ['.claude', '.agents', '.cursor', '.copilot', '.agent-office/skills', '.agent-office/skills-state.json']) {
     rmSync(join(home, dir), { recursive: true, force: true });
   }
-  for (const app of [acmeApp, customerApp]) {
+  for (const app of [acmeApp, customerApp, web]) {
     for (const dir of ['.claude', '.agents', '.cursor', '.github']) rmSync(join(app, dir), { recursive: true, force: true });
   }
 });
@@ -98,7 +104,7 @@ afterEach(() => {
 async function office() {
   const cfg = structuredClone(DEFAULT_CONFIG);
   cfg.port = 0;
-  cfg.repos = { ...cfg.repos, default: null, byProject: {}, known: [acmeApp, customerApp].map((path) => ({ path, baseBranch: 'main' })), roots: [] };
+  cfg.repos = { ...cfg.repos, default: null, byProject: {}, known: [acmeApp, customerApp, web].map((path) => ({ path, baseBranch: 'main' })), roots: [] };
   forgetRepoCache();
   const token = 'test-token';
   const server = await buildServer({
@@ -151,25 +157,41 @@ describe('finding skills in a repo', () => {
   it('finds nested skills, leaving out node_modules and links', () => {
     const found = findSkills(source, '', ref);
     assert.deepEqual(found.map((s) => [s.id, s.path]), [
+      ['review', 'dupes/one/review'],
+      ['review', 'dupes/two/review'],
+      ['deep-skill', 'plugins/a/b/c/d/e/f/g/deep-skill'],
       ['draft-ticket', 'plugins/tickets/skills/draft-ticket'],
       ['Bad_Name', 'skills/Bad_Name'],
       ['create-pr', 'skills/create-pr'],
       ['no-description', 'skills/no-description'],
       ['no-name', 'skills/no-name'],
+      ['odd-description', 'skills/odd-description'],
+      ['odd-name', 'skills/odd-name'],
     ]);
+    assert.equal(found.find((s) => s.id === 'deep-skill')?.problem, null, 'however deep it is');
     assert.equal(found.find((s) => s.id === 'create-pr')?.description, 'Does create-pr.');
     assert.match(found.find((s) => s.id === 'Bad_Name')?.problem ?? '', /can't be a skill name/);
   });
 
-  it('turns away a SKILL.md with no name or no description', () => {
+  it('turns away a SKILL.md with no name or no description, or ones that are not words', () => {
     const found = findSkills(source, '', ref);
     assert.match(found.find((s) => s.id === 'no-description')?.problem ?? '', /gives no description/);
     assert.match(found.find((s) => s.id === 'no-name')?.problem ?? '', /gives no name/);
+    assert.match(found.find((s) => s.id === 'odd-name')?.problem ?? '', /gives no name/);
+    const oddDescription = found.find((s) => s.id === 'odd-description');
+    assert.match(oddDescription?.problem ?? '', /gives no description/);
+    assert.equal(oddDescription?.description, '');
     assert.equal(found.find((s) => s.id === 'create-pr')?.problem, null);
   });
 
+  it('turns away every skill that shares its name with another at the link', () => {
+    const reviews = findSkills(source, '', ref).filter((s) => s.id === 'review');
+    assert.equal(reviews.length, 2);
+    for (const review of reviews) assert.match(review.problem ?? '', /also called review/);
+  });
+
   it('looks only in the folder a link points at', () => {
-    assert.deepEqual(findSkills(source, 'plugins', ref).map((s) => s.id), ['draft-ticket']);
+    assert.deepEqual(findSkills(source, 'plugins', ref).map((s) => s.id), ['deep-skill', 'draft-ticket']);
     assert.deepEqual(findSkills(source, 'skills/create-pr', ref).map((s) => s.id), ['create-pr']);
     assert.deepEqual(findSkills(source, 'docs', ref), []);
   });
@@ -223,7 +245,7 @@ describe('importing skills over HTTP', () => {
     assert.equal(scan.statusCode, 200, scan.body);
     const found = scan.json() as SkillImportScan;
     assert.equal(found.source, 'agent-office-test/skills-fixture');
-    assert.deepEqual(found.skills.map((s) => s.id), ['draft-ticket', 'Bad_Name', 'create-pr', 'no-description', 'no-name']);
+    assert.deepEqual(found.skills.filter((s) => !s.problem).map((s) => s.id), ['deep-skill', 'draft-ticket', 'create-pr']);
 
     const res = await post('/api/skills/import', { url: LINK, scope: 'global', skills: ['create-pr', 'draft-ticket'] });
     assert.equal(res.statusCode, 200, res.body);
@@ -243,7 +265,7 @@ describe('importing skills over HTTP', () => {
     assert.equal(scan.statusCode, 200, scan.body);
     assert.deepEqual((scan.json() as SkillImportScan).skills.map((s) => [s.id, s.path]), [['release-notes', 'extra/release-notes']]);
     const main = await post('/api/skills/import/scan', { url: `${LINK}/tree/main/plugins`, scope: 'global' });
-    assert.deepEqual((main.json() as SkillImportScan).skills.map((s) => s.id), ['draft-ticket']);
+    assert.deepEqual((main.json() as SkillImportScan).skills.map((s) => s.id), ['deep-skill', 'draft-ticket']);
     await server.close();
   });
 
@@ -259,23 +281,35 @@ describe('importing skills over HTTP', () => {
     await server.close();
   });
 
-  it('imports into the repo picked by its path, not another of the same name', async () => {
+  it("imports into a repo's skills, linked into its checkout", async () => {
     const { server, post } = await office();
-    const scan = await post('/api/skills/import/scan', { url: LINK, scope: 'repo', repoPath: customerApp });
+    const scan = await post('/api/skills/import/scan', { url: LINK, scope: 'repo', repoPath: web });
     assert.equal(scan.statusCode, 200, scan.body);
-    const res = await post('/api/skills/import', { url: LINK, scope: 'repo', repoPath: customerApp, skills: ['draft-ticket'] });
+    const res = await post('/api/skills/import', { url: LINK, scope: 'repo', repoPath: web, skills: ['draft-ticket'] });
     assert.equal(res.statusCode, 200, res.body);
-    const copied = join(home, '.agent-office', 'skills', 'repos', 'app', 'draft-ticket');
+    const copied = join(home, '.agent-office', 'skills', 'repos', 'web', 'draft-ticket');
     assert.ok(existsSync(join(copied, 'SKILL.md')));
-    assert.equal(readlinkSync(join(customerApp, '.claude', 'skills', 'draft-ticket')), copied);
-    assert.ok(!existsSync(join(acmeApp, '.claude', 'skills', 'draft-ticket')), 'not in the other app');
+    assert.equal(readlinkSync(join(web, '.claude', 'skills', 'draft-ticket')), copied);
     assert.ok(!existsSync(join(home, '.claude', 'skills', 'draft-ticket')), 'not a general skill');
+    await server.close();
+  });
+
+  it('refuses a repo sharing its name with another, whose skills the library would mix up', async () => {
+    const { server, post } = await office();
+    for (const repoPath of [acmeApp, customerApp]) {
+      const scan = await post('/api/skills/import/scan', { url: LINK, scope: 'repo', repoPath });
+      assert.equal(scan.statusCode, 400, scan.body);
+      assert.match((scan.json() as { error: string }).error, /Another repo in the office is also called app/);
+      const res = await post('/api/skills/import', { url: LINK, scope: 'repo', repoPath, skills: ['draft-ticket'] });
+      assert.equal(res.statusCode, 400, res.body);
+    }
+    assert.ok(!existsSync(join(home, '.agent-office', 'skills', 'repos', 'app')));
     await server.close();
   });
 
   it('copies nothing when one picked skill can not be imported', async () => {
     const { server, post } = await office();
-    for (const skills of [['create-pr', 'Bad_Name'], ['create-pr', 'no-description'], ['create-pr', 'left-out'], ['sneaky']]) {
+    for (const skills of [['create-pr', 'Bad_Name'], ['create-pr', 'no-description'], ['create-pr', 'review'], ['create-pr', 'left-out'], ['sneaky']]) {
       const res = await post('/api/skills/import', { url: LINK, scope: 'global', skills });
       assert.equal(res.statusCode, 400, res.body);
     }
