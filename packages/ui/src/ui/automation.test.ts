@@ -71,13 +71,11 @@ function render(v: RepoAutomationView, workers: Record<string, ClaimWorker> = {}
 }
 
 describe('Settings → Repos automation', () => {
-  it('starts collapsed, with the switches that are on listed beside the name', () => {
+  it('starts collapsed', () => {
     const { row } = render(view({ qa: true, autoMerge: true }));
     const [head, body] = row.children;
     assert.equal(head!.attrs.get('aria-expanded'), 'false');
     assert.equal(body!.hidden, true);
-    assert.match(head!.text(), /QA · Review · Auto-merge/);
-    assert.doesNotMatch(head!.text(), /Auto-dev/);
   });
 
   it('opens on a click, and a redraw keeps it open', () => {

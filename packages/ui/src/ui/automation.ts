@@ -181,8 +181,6 @@ function repoRow(r: RepoAutomationView, actions: AutomationActions): HTMLElement
   name.title = r.path;
   head.append(arrow, name, el('span', `pill ${s.stopped || s.paused ? 'pill-warn' : s.qa || s.autoDev || s.autoMerge ? 'pill-ok' : 'pill-off'}`, stateWord(s)));
   if (r.github) head.appendChild(el('span', 'm', r.github));
-  const on = [s.qa && 'QA', s.autoDev && 'Auto-dev', s.review && 'Review', s.autoMerge && 'Auto-merge'].filter((w): w is string => !!w);
-  if (on.length) head.appendChild(el('span', 'm automation-summary', on.join(' · ')));
   const show = (open: boolean) => {
     body.hidden = !open;
     head.setAttribute('aria-expanded', String(open));

@@ -2544,7 +2544,6 @@ dialog.message-dialog[open] { display: flex; }
 .automation-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font: inherit; font-size: 13px; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
 .automation-arrow { color: var(--muted); transition: transform 0.15s; }
 .automation-row.open .automation-arrow { transform: rotate(90deg); }
-.automation-summary { margin-left: auto; }
 .automation-body { display: flex; flex-direction: column; gap: 6px; }
 .automation-body[hidden] { display: none; }
 .automation-row .perk-row { padding: 6px 10px; }
