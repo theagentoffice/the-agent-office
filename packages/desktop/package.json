@@ -1,7 +1,7 @@
 {
   "name": "@agent-office/desktop",
   "private": true,
-  "version": "0.22.0",
+  "version": "0.23.0",
   "description": "The Agent Office as a desktop app for macOS and Linux.",
   "type": "module",
   "scripts": {
