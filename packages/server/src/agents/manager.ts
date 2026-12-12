@@ -1143,8 +1143,8 @@ export class AgentManager {
   private initGoalMergeWatcher(api: GitHubApi): void {
     if (this.goalMergeWatcher) return;
     const nothing = { failedChecks: false, conflicts: false, reviewComments: false };
-    // On for itself alone: the office's own PR watching stays off.
-    this.goalMergeWatcher = new PrWatcher({ ...this.cfg.prWatch, enabled: true, triggers: nothing }, api, {
+    // On for itself alone: the office's own PR watching stays off. It reads each PR itself, and nothing else.
+    this.goalMergeWatcher = new PrWatcher({ ...this.cfg.prWatch, enabled: true, mergeOnly: true, triggers: nothing }, api, {
       load: (prUrl) => this.repos.getPrWatch(prUrl),
       save: (prUrl, json) => this.repos.savePrWatch(prUrl, json),
       drop: (prUrl) => this.repos.deletePrWatch(prUrl),

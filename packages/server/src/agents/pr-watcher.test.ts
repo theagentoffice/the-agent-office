@@ -126,6 +126,34 @@ describe('PrWatcher', () => {
     };
   }
 
+  it('reads only the PR itself in merge-only mode: nothing while it is open, then its merge (issue #72)', async () => {
+    const asked: string[] = [];
+    let merged = false;
+    const api: GitHubApi = {
+      fetch: async <T>(path: string): Promise<T | null> => {
+        asked.push(path);
+        if (path !== '/repos/acme/app/pulls/1') return { check_runs: [] } as T;
+        return { number: 1, state: merged ? 'closed' : 'open', merged, mergeable: false, head: { sha: 'abc123', ref: 'fix-bug' } } as T;
+      },
+      patch: async () => {
+        throw new Error('unexpected patch');
+      },
+    };
+    const watcher = new PrWatcher({ ...testConfig, mergeOnly: true }, api);
+    const events: (PrEvent | PrClosedEvent)[] = [];
+    watcher.onEvent((e) => events.push(e));
+    watcher.watch('agent-1', 'Ada', 'https://github.com/acme/app/pull/1', 'fix-bug');
+    const state = watcher['watching'].get('https://github.com/acme/app/pull/1')!;
+
+    // Open, and conflicting: nothing is reported, and no checks, comments or reviews are read.
+    assert.equal(await watcher.pollOne(state), null);
+    assert.deepEqual(events, []);
+    merged = true;
+    assert.deepEqual(await watcher.pollOne(state), { kind: 'dropped', reason: 'closed' });
+    assert.deepEqual(events, [{ agentId: 'agent-1', prUrl: 'https://github.com/acme/app/pull/1', merged: true }]);
+    assert.deepEqual(asked, ['/repos/acme/app/pulls/1', '/repos/acme/app/pulls/1']);
+  });
+
   it('emits an event for failed checks', async () => {
     const api = makeMockApi({
       '/repos/acme/app/pulls/1': {

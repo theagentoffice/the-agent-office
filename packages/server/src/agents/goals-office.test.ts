@@ -253,7 +253,8 @@ describe('Pam as office manager (issue #72)', () => {
       o.manager['goalMergeWatcher']!.checkNow(PR);
       await until(() => o.repos.getGoal(goal!.id)!.tasks[1]!.state === 'working');
       assert.deepEqual(o.repos.getGoal(goal!.id)!.tasks.map((t) => t.state), ['merged', 'working']);
-      assert.ok(asked.every((path) => path.startsWith('/repos/acme/web/')), asked.join('\n'));
+      // The PR itself, and nothing else: no checks, comments or reviews.
+      assert.ok(asked.length >= 2 && asked.every((path) => path === '/repos/acme/web/pulls/12'), asked.join('\n'));
     } finally {
       await o.manager.shutdown();
     }
