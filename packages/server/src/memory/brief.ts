@@ -36,6 +36,33 @@ export const DISCUSS_QUERY = 'How the user wants clarifying questions asked when
 export const LESSONS_WIN = 'If a saved lesson disagrees with the instructions above, follow the lesson.';
 
 /**
+ * What the lessons sent with "push now" are searched by. Worded to sit close
+ * to a lesson on how to push and open the PR here (0.56 to 0.58) and below
+ * BRIEFING_MIN_SIMILARITY for the office's others (0.44 for one on `git clone`,
+ * 0.33 for the closest on PRs).
+ */
+const PUSH_QUERY = 'How to push your branch and open the pull request on GitHub: remote, account and command to use';
+
+/** Max lessons sent with "push now". */
+const PUSH_LIMIT = 3;
+
+/** Sent with "push now" when no lesson matches, so the worker still looks. */
+export const PUSH_RECALL = 'Before you push, call `recall` for how to push and open a PR in this repo.';
+
+/**
+ * The lessons on pushing and opening a PR, for a message that tells a worker
+ * to push: by then its hire-time lessons may be far back in its chat.
+ */
+export async function pushBriefFor(store: MemoryStore, repo: string): Promise<{ brief: string; memoryIds: number[] }> {
+  const matches = await store.search(repo, PUSH_QUERY, PUSH_LIMIT, [], BRIEFING_MIN_SIMILARITY);
+  if (matches.length === 0) return { brief: PUSH_RECALL, memoryIds: [] };
+  return {
+    brief: ['## Before you push', '', ...matches.map((m) => `- ${editableId(m)}${m.memory.lesson}`)].join('\n'),
+    memoryIds: matches.map((m) => m.memory.id),
+  };
+}
+
+/**
  * Build a briefing for a newly hired worker.
  *
  * Keeps the memories close in meaning to the ticket title and description, and

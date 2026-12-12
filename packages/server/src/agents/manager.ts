@@ -142,7 +142,7 @@ import { alsoReading, findPullRequestUrl, READY_FOR_REVIEW, switchStep, WORK_FOR
 import { factoryMcpConfig } from '../sources/factory/brief.js';
 import { andList, buildAskBrief } from './ask-brief.js';
 import { alwaysSkillsBrief, reviewGuideBrief, reviewSkill } from '../skills/brief.js';
-import { memoryBriefFor, recallMemories, extractFilePaths } from '../memory/brief.js';
+import { memoryBriefFor, pushBriefFor, recallMemories, extractFilePaths } from '../memory/brief.js';
 import type { MemoryActivity, MemoryKind, SlackChannel } from '../protocol.js';
 import { linkGeneralSkillsInto, linkRepoSkillsIntoNotes, syncRepoSkillsToWorktree } from '../skills/sync.js';
 import { findRepoPersona, writeAgentCopiesToWorktree } from '../skills/agents.js';
@@ -1487,6 +1487,26 @@ export class AgentManager {
   }
 
   /**
+   * The lessons on pushing, to go after a message that tells the worker to
+   * push, with the blank line before them. Empty if the search fails, so the
+   * message still goes.
+   */
+  private async pushLessons(agentId: string): Promise<string> {
+    const l = this.live.get(agentId);
+    if (!l?.record.repoPath) return '';
+    try {
+      const { brief, memoryIds } = await this.usingMemory(agentId, 'reading', () => pushBriefFor(this.repos.memory, l.record.repoPath!));
+      if (memoryIds.length > 0) {
+        this.repos.memory.recordUsage(memoryIds, agentId, l.record.ticketKey, 'brief');
+        this.bus.emit({ type: 'worker.usage.changed', workerId: agentId });
+      }
+      return `\n\n${brief}`;
+    } catch {
+      return '';
+    }
+  }
+
+  /**
    * Runs some memory work with the worker's brain lit for it, and puts the
    * brain back to idle however the work ends.
    */
@@ -2782,7 +2802,7 @@ export class AgentManager {
       this.onJob?.({ kind: 'finished', agentId: record.id, approved: true });
       return;
     }
-    await this.sendMessage(record.id, `The review passed for ${head.slice(0, 7)}. ${OPEN_PR_NOW}`);
+    await this.sendMessage(record.id, `The review passed for ${head.slice(0, 7)}. ${OPEN_PR_NOW}${await this.pushLessons(record.id)}`);
   }
 
   /**
@@ -2797,7 +2817,7 @@ export class AgentManager {
     if (!reviewActions(this.view(l), this.listAgents(), true).canOpenPr) {
       throw new HireError(`${l.record.name}'s work opens its PR once its review passes.`);
     }
-    await this.sendMessage(workerId, OPEN_PR_NOW);
+    await this.sendMessage(workerId, `${OPEN_PR_NOW}${await this.pushLessons(workerId)}`);
   }
 
   /**
@@ -9447,7 +9467,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     if (!watching?.prWatch?.on || watching.prUrl !== prUrl) return;
 
     try {
-      await this.sendMessage(agentId, prFixMessage(problems, branch));
+      await this.sendMessage(agentId, prFixMessage(problems, branch, await this.pushLessons(agentId)));
       this.noteReviewThreads(agentId, problems);
       this.onJob?.({ kind: 'problems', agentId, problems, sent: true });
     } catch (err) {
@@ -9858,13 +9878,13 @@ function slug(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'persona';
 }
 
-/** What a worker is sent to fix its PR: every problem, then the branch to push to. */
-export function prFixMessage(problems: PrProblem[], branch: string | null): string {
+/** What a worker is sent to fix its PR: every problem, then the branch to push to, then `pushLessons` (see AgentManager.pushLessons). */
+export function prFixMessage(problems: PrProblem[], branch: string | null, pushLessons = ''): string {
   const problemDesc = problems.map(describeProblem).join('\n\n');
   const branchNote = branch ? `\n\nBranch: \`${branch}\`` : '';
   const lessons = reviewLessonNote(problems.flatMap((p) => (p.kind === 'review' ? p.threads : [])));
   const lessonNote = lessons ? `\n\n${lessons}` : '';
-  return `Your PR needs attention:\n\n${problemDesc}${branchNote}\n\nPlease fix this and push to the same branch. ${workerMarkRule()}${lessonNote}`;
+  return `Your PR needs attention:\n\n${problemDesc}${branchNote}\n\nPlease fix this and push to the same branch. ${workerMarkRule()}${lessonNote}${pushLessons}`;
 }
 
 /** "PR #123", for the PR watch's toasts and errors. */

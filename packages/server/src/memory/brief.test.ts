@@ -3,7 +3,7 @@ import assert from 'node:assert';
 import BetterSqlite3 from 'better-sqlite3';
 import { migrate } from '../db/schema.js';
 import { GLOBAL_REPO } from '../protocol.js';
-import { extractFilePaths, LESSONS_WIN, memoryBriefFor, recallMemories } from './brief.js';
+import { extractFilePaths, LESSONS_WIN, memoryBriefFor, PUSH_RECALL, pushBriefFor, recallMemories } from './brief.js';
 import { EMBEDDING_DIM } from './embedder.js';
 import { MemoryStore } from './store.js';
 
@@ -88,5 +88,54 @@ describe('memoryBriefFor', () => {
   it('still lets recall find a lesson by a shared keyword', async () => {
     const { memories } = await recallMemories(store, repo, 'worker');
     assert.ok(memories.some((m) => m.memory.lesson === video));
+  });
+});
+
+describe('pushBriefFor', () => {
+  let db: BetterSqlite3.Database;
+  let store: MemoryStore;
+  const repo = '/path/to/test-repo';
+  /** Text on pushing or opening a PR points one way, the rest another. */
+  const pushEmbed = async (text: string) => {
+    const vec = new Float32Array(EMBEDDING_DIM);
+    vec[/push|pull request|\bPR\b/i.test(text) ? 0 : 1] = 1;
+    return vec;
+  };
+
+  beforeEach(() => {
+    db = new BetterSqlite3(':memory:');
+    migrate(db);
+    store = new MemoryStore(db, pushEmbed);
+  });
+
+  afterEach(() => {
+    db.close();
+  });
+
+  it("gives the repo's and every repo's lessons on pushing under their heading, and no other lessons", async () => {
+    const ssh = 'Push over SSH with the github.com-personal alias';
+    const gh = "Open the PR as gt3240's gh sign-in";
+    await store.save(repo, { lesson: ssh, kind: 'gotcha' }, 'worker');
+    await store.save(GLOBAL_REPO, { lesson: gh, kind: 'convention' }, 'user');
+    await store.save(repo, { lesson: 'Money is always integer cents', kind: 'convention' }, 'worker');
+    await store.save('/other/repo', { lesson: 'Push to the fork, never upstream', kind: 'gotcha' }, 'worker');
+
+    const { brief, memoryIds } = await pushBriefFor(store, repo);
+    assert.ok(brief.startsWith('## Before you push\n\n'), brief);
+    assert.ok(brief.includes(`- [id=1] ${ssh}`), brief);
+    assert.ok(brief.includes(`- ${gh}`), brief);
+    assert.ok(!brief.includes('cents') && !brief.includes('fork'), brief);
+    assert.deepEqual(memoryIds.sort(), [1, 2]);
+  });
+
+  it('gives at most 3 lessons', async () => {
+    for (let i = 0; i < 5; i++) await store.save(repo, { lesson: `Push rule ${i}`, kind: 'convention' }, 'worker');
+    const { memoryIds } = await pushBriefFor(store, repo);
+    assert.equal(memoryIds.length, 3);
+  });
+
+  it('asks the worker to recall when no lesson is on pushing', async () => {
+    await store.save(repo, { lesson: 'Money is always integer cents', kind: 'convention' }, 'worker');
+    assert.deepEqual(await pushBriefFor(store, repo), { brief: PUSH_RECALL, memoryIds: [] });
   });
 });
