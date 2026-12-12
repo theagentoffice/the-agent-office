@@ -66,7 +66,9 @@ async function signedIn(page: Page): Promise<void> {
 const openRow = async (page: Page) => {
   await page.getByRole('button', { name: 'Settings' }).first().click();
   await page.getByRole('tab', { name: 'Repos', exact: true }).click();
-  return page.locator('.automation-row', { hasText: 'qa-review-app' });
+  const row = page.locator('.automation-row', { hasText: 'qa-review-app' });
+  await row.locator('.automation-head').click();
+  return row;
 };
 
 // Issue #36: "Each repo row in Settings → Repos gets Review before the PR (on/off)", and under it an optional Review skill.

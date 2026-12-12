@@ -131,8 +131,23 @@ test.describe('Settings → Repos', () => {
     }
   });
 
+  test('the repo card starts collapsed, opens on a click, and stays open when a switch is flipped', async ({ page }) => {
+    const row = page.locator('.automation-row', { hasText: REPO_NAME });
+    const head = row.locator('.automation-head');
+    await expect(head).toHaveAttribute('aria-expanded', 'false');
+    await expect(row.getByRole('checkbox', { name: 'Automatic QA', exact: true })).toBeHidden();
+    await head.click();
+    await expect(head).toHaveAttribute('aria-expanded', 'true');
+    await row.locator('.perk-row', { hasText: 'Automatic QA' }).locator('.perk-slider').click();
+    await expect(row.locator('.pill')).toHaveText('QA on');
+    await expect(head).toHaveAttribute('aria-expanded', 'true');
+    await row.locator('.perk-row', { hasText: 'Automatic QA' }).locator('.perk-slider').click();
+    await expect(row.locator('.pill')).toHaveText('Off');
+  });
+
   test('turning Automatic QA on shows QA on and its QA command field, and off again returns to Off', async ({ page }) => {
     const row = page.locator('.automation-row', { hasText: REPO_NAME });
+    await row.locator('.automation-head').click();
     const qa = row.getByRole('checkbox', { name: 'Automatic QA', exact: true });
     await row.locator('.perk-row', { hasText: 'Automatic QA' }).locator('.perk-slider').click();
     await expect(qa).toBeChecked();
@@ -145,6 +160,7 @@ test.describe('Settings → Repos', () => {
 
   test('turning Auto-development on shows Development on and its Ready label field', async ({ page }) => {
     const row = page.locator('.automation-row', { hasText: REPO_NAME });
+    await row.locator('.automation-head').click();
     const dev = row.getByRole('checkbox', { name: 'Auto-development', exact: true });
     await row.locator('.perk-row', { hasText: 'Auto-development' }).locator('.perk-slider').click();
     await expect(dev).toBeChecked();
