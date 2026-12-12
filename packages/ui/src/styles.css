@@ -2934,6 +2934,20 @@ dialog.message-dialog[open] { display: flex; }
 .guide-ticket-key { font: 600 12px var(--mono); color: var(--muted); }
 .guide-ticket-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .guide-ticket .m { font-size: 12px; }
+.guide-step .search-box[hidden], .guide-repos[hidden] { display: none; }
+.guide-repos {
+  display: flex; flex-direction: column; max-height: 220px; overflow: auto;
+  border: 2px solid var(--line); border-radius: 10px;
+}
+.guide-repos > .guide-hint { padding: 7px 10px; }
+.guide-repo {
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 8px;
+  padding: 7px 10px; font-size: 13px; cursor: pointer; border-top: 1px solid var(--line);
+}
+.guide-repo:first-child { border-top: 0; }
+.guide-repo:hover, .guide-repo:has(input:checked) { background: var(--panel-2); }
+.guide-repo .m { font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guide-repo-actions { align-items: center; }
 .guide-add-repo[hidden] { display: none; }
 .guide-add-repo { padding: 8px; border: 2px dashed var(--line); border-radius: 10px; }
 .guide-more { margin-top: 2px; }

@@ -1,8 +1,8 @@
-import { DEFAULT_LOOK, QUESTS, RUNNER_CHOICES, SIGN_IN, displayKey, runnerLabel, trackerName, type QuestId, type RunnerChoice, type Ticket, type TrackerId } from '@shared';
+import { DEFAULT_LOOK, QUESTS, RUNNER_CHOICES, SIGN_IN, displayKey, runnerLabel, trackerName, type QuestId, type RepoChoice, type RunnerChoice, type Ticket, type TrackerId } from '@shared';
 import { api, type SignInState } from '../net/client.js';
 import { portrait } from '../scene/portrait.js';
 import { officeView } from '../scene/office.js';
-import { QUEST_SPOTS, agentReady, firstDayShown, questXpLabel, stepStates, ticketsToShow, type StepState } from '../scene/quests.js';
+import { QUEST_SPOTS, agentReady, firstDayShown, foundReposHint, pickedReposHint, questXpLabel, reposMatching, stepStates, ticketsToShow, type Hint, type StepState } from '../scene/quests.js';
 import type { Store } from '../state/store.js';
 import { accessToken } from './auth.js';
 import { $, clear, el, iconSvg, searchClear, TEXT_ICONS } from './dom.js';
@@ -25,6 +25,9 @@ const SYSTEMS: Array<{ id: TicketSystem; name: string; how: string }> = [
 
 /** The most tickets listed at once; searching narrows the rest. */
 const LIST_LIMIT = 30;
+
+/** Above this many repos found, the checklist gets a box to filter it. */
+const FILTER_FROM = 8;
 
 /**
  * The first day, as one card from Pam: sign in to a coding agent, add your
@@ -126,115 +129,118 @@ export function mountOnboarding(store: Store): void {
     };
   };
 
-  /** Adds a folder to the ones searched for repos, and returns the repos that brought in. */
-  const addFolder = async (folder: string): Promise<string[]> => {
-    const [{ repos: settings }, { repos: before }] = await Promise.all([api.settings(), api.repos()]);
-    const known = new Set(before.map((r) => r.path));
-    const result = await api.saveRepoRoots([...settings.roots, folder]);
-    store.patch({ repos: result.repos });
-    return result.repos.filter((r) => !known.has(r.path)).map((r) => r.path);
-  };
-
   /**
-   * Ways to bring code in: the folders on this Mac that hold git repos, one
-   * click each, the Mac's own folder picker, and a GitHub repo to clone.
+   * The git repos found on this Mac as a checklist, none ticked, and a button
+   * to add the ticked ones. One that is not listed can be found in the Mac's
+   * folder picker: a folder has its repos listed, and a lone repo comes ticked.
    * `onAdded` gets the first repo it brought in.
    */
   const codePicker = (into: HTMLElement, onAdded?: (path: string) => void): void => {
-    const row = el('div', 'actions');
-    const say = el('span', 'guide-hint ok', 'Looking for your code…');
+    const say = el('span', 'guide-hint ok', 'Looking for your repos…');
     const tell = (text: string, bad = false): void => {
       say.textContent = text;
       say.className = bad ? 'guide-hint' : 'guide-hint ok';
     };
-    const add = (folder: string, b: HTMLButtonElement): void => {
-      b.disabled = true;
-      tell(`Looking through ${folder}…`);
-      addFolder(folder)
-        .then((added) => {
-          if (!added.length) {
-            tell(`No new repos in ${folder}. Pick a repo, or a folder with repos in it.`, true);
-            return;
-          }
-          if (b !== choose) b.remove();
-          tell(`Added ${added.length} ${added.length === 1 ? 'repo' : 'repos'}.`);
-          onAdded?.(added[0]!);
-        })
-        .catch((err) => tell((err as Error).message, true))
-        .finally(() => (b.disabled = false));
-    };
-    const choose = el('button', 'btn small', 'Choose a folder…');
-    choose.type = 'button';
-    choose.addEventListener('click', () => {
-      choose.disabled = true;
-      tell('Pick the folder in the window that opened.');
-      api
-        .chooseFolder('Pick the folder your code lives in')
-        .then(({ path }) => (path ? add(path, choose) : tell('No folder picked.')))
-        .catch((err) => tell((err as Error).message, true))
-        .finally(() => (choose.disabled = false));
-    });
-    api
-      .codeFolders()
-      .then(({ folders }) => {
-        tell(folders.length ? 'Found on your Mac. Add a whole folder at once:' : 'Pick the folder your repos are in.');
-        for (const f of folders) {
-          const b = button(row, `Add ${f.label} · ${f.repos} ${f.repos === 1 ? 'repo' : 'repos'}`, () => add(f.path, b), 'btn small primary');
-        }
-        row.appendChild(choose);
-      })
-      .catch(() => {
-        tell('Pick the folder your repos are in.');
-        row.appendChild(choose);
-      });
+    const show = (hint: Hint): void => tell(hint.text, hint.bad);
+    const repos: Array<{ name: string; path: string; label: string }> = [];
+    const ticked = new Set<string>();
 
-    // A repo that is not on this Mac yet: cloned from GitHub.
-    const clone = el('form', 'guide-code');
-    const where = el('input', 'ask-path');
-    where.type = 'text';
-    where.placeholder = 'owner/repo, a GitHub link, or a folder path';
-    where.setAttribute('aria-label', 'Repo to add');
-    const go = el('button', 'btn small', 'Add');
-    go.type = 'submit';
-    clone.append(where, go);
-    clone.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const q = where.value.trim();
-      if (!q) return;
-      go.disabled = true;
-      tell('Looking it up…');
+    const filter = el('input', 'ask-path guide-search');
+    filter.type = 'search';
+    filter.placeholder = 'Filter by name or folder';
+    filter.setAttribute('aria-label', 'Filter repos');
+    filter.addEventListener('input', () => drawRepos());
+    const filterBox = searchClear(filter);
+    const list = el('div', 'guide-repos');
+    list.setAttribute('aria-label', 'Repos found on your Mac');
+    const row = el('div', 'actions guide-repo-actions');
+    const go = button(row, 'Add repos', () => void addTicked(), 'btn small primary');
+    const find = button(row, "Don't see it? Click here to find it", () => findOne(), 'guide-skip');
+
+    const drawRepos = (): void => {
+      clear(list);
+      list.hidden = !repos.length;
+      go.hidden = !repos.length;
+      filterBox.hidden = repos.length <= FILTER_FROM;
+      for (const r of reposMatching(repos, filterBox.hidden ? '' : filter.value)) {
+        const line = el('label', 'guide-repo');
+        const box = el('input');
+        box.type = 'checkbox';
+        box.checked = ticked.has(r.path);
+        box.addEventListener('change', () => {
+          if (box.checked) ticked.add(r.path);
+          else ticked.delete(r.path);
+          sync();
+        });
+        line.append(box, el('b', null, r.name), el('span', 'm', r.label));
+        list.appendChild(line);
+      }
+      if (!list.childElementCount) list.appendChild(el('span', 'guide-hint ok', 'No repos match.'));
+      sync();
+    };
+    const sync = (): void => {
+      go.textContent = ticked.size ? `Add ${ticked.size} ${ticked.size === 1 ? 'repo' : 'repos'}` : 'Add repos';
+      go.disabled = !ticked.size;
+    };
+    /** Lists repos not listed yet, first, so ones just found are in sight. */
+    const merge = (more: typeof repos): void => {
+      repos.unshift(...more.filter((r) => !repos.some((had) => had.path === r.path)));
+      drawRepos();
+    };
+
+    const addTicked = async (): Promise<void> => {
+      const paths = repos.filter((r) => ticked.has(r.path)).map((r) => r.path);
+      go.disabled = find.disabled = true;
+      tell(`Adding ${paths.length} ${paths.length === 1 ? 'repo' : 'repos'}…`);
+      const added: string[] = [];
+      let all: RepoChoice[] | null = null;
+      try {
+        for (const path of paths) {
+          all = (await api.addRepo(path)).repos;
+          added.push(path);
+        }
+        tell(`Added ${added.length} ${added.length === 1 ? 'repo' : 'repos'}.`);
+      } catch (err) {
+        tell((err as Error).message, true);
+      }
+      for (const path of added) {
+        ticked.delete(path);
+        repos.splice(repos.findIndex((r) => r.path === path), 1);
+      }
+      find.disabled = false;
+      drawRepos();
+      // Once, at the end: the new repos redraw the card.
+      if (all) store.patch({ repos: all });
+      if (added.length) onAdded?.(added[0]!);
+    };
+
+    const findOne = (): void => {
+      find.disabled = true;
+      tell('Pick a repo, or a folder with repos in it, in the window that opened.');
       api
-        .lookupRepo(q)
-        .then(async (repo) => {
-          if (repo.kind === 'path') {
-            try {
-              const added = await api.addRepo(q);
-              store.patch({ repos: added.repos });
-              return added.repo.path;
-            } catch (err) {
-              // Not a repo itself: maybe a folder of repos, like the suggestions above. If it holds none, it is not kept.
-              const { repos: settings } = await api.settings();
-              const paths = await addFolder(q);
-              if (paths.length) return paths[0]!;
-              await api.saveRepoRoots(settings.roots).catch(() => undefined);
-              throw err;
-            }
-          }
-          if (repo.alreadyCloned) return repo.target;
-          tell(`Cloning ${repo.name}… this can take a moment.`);
-          const cloned = await api.cloneRepo(q);
-          store.patch({ repos: cloned.repos });
-          return cloned.repo.path;
+        .chooseFolder('Pick a repo, or a folder with repos in it')
+        .then(async ({ path }) => {
+          const inside = path ? (await api.foundRepos(path)).repos : [];
+          show(pickedReposHint(path, inside));
+          if (!inside.length) return;
+          if (inside.length === 1) ticked.add(inside[0]!.path);
+          filter.value = '';
+          filter.dispatchEvent(new Event('input'));
+          merge(inside);
         })
-        .then((path) => {
-          where.value = '';
-          tell('Added.');
-          onAdded?.(path);
-        })
-        .catch((err) => tell((err as Error).message, true))
-        .finally(() => (go.disabled = false));
-    });
-    into.append(say, row, clone);
+        .catch((err) => show(pickedReposHint(null, err as Error)))
+        .finally(() => (find.disabled = false));
+    };
+
+    drawRepos();
+    api
+      .foundRepos()
+      .then(({ repos: found }) => {
+        show(foundReposHint(found));
+        merge(found);
+      })
+      .catch((err) => show(foundReposHint(err as Error)));
+    into.append(say, filterBox, list, row);
   };
 
   /** Step 1, while it is the one to do: the agent to use, and how to sign it in. */

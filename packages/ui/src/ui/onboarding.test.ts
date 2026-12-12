@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { QUESTS, type Onboarding, type Ticket } from '@shared';
-import { firstDayShown, questXpLabel, stepStates, ticketMatches, ticketsToShow } from '../scene/quests.js';
+import { firstDayShown, foundReposHint, pickedReposHint, questXpLabel, reposMatching, stepStates, ticketMatches, ticketsToShow } from '../scene/quests.js';
 
 type Progress = Pick<Onboarding, 'done' | 'tourDismissed' | 'tourReplay'>;
 const fresh: Progress = { done: [], tourDismissed: false, tourReplay: null };
@@ -78,5 +78,59 @@ describe('picking a first ticket', () => {
     assert.ok(ticketMatches(t, 'eng-12'));
     assert.ok(ticketMatches(t, 'LOGIN'));
     assert.ok(!ticketMatches(t, 'linear'));
+  });
+});
+
+// ASK-360: step 2 lists the repos found on the Mac to tick, with a filter and a folder picker for one not listed.
+describe('the repos to tick', () => {
+  const repos = [
+    { name: 'api', path: '/Users/me/work/api', label: '~/work/api' },
+    { name: 'blog', path: '/Users/me/side/blog', label: '~/side/blog' },
+  ];
+
+  it('asks for ticks when repos were found', () => {
+    assert.deepEqual(foundReposHint(repos), { text: 'Found on your Mac. Tick the repos workers can work in:', bad: false });
+  });
+
+  it('says when none were found in the home folder', () => {
+    assert.deepEqual(foundReposHint([]), { text: 'No repos found in your home folder yet.', bad: false });
+  });
+
+  it('says why when the home folder could not be looked through', () => {
+    assert.deepEqual(foundReposHint(new Error('Bad or missing session token.')), {
+      text: "Couldn't look for repos on your Mac: Bad or missing session token.",
+      bad: true,
+    });
+  });
+
+  it('filters by name or folder, whatever the case, and keeps every repo with nothing typed', () => {
+    assert.deepEqual(reposMatching(repos, 'SIDE/').map((r) => r.name), ['blog']);
+    assert.deepEqual(reposMatching(repos, ' api ').map((r) => r.name), ['api']);
+    assert.equal(reposMatching(repos, '  '), repos);
+  });
+
+  it('lists nothing when the filter matches no repo', () => {
+    assert.deepEqual(reposMatching(repos, 'nothing-like-this'), []);
+  });
+
+  it('says what the folder picker found: one repo, ticked, or several to tick', () => {
+    assert.deepEqual(pickedReposHint('/Users/me/legacy', [{ name: 'legacy' }]), { text: 'Found legacy, ticked below.', bad: false });
+    assert.deepEqual(pickedReposHint('/Users/me/old', [{ name: 'a' }, { name: 'b' }]), {
+      text: 'Found 2 repos in /Users/me/old. Tick the ones to add.',
+      bad: false,
+    });
+  });
+
+  it('says so when the picker was closed with no folder', () => {
+    assert.deepEqual(pickedReposHint(null), { text: 'No folder picked.', bad: false });
+  });
+
+  it('says so when the picked folder holds no repo the office does not have', () => {
+    assert.deepEqual(pickedReposHint('/Users/me/photos', []), { text: "No repos in /Users/me/photos that the office doesn't have yet.", bad: true });
+  });
+
+  it('says why when the picker or the look inside the folder failed', () => {
+    assert.deepEqual(pickedReposHint('/nope', new Error('/nope is not a folder on this Mac.')), { text: '/nope is not a folder on this Mac.', bad: true });
+    assert.deepEqual(pickedReposHint(null, new Error('The folder picker could not open.')), { text: 'The folder picker could not open.', bad: true });
   });
 });

@@ -380,8 +380,9 @@ export const api = {
     if (desktop?.chooseFolder) return { path: await desktop.chooseFolder(prompt) };
     return post<{ path: string | null }>('/api/folders/choose', { prompt });
   },
-  /** Folders in the home folder that hold git repos, for the guide to offer. */
-  codeFolders: () => call<{ folders: Array<{ path: string; label: string; repos: number }> }>('/api/onboarding/code-folders'),
+  /** Git repos on this Mac the office does not have yet, under the home folder or `folder`, for the guide to offer. */
+  foundRepos: (folder?: string) =>
+    call<{ repos: Array<{ name: string; path: string; label: string }> }>(`/api/repos/found${folder ? `?folder=${encodeURIComponent(folder)}` : ''}`),
   setTourDismissed: (dismissed: boolean) =>
     call<Onboarding>('/api/onboarding/tour', { method: 'PUT', body: JSON.stringify({ dismissed }) }),
   restartTour: () => post<Onboarding>('/api/onboarding/restart'),

@@ -7,7 +7,7 @@ import fastifyStatic from '@fastify/static';
 import { CLASSIC_STYLES, EDITORS, errorSignature, PERMISSION_LEVELS, QUESTS, RUNNER_CHOICES, TOOLKIT_USAGE_DAYS, USER_ROOM_PREFIX, VOICE_MAX_SECONDS, VOICE_MIN_SECONDS, VOICE_SAMPLE_RATE, XP, repoPersonaId, ticketId, skillMatrixKey, skillNameProblem, type AutoCompact, type ToolkitUsageInfo, type WorkerUsage, type AgentDiffCount, type TerminalState, type WorkerFile, type WorkerFiles, type McpServersInfo, type RepoAgentsInfo, type Editor, type Health, type HintId, type HireRequest, type TicketQuery, type TrackerSettingsUpdate, type PermissionAnswer, type PermissionLevel, type QuestionAnswer, type QuestionAnswers, type RunnerChoice, type RunnerHealth, type SecretNames, type SavedLogins, type OfficeLogins, type RunnerMode, type IdeaUpdate, type NewIdea, type RemoteSettings, type FactorySettings, type Settings, type SlackSettings, type Snapshot, type WorkerLook, type WorkerSetup, type QuestId, type RepoChoice, type TrackingSource, GLOBAL_REPO, type VoiceRewrite, type VoiceSettings, type VoiceTranscript, type LockedBugReport } from '../protocol.js';
 import { activeStateDir, expandPath, factoryOrgUrl, previewPorts, savePreviewPort, setActiveUsername, STATE_DIR, rememberRepo, resolveEditor, resolveRunnerChoice, resolveRunnerMode, reviewsBeforePr, saveConfigFields, saveConfigValue, COVERAGE_CADENCES, type Config, type CoverageCadence, type RepoAutomation } from '../config.js';
 import { cloneRepo, cloneRoot, findCloned, lookUpRepo } from '../git/clone.js';
-import { codeFolders, describeRepo, forgetRepoCache, listRepos } from '../git/repos.js';
+import { describeRepo, foundRepos, forgetRepoCache, listRepos } from '../git/repos.js';
 import type { GitHubAccounts } from '../git/github-accounts.js';
 import type { RepoGitHub } from '../git/repo-github.js';
 import { chooseFolder } from '../git/choose-folder.js';
@@ -449,8 +449,17 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     }
   });
 
-  /** Folders in the home folder holding git repos, for the guide to offer. */
-  app.get('/api/onboarding/code-folders', async () => ({ folders: codeFolders(cfg.repos.roots) }));
+  /** Git repos on this Mac the office does not have yet, under the home folder or a picked `folder`, for the guide to offer. */
+  app.get('/api/repos/found', async (req, reply) => {
+    const { folder } = (req.query ?? {}) as { folder?: unknown };
+    if (folder !== undefined && (typeof folder !== 'string' || !folder.trim())) return reply.code(400).send({ error: 'Say which folder to look in.' });
+    try {
+      const added = (await listRepos(cfg)).map((r) => r.path);
+      return { repos: foundRepos(added, folder) };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
 
   app.post<{ Params: { id: string } }>('/api/onboarding/skip/:id', async (req, reply) => {
     if (!QUESTS.some((quest) => quest.id === req.params.id)) return reply.code(400).send({ error: 'Unknown onboarding step.' });
