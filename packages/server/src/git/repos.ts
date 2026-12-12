@@ -54,34 +54,38 @@ export async function listRepos(cfg: Config, opts: { refresh?: boolean } = {}): 
 /** Folders in the home folder that macOS guards: even looking inside makes it ask permission. */
 const GUARDED = new Set(['Desktop', 'Documents', 'Downloads', 'Library', 'Applications', 'Movies', 'Music', 'Pictures', 'Public']);
 
+/** How far under a folder the first-day checklist looks: `~/git/github.com/org/repo` is in reach. */
+const FOUND_DEPTH = 2;
+
 /**
- * Folders right under the home folder that hold git repos, as the office
- * would find them (two levels deep), with how many each holds: what the
- * first-day guide offers to add. Folders already searched are left out.
+ * The git repos the first-day guide offers to tick, one by one: those a few
+ * levels under the home folder, or under `folder` when one was picked.
+ * Hidden and guarded folders are not looked in, and repos in `added` are left out.
  */
-export function codeFolders(searched: string[]): Array<{ path: string; label: string; repos: number }> {
+export function foundRepos(added: string[], folder?: string): Array<{ name: string; path: string; label: string }> {
   const home = homedir();
-  const already = new Set(searched.map((r) => expandPath(r)));
-  let names: string[];
+  const root = folder ? expandPath(folder.trim()) : home;
   try {
-    names = readdirSync(home);
+    if (!statSync(root).isDirectory()) throw new Error();
   } catch {
-    return [];
+    throw new Error(`${root} is not a folder on this Mac.`);
   }
-  const found: Array<{ path: string; label: string; repos: number }> = [];
-  for (const name of names) {
-    if (name.startsWith('.') || GUARDED.has(name)) continue;
-    const path = join(home, name);
-    if (already.has(path)) continue;
-    try {
-      if (!statSync(path).isDirectory()) continue;
-    } catch {
-      continue;
+  const paths: string[] = [];
+  if (isCheckout(root)) paths.push(root);
+  else if (root !== home) paths.push(...findRepos(root, FOUND_DEPTH));
+  else {
+    for (const name of readdirSync(home)) {
+      if (name.startsWith('.') || GUARDED.has(name)) continue;
+      const path = join(home, name);
+      if (isCheckout(path)) paths.push(path);
+      else paths.push(...findRepos(path, FOUND_DEPTH));
     }
-    const repos = isCheckout(path) ? 0 : findRepos(path, 1).length;
-    if (repos) found.push({ path, label: `~/${name}`, repos });
   }
-  return found.sort((a, b) => b.repos - a.repos).slice(0, 4);
+  const already = new Set(added.map(expandPath));
+  return paths
+    .filter((path) => !already.has(path))
+    .map((path) => ({ name: basename(path), path, label: path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
 }
 
 /** Drops the cache so a repo added from the hire panel shows up at once. */
