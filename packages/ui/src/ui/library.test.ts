@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SkillImportFound, SkillImportScan } from '@shared';
 import type { Store } from '../state/store.js';
-import { canImport, importLine, importNote, libraryShows, mountLibrary, newImportForm, openLibraryItem, openLibraryTab, scanImportInto } from './library.js';
+import { canImport, importLine, importNote, libraryShows, mountLibrary, newImportForm, openLibraryItem, openLibraryTab, scanImportInto, setImportUrl } from './library.js';
 
 describe('opening the Toolkit on a tab', () => {
   it('shows MCP servers, not the Agents tab it starts on', () => {
@@ -131,5 +131,34 @@ describe('importing skills from GitHub', () => {
     assert.equal(importNote({ added: ['docx', 'xlsx'], replaced: [] }, 'acme/skills'), 'Imported docx, xlsx from acme/skills.');
     assert.equal(importNote({ added: ['docx'], replaced: ['pdf'] }, 'acme/skills'), 'Imported docx from acme/skills. Replaced pdf with the copy from acme/skills.');
     assert.equal(importNote({ added: [], replaced: ['pdf'] }, 'acme/skills'), 'Replaced pdf with the copy from acme/skills.');
+  });
+
+  it('drops the list once the link is changed, so Import never takes skills from another link', async () => {
+    const form = newImportForm(null);
+    form.url = 'acme/repo-a';
+    await scanImportInto(form, async () => scanOf(found('create-pr')));
+    assert.equal(canImport(form), true);
+
+    assert.equal(setImportUrl(form, 'acme/repo-a '), false, 'spaces around it are the same link');
+    assert.equal(canImport(form), true);
+    assert.equal(setImportUrl(form, 'acme/repo-b'), true);
+    assert.equal(form.found, null);
+    assert.equal(form.scanned, null);
+    assert.deepEqual(form.chosen, []);
+    assert.equal(canImport(form), false);
+    assert.equal(setImportUrl(form, 'acme/repo-bc'), false, 'nothing left to drop');
+  });
+
+  it('drops a scan still out for a link since changed', async () => {
+    const form = newImportForm(null);
+    form.url = 'acme/repo-a';
+    const forA = later();
+    const scanning = scanImportInto(form, () => forA.promise);
+    assert.equal(setImportUrl(form, 'acme/repo-b'), true);
+    assert.equal(form.scanning, false);
+    forA.answer(scanOf(found('create-pr')));
+    await scanning;
+    assert.equal(form.found, null);
+    assert.equal(canImport(form), false);
   });
 });

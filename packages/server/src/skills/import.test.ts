@@ -19,7 +19,7 @@ const { openDb, Repositories } = await import('../db/index.js');
 const { buildServer } = await import('../http/server.js');
 const { SESSION_HEADER } = await import('../session.js');
 const { forgetRepoCache } = await import('../git/repos.js');
-const { findSkills, installSkills, parseSkillSource } = await import('./import.js');
+const { IMPORT_LIMITS, findSkills, installSkills, parseSkillSource } = await import('./import.js');
 const { createSkill } = await import('./library.js');
 const { linkForAllTools } = await import('./sync.js');
 
@@ -56,6 +56,10 @@ writeSkill(join(source, 'plugins', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'deep-skil
 writeSkill(join(source, 'node_modules', 'left-out'), 'left-out');
 symlinkSync(join(outside, 'sneaky'), join(source, 'skills', 'sneaky'));
 symlinkSync(outside, join(source, 'escape'));
+// A Git LFS file, with an .lfsconfig sending LFS somewhere of the repo's choosing.
+writeFileSync(join(source, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
+writeFileSync(join(source, '.lfsconfig'), '[lfs]\n\turl = http://127.0.0.1:9/internal\n');
+writeFileSync(join(source, 'skills', 'create-pr', 'model.bin'), 'version https://git-lfs.github.com/spec/v1\noid sha256:0000\nsize 1\n');
 mkdirSync(join(source, 'docs'), { recursive: true });
 writeFileSync(join(source, 'docs', 'README.md'), 'No skills here.\n');
 git(source, 'init', '-q', '-b', 'main');
@@ -71,12 +75,23 @@ git(source, 'checkout', '-q', 'main');
 // The GitHub link people paste, which git fetches from the local repo instead.
 // gh is left off PATH, so nothing asks GitHub.
 const LINK = 'https://github.com/agent-office-test/skills-fixture';
-process.env.GIT_CONFIG_COUNT = '1';
-process.env.GIT_CONFIG_KEY_0 = `url.file://${source}.insteadOf`;
-process.env.GIT_CONFIG_VALUE_0 = `${LINK}.git`;
+// Git LFS is a stand-in that notes whether it was told to fetch nothing, as
+// the real one would then fetch nothing, and passes the file through.
+const lfsLog = join(home, 'lfs.log');
+const gitConfig: Array<[string, string]> = [
+  [`url.file://${source}.insteadOf`, `${LINK}.git`],
+  ['filter.lfs.smudge', 'git-lfs smudge -- %f'],
+  ['filter.lfs.required', 'true'],
+];
+process.env.GIT_CONFIG_COUNT = String(gitConfig.length);
+gitConfig.forEach(([key, value], i) => {
+  process.env[`GIT_CONFIG_KEY_${i}`] = key;
+  process.env[`GIT_CONFIG_VALUE_${i}`] = value;
+});
 const bin = join(home, 'bin');
 mkdirSync(bin);
 symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(bin, 'git'));
+writeFileSync(join(bin, 'git-lfs'), `#!/bin/sh\necho "skip=$GIT_LFS_SKIP_SMUDGE" >> '${lfsLog}'\nexec /bin/cat\n`, { mode: 0o755 });
 process.env.PATH = bin;
 
 // Repos the office knows to import into: two with the same folder name, and one of its own.
@@ -238,7 +253,48 @@ describe('copying skills into the library', () => {
   });
 });
 
+describe('limits on what an import reads', () => {
+  const ref = parseSkillSource(LINK)!.ref;
+  const withLimit = (limit: Partial<typeof IMPORT_LIMITS>, check: () => void) => {
+    const before = { ...IMPORT_LIMITS };
+    Object.assign(IMPORT_LIMITS, limit);
+    try {
+      check();
+    } finally {
+      Object.assign(IMPORT_LIMITS, before);
+    }
+  };
+
+  it('stops looking through a repo with too many files', () => {
+    withLimit({ searched: 5 }, () => assert.throws(() => findSkills(source, '', ref), /too many files to look through/));
+  });
+
+  it('turns away a SKILL.md too big to be a skill', () => {
+    withLimit({ skillMdBytes: 10 }, () => {
+      assert.match(findSkills(source, 'skills/create-pr', ref)[0]?.problem ?? '', /too big to be a skill/);
+    });
+  });
+
+  it('copies nothing past the files or bytes one import may hold', () => {
+    for (const limit of [{ files: 1 }, { bytes: 10 }]) {
+      withLimit(limit, () => assert.throws(() => installSkills(source, '', ref, ['create-pr'], undefined, []), /too much to import at once/));
+    }
+    assert.ok(!existsSync(join(home, '.agent-office', 'skills', 'global', 'create-pr')));
+  });
+});
+
 describe('importing skills over HTTP', () => {
+  it('fetches no Git LFS files, wherever the repo sends LFS', async () => {
+    rmSync(lfsLog, { force: true });
+    const { server, post } = await office();
+    const scan = await post('/api/skills/import/scan', { url: `${LINK}/tree/main/skills/create-pr`, scope: 'global' });
+    assert.equal(scan.statusCode, 200, scan.body);
+    const calls = readFileSync(lfsLog, 'utf8').trim().split('\n');
+    assert.ok(calls.length >= 1, 'the LFS filter ran');
+    assert.deepEqual([...new Set(calls)], ['skip=1']);
+    await server.close();
+  });
+
   it('lists the skills at a link, then copies the picked ones into General skills and links them', async () => {
     const { server, post } = await office();
     const scan = await post('/api/skills/import/scan', { url: LINK, scope: 'global' });

@@ -1969,6 +1969,24 @@ export async function scanImportInto(form: ImportForm, scan: (url: string, repoP
   form.scanning = false;
 }
 
+/**
+ * Takes what is typed in the Link box. Once it differs from the link the list
+ * came from, the list goes, and so does a scan still out, so Import never
+ * takes skills from a link other than the one showing. Answers whether the
+ * list went.
+ */
+export function setImportUrl(form: ImportForm, url: string): boolean {
+  form.url = url;
+  if (!form.found && !form.scanning) return false;
+  if (form.scanned?.url === url.trim() && !form.scanning) return false;
+  form.scans++;
+  form.found = null;
+  form.scanned = null;
+  form.chosen = [];
+  form.scanning = false;
+  return true;
+}
+
 /** Whether the last scan found anything that can be imported, so the Import button shows. */
 export function canImport(form: ImportForm): boolean {
   return !!form.found?.skills.some((s) => !s.problem);
@@ -2019,7 +2037,9 @@ function importForm(form: ImportForm): HTMLElement {
   url.placeholder = 'https://github.com/owner/repo';
   url.spellcheck = false;
   url.autocomplete = 'off';
-  url.addEventListener('input', () => { form.url = url.value; });
+  url.addEventListener('input', () => {
+    if (setImportUrl(form, url.value)) rerender();
+  });
   url.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
     e.preventDefault();
@@ -2064,14 +2084,19 @@ function importForm(form: ImportForm): HTMLElement {
     e.preventDefault();
     const save = box.querySelector<HTMLButtonElement>('button[type=submit]');
     const { found, scanned } = form;
-    if (!save || !found || !scanned || !form.chosen.length || form.scanning) return;
+    if (!save || !found || !scanned || scanned.url !== form.url.trim() || !form.chosen.length || form.scanning) return;
     void submitForm(form, save, async () => {
       const result = await api.skillsImport(scanned.url, form.chosen, scanned.repoPath);
       state.selectedRepo = scanned.repoPath ? placeName(scanned.repoPath) : null;
       state.note = importNote(result, found.source);
     });
   });
-  if (!form.found && !form.scanning) queueMicrotask(() => url.focus());
+  if (!form.found && !form.scanning) {
+    queueMicrotask(() => {
+      url.focus();
+      url.setSelectionRange(url.value.length, url.value.length);
+    });
+  }
   return box;
 }
 

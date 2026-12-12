@@ -112,7 +112,9 @@ async function cloneLink(source: SkillSource, target: string): Promise<string> {
 
 /** Downloads the latest files only, as Add repo clones: the GitHub CLI's sign-in when it can, never a password prompt. */
 async function cloneShallow(ref: RepoRef, branch: string | null, target: string): Promise<void> {
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+  // The repo is not trusted: its .lfsconfig could send Git LFS to any address,
+  // one on this Mac's own network too. Skills need no LFS files, so none are fetched.
+  const env = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LFS_SKIP_SMUDGE: '1' };
   const onBranch = branch ? ['--branch', branch] : [];
   const timeoutMs = 5 * 60_000;
   const noBranch = (message: string) => !!branch && /remote branch .* not found/i.test(message);
@@ -139,6 +141,13 @@ async function cloneShallow(ref: RepoRef, branch: string | null, target: string)
 /** Folders not searched for skills. */
 const SKIPPED = new Set(['.git', 'node_modules']);
 
+/**
+ * What an import reads, so a huge repo can't fill the disk or hold up the
+ * office: the files and folders a search looks through, a SKILL.md's size,
+ * and the files and bytes one import copies.
+ */
+export const IMPORT_LIMITS = { searched: 50_000, skillMdBytes: 1024 * 1024, files: 2_000, bytes: 50 * 1024 * 1024 };
+
 const isFile = (path: string): boolean => {
   try {
     return lstatSync(path).isFile();
@@ -147,15 +156,19 @@ const isFile = (path: string): boolean => {
   }
 };
 
-/** The folders holding a SKILL.md, from `start` down, never through a link or inside a skill. */
-function skillFolders(start: string): string[] {
+/** The folders holding a SKILL.md, from `start` down, never through a link or inside a skill; `tooMany` when there is too much to look through. */
+function skillFolders(start: string, tooMany: () => Error): string[] {
   const found: string[] = [];
+  let searched = 0;
   const walk = (dir: string): void => {
     if (isFile(join(dir, 'SKILL.md'))) {
       found.push(dir);
       return;
     }
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const entries = readdirSync(dir, { withFileTypes: true });
+    searched += entries.length;
+    if (searched > IMPORT_LIMITS.searched) throw tooMany();
+    for (const entry of entries) {
       if (entry.isDirectory() && !SKIPPED.has(entry.name)) walk(join(dir, entry.name));
     }
   };
@@ -193,8 +206,13 @@ export function findSkills(root: string, folder: string, ref: RepoRef, repo?: Re
   }
   if ((start !== realRoot && !start.startsWith(realRoot + sep)) || !statSync(start).isDirectory()) throw missing();
 
-  const folders = skillFolders(start).map((dir) => ({ dir, id: dir === realRoot ? ref.name : basename(dir) }));
+  const tooMany = () => new Error(`${ref.github ?? ref.url} has too many files to look through. Link to the folder that holds its skills instead.`);
+  const folders = skillFolders(start, tooMany).map((dir) => ({ dir, id: dir === realRoot ? ref.name : basename(dir) }));
   return folders.map(({ dir, id }) => {
+    const path = relative(realRoot, dir) || '.';
+    if (statSync(join(dir, 'SKILL.md')).size > IMPORT_LIMITS.skillMdBytes) {
+      return { id, description: '', path, exists: !!librarySkill(id, repo), problem: 'Its SKILL.md is too big to be a skill.' };
+    }
     const content = readFileSync(join(dir, 'SKILL.md'), 'utf8');
     const exists = !!librarySkill(id, repo);
     const nameProblem = skillNameProblem(id);
@@ -204,8 +222,21 @@ export function findSkills(root: string, folder: string, ref: RepoRef, repo?: Re
         ? `Another skill at this link is also called ${id}, so neither can be told apart.`
         : (frontmatterProblem(content) ?? (exists ? null : skillNameTaken(id, repo)));
     const { description } = parseFrontmatter(content).frontmatter as { description: unknown };
-    return { id, description: typeof description === 'string' ? description : '', path: relative(realRoot, dir) || '.', exists, problem };
+    return { id, description: typeof description === 'string' ? description : '', path, exists, problem };
   });
+}
+
+/** Adds up the files and bytes `copyFolder` would copy into `size`, stopping once past the limits. */
+function measure(dir: string, size: { files: number; bytes: number }): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (size.files > IMPORT_LIMITS.files || size.bytes > IMPORT_LIMITS.bytes) return;
+    if (entry.name === '.git') continue;
+    if (entry.isDirectory()) measure(join(dir, entry.name), size);
+    else if (entry.isFile()) {
+      size.files++;
+      size.bytes += lstatSync(join(dir, entry.name)).size;
+    }
+  }
 }
 
 /** Copies a skill folder, leaving out links, which could point anywhere on this Mac, and any `.git`. */
@@ -232,6 +263,13 @@ export function installSkills(root: string, folder: string, ref: RepoRef, ids: s
     if (skill.problem) throw new Error(`${id}: ${skill.problem}`);
     return skill;
   });
+
+  const size = { files: 0, bytes: 0 };
+  for (const skill of chosen) measure(join(realpathSync(root), skill.path), size);
+  if (size.files > IMPORT_LIMITS.files || size.bytes > IMPORT_LIMITS.bytes) {
+    const mb = Math.round(IMPORT_LIMITS.bytes / 1024 / 1024);
+    throw new Error(`Those skills hold more than ${IMPORT_LIMITS.files.toLocaleString('en')} files or ${mb} MB, too much to import at once. Pick fewer.`);
+  }
 
   ensureSkillsDir();
   const into = repo ? join(getRepoSkillsDir(), repo.name) : getGlobalSkillsDir();
