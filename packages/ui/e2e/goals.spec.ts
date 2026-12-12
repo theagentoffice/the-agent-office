@@ -145,6 +145,12 @@ test.describe('Missions (goals)', () => {
     // Until it is approved, the Missions tab offers no Retry or Skip: nothing of the plan moves on.
     await page.locator('#workersPanel .side-tabs').getByRole('tab', { name: 'Missions' }).click();
     const goals = page.locator('#goalsPanel');
+    // New mission opens Pam's chat with the request started in her box, not sent.
+    await goals.getByRole('button', { name: 'New mission' }).click();
+    await expect(page.locator('#aName')).toHaveText('Pam');
+    await expect(page.locator('#chatInput')).toHaveValue('Plan a mission: ');
+    await expect(page.locator('#chatInput')).toBeFocused();
+    await page.locator('#chatInput').fill('');
     await goals.locator('.goal-row', { hasText: 'Dark mode' }).click();
     await expect(goals.locator('.goal-task')).toHaveCount(3);
     await expect(goals.getByRole('button', { name: /^(Retry|Skip) task/ })).toHaveCount(0);

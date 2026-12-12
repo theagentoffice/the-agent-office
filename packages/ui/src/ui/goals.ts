@@ -206,16 +206,18 @@ export function mountGoalsPanel(store: Store): void {
   };
 
   const drawList = (goals: Goal[]): void => {
+    const start = el('button', 'btn small primary goals-new', 'New mission');
+    start.type = 'button';
+    start.dataset.focus = 'goals-new';
+    start.addEventListener('click', () => askPamForMission(store));
     if (!goals.length) {
       const empty = el('div', 'empty goals-empty');
       empty.appendChild(el('p', null, 'No missions yet. Tell Pam about work bigger than one task, and she plans it as a few tasks for you to approve once. Then the office runs it.'));
-      const ask = el('button', 'btn small primary', 'Ask Pam for a mission');
-      ask.type = 'button';
-      ask.addEventListener('click', () => store.selectAgent(BUILT_IN_PAM_ID));
-      empty.appendChild(ask);
+      empty.appendChild(start);
       list.appendChild(empty);
       return;
     }
+    list.appendChild(start);
     const ul = el('ul', 'goal-list');
     for (const goal of goals) {
       const li = el('li');
@@ -272,6 +274,19 @@ export function mountGoalsPanel(store: Store): void {
 
   store.subscribe(draw);
   draw(store.state);
+}
+
+/** What New mission types in Pam's chat box, not sent, for the user to finish: it names a mission, so her mission planning is on once it is. */
+export const NEW_MISSION_TEXT = 'Plan a mission: ';
+
+/** Opens Pam's chat with NEW_MISSION_TEXT typed in its box, ready for the user to say what the mission is. */
+function askPamForMission(store: Store): void {
+  store.selectAgent(BUILT_IN_PAM_ID);
+  const input = $<HTMLTextAreaElement>('chatInput');
+  input.value = NEW_MISSION_TEXT;
+  input.focus();
+  input.setSelectionRange(NEW_MISSION_TEXT.length, NEW_MISSION_TEXT.length);
+  input.dispatchEvent(new Event('input'));
 }
 
 /** Opens the Goals tab on a goal; set once the tab is mounted. */

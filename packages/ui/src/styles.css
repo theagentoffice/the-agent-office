@@ -4859,13 +4859,13 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { d
 .goal-list, .goal-tasks, .plan-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .goal-row { font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%; }
 .goal-row:hover { border-color: var(--muted); }
-.goal-row:focus-visible, .goals-back:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.goal-row:focus-visible, .goals-back:focus-visible, .goals-new:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .goal-row .row, .goal-task .row, .goal-head .row, .plan-card > .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .goal-row .m { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .goal-needs { padding: 0 6px; border-radius: 4px; font-weight: 700; color: var(--ink); background: var(--amber); }
 .goal-bar { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .goal-bar i { display: block; height: 100%; background: var(--green); }
-.goals-back { margin-bottom: 10px; }
+.goals-back, .goals-new { margin-bottom: 10px; }
 .goal-head { display: grid; gap: 6px; margin-bottom: 12px; }
 .goal-head h3 { margin: 0; font: 600 18px var(--display); overflow-wrap: anywhere; }
 .goal-head .m, .goal-task .m, .plan-tasks .m { color: var(--muted); font-size: 13px; }

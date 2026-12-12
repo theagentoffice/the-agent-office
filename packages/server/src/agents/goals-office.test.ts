@@ -141,6 +141,8 @@ describe('Pam as office manager (issue #72)', () => {
       'Break the work down for search',
       'Work through the billing epic',
       'Make the change across repos',
+      // What the Missions tab's New mission button types in her chat box.
+      'Plan a mission: dark mode',
     ]) assert.match(ask, ASKS_FOR_GOAL, ask);
     for (const ask of ['Hire someone to fix the login', 'Go ahead', 'Which tasks are open?', 'Add end-to-end tests for login', 'Plan the fix for the footer']) assert.doesNotMatch(ask, ASKS_FOR_GOAL, ask);
   });
