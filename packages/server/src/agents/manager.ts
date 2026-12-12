@@ -60,6 +60,7 @@ import {
   displayKey,
   errorSignature,
   GOAL_STEPS,
+  lastInRepo,
   knownNames,
   HELPER_MODES,
   helperMessageCap,
@@ -591,6 +592,8 @@ interface HireOptions {
   autoStart?: boolean;
   /** A task of this goal (issue #72), whose approved plan authorised the work. */
   goalId?: number;
+  /** A local branch its worktree starts from instead of the base, as a goal's next task in a repo builds on the one before. */
+  startFrom?: string;
   /**
    * Asked as the hire goes, last just before its worker is briefed: false
    * withdraws it, so nobody is started, as for a goal paused, cancelled or
@@ -766,14 +769,14 @@ function planProperties(maxTasks: number): Record<string, object> {
     title: { type: 'string', description: 'What the mission achieves, in a few words, such as "Dark mode"' },
     tasks: {
       type: 'array',
-      description: `The tasks, in order, at most ${maxTasks}. Each is one worker's work in one repo, ending in one PR.`,
+      description: `The tasks, in order, at most ${maxTasks}. Each is one worker's part in one repo. Tasks in the same repo run in this order, each building on the branch of the one before, and only the last in each repo opens a PR, which carries all their work there.`,
       items: {
         type: 'object',
         properties: {
           title: { type: 'string', description: 'The task in a few words' },
           repo: { type: 'string', description: 'A repo from list_repos, by name or path' },
           brief: { type: 'string', description: 'What its worker should do, as you would brief a worker hired for it' },
-          after: { type: 'array', items: { type: 'number' }, description: 'The numbers (from 1) of the tasks whose PRs must merge before this one starts' },
+          after: { type: 'array', items: { type: 'number' }, description: 'The numbers (from 1) of tasks in other repos that must be finished before this one starts. Those before it in its own repo always are.' },
           size: { type: 'string', enum: ['S', 'M', 'L'], description: 'A rough size, shown on the plan card: S for an hour or so of work, M for an afternoon, L for a day or more' },
         },
         required: ['title', 'repo', 'brief', 'size'],
@@ -788,7 +791,7 @@ function planProperties(maxTasks: number): Record<string, object> {
  * spends no tokens on them.
  */
 export function pamGoalsBrief(maxTasks: number): string {
-  return `As office manager, you run missions. Call them missions with the user, as the office does; your tools call them goals. When the user wants something bigger than one worker's task, plan it as a mission with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's PR in one repo from list_repos, with after naming the tasks whose PRs must merge first and a rough size (S, M or L). Keep the tasks few, and independent where you can. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks it waits on have merged, and merges each PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where missions stand with goal_status. The office notes blockers, failures and finished missions in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
+  return `As office manager, you run missions. Call them missions with the user, as the office does; your tools call them goals. When the user wants something bigger than one worker's task, plan it as a mission with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's part in one repo from list_repos, with a rough size (S, M or L). Tasks in the same repo run one after another in plan order, each building on the branch of the one before, with no PR of their own; the last one in each repo opens the mission's one PR there. Use after for tasks in other repos that must be finished first. Keep the tasks few. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks before it are finished, and merges each repo's PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where missions stand with goal_status. The office notes blockers, failures and finished missions in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
 }
 
 /** The meta key set once the user has asked Pam about goals, so her goal tools stay hers. */
@@ -1075,8 +1078,12 @@ export class AgentManager {
     this.toolkit = new ToolkitUsage(repos, bus, () => cfg.personas);
     this.goals = new GoalRunner(repos, bus, {
       hire: async (goal, task, queued) => {
+        // It builds on the branch of the task before it in its repo. Its own work is the diff from there, but the
+        // last task's PR is against the base, as it carries all of the goal's work in the repo.
+        const from = this.goals.branchBefore(goal, task);
+        const base = from && !lastInRepo(goal, task) ? { baseBranch: from } : {};
         try {
-          return await this.hire({ task: taskBrief(goal, task), repo: task.repo }, { fromPam: true, goalId: goal.id, ...queued });
+          return await this.hire({ task: taskBrief(goal, task), repo: task.repo, ...base }, { fromPam: true, goalId: goal.id, ...(from ? { startFrom: from } : {}), ...queued });
         } catch (err) {
           if (err instanceof HireError && (err.reason === 'queued' || err.reason === 'withdrawn')) return err.reason;
           throw err;
@@ -2208,7 +2215,7 @@ export class AgentManager {
     let checkout: WorktreePlan | null = null;
     if (opts.worktree && plan) {
       try {
-        await createWorktree(plan);
+        await createWorktree(plan, opts.startFrom);
       } catch (err) {
         throw new HireError((err as Error).message);
       }
@@ -2983,6 +2990,8 @@ export class AgentManager {
       });
       return;
     }
+    // A goal task with no PR of its own is done once its review passes: the next task in its repo builds on it (issue #72).
+    if (this.finishGoalTask(worker)) return;
     if (record.autoStart) {
       this.onJob?.({ kind: 'finished', agentId: record.id, approved: true });
       return;
@@ -4276,7 +4285,7 @@ export class AgentManager {
         const { maxTasks } = this.cfg.goals;
         tools.push({
           name: 'propose_plan',
-          description: `Propose a mission: work bigger than one task, as at most ${maxTasks} tasks, each one worker's PR in one repo, some waiting on others' PRs to merge first. The office shows the user the plan as a card with Approve and start, Edit and Discard, and warns about any repo whose PRs can never merge themselves. Nothing starts until they approve. A loop of tasks waiting on each other, too many tasks or an unknown repo is refused.`,
+          description: `Propose a mission: work bigger than one task, as at most ${maxTasks} tasks, each one worker's part in one repo. Tasks in one repo run one after another, each building on the branch of the one before, with no PR of their own; the last one in each repo opens the mission's one PR there. The office shows the user the plan as a card with Approve and start, Edit and Discard, and warns about any repo whose PR can never merge itself. Nothing starts until they approve. A loop of tasks waiting on each other, too many tasks or an unknown repo is refused.`,
           inputSchema: { type: 'object' as const, properties: planProperties(maxTasks), required: ['title', 'tasks'] },
         });
         tools.push({
@@ -4291,7 +4300,7 @@ export class AgentManager {
         });
         tools.push({
           name: 'start_ready_tasks',
-          description: "Hire for every task of a running mission whose tasks it waits on have merged, through the normal hire path, its desk limit and queue. The office does this itself when a PR merges; use it after the user unblocks something.",
+          description: "Hire for every task of a running mission whose tasks it waits on are finished, through the normal hire path, its desk limit and queue. The office does this itself as each task finishes; use it after the user unblocks something.",
           inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID }, required: ['goal_id'] },
         });
         tools.push({
@@ -6079,6 +6088,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       });
       return;
     }
+    // With no review to wait for, a goal task with no PR of its own is done once its worker says so (issue #72).
+    if (!prUrl && l.record.goalId != null && l.record.branch && !l.record.prUrl && !l.cancelling && !reviewsBeforePr(this.cfg, l.record.repoPath) && saysReadyForReview(text) && this.finishGoalTask(l)) return;
     if (prUrl && !asking) {
       // Don't go to 'review' if we're waiting for/in a review
       if (this.prMerged(l)) this.setStatus(l, 'pr_merged', 'PR merged');
@@ -7556,7 +7567,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
           this.bus.toast(text, 'info', agentId);
         }
       } else {
-        const { fetched } = await createWorktree(plan);
+        // A goal's task builds on the branch of the one before it in its repo (issue #72).
+        const { fetched } = await createWorktree(plan, l.record.goalId != null ? this.goals.startBranch(l.record) : null);
         if (!fetched) {
           this.bus.toast(
             `Could not reach origin for ${plan.repoName}, so ${displayKey(l.record.ticketKey)} branched off your local ${plan.baseBranch}.`,
@@ -9882,18 +9894,18 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       const name = basename(path);
       const base = known.find((r) => samePath(r.path, path))?.baseBranch || 'main';
       if (repoAutomation(this.cfg, path).stopped) {
-        warnings.push(`${name}: automation is stopped for this repo, so its PRs need a person to merge them.`);
+        warnings.push(`${name}: automation is stopped for this repo, so its PR needs a person to merge it.`);
         continue;
       }
       const github = await githubRepoOf(path);
       if (!github) {
-        warnings.push(`${name} isn't on GitHub, so its PRs need a person to merge them.`);
+        warnings.push(`${name} isn't on GitHub, so its PR needs a person to merge it.`);
         continue;
       }
       const policy = await run('git', ['cat-file', '-e', `origin/${base}:${POLICY_FILE}`], { cwd: path, timeoutMs: 30_000 })
         .catch(() => run('git', ['cat-file', '-e', `${base}:${POLICY_FILE}`], { cwd: path, timeoutMs: 30_000 }))
         .then(() => true, () => false);
-      if (!policy) warnings.push(`${name} has no ${POLICY_FILE} on ${base}, so every PR needs a person to merge it.`);
+      if (!policy) warnings.push(`${name} has no ${POLICY_FILE} on ${base}, so its PR needs a person to merge it.`);
       const api = this.github?.api;
       if (!api) continue;
       const ask = <T>(p: string): Promise<T | null> => api.fetch<T>(p).catch(() => null);
@@ -9906,7 +9918,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         ask<Array<{ type?: string; parameters?: { required_approving_review_count?: number } }>>(`/repos/${github}/rules/branches/${at}`),
       ]);
       if (workflows && runs && statuses && !workflows.total_count && !runs.total_count && !statuses.total_count) {
-        warnings.push(`${name} has no CI checks, so its PRs need a person to merge them.`);
+        warnings.push(`${name} has no CI checks, so its PR needs a person to merge it.`);
       }
       const reviews = [
         protection?.required_pull_request_reviews?.required_approving_review_count ?? 0,
@@ -9977,6 +9989,18 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     const goal = await this.goals.taskAction(id, n, action as GoalTaskAction);
     this.addPamNote(`[Office note: the user chose ${String(action)} on task #${String(n)} of mission ${goal.id}, "${goal.title}".]`);
     return goal;
+  }
+
+  /**
+   * A goal worker finished a task with no PR of its own (issue #72): the task
+   * is done, and the worker is marked done, its branch kept for the next task
+   * in its repo. False for any other worker.
+   */
+  private finishGoalTask(l: LiveAgent): boolean {
+    if (!this.goals.taskDone(l.record)) return false;
+    this.say(l.record.id, 'tool', 'Its part of the mission is done: the next task in this repo builds on its branch.');
+    void this.markDone(l.record.id).catch((err: Error) => console.warn(`[goals] Could not mark ${l.record.name} done: ${err.message}`));
+    return true;
   }
 
   /** Hires for what is ready in every running goal, once the account is open. */

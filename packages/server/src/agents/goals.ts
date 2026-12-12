@@ -1,13 +1,17 @@
 import { basename } from 'node:path';
 import type { EventBus } from '../bus.js';
 import type { Repositories } from '../db/index.js';
+import { READY_FOR_REVIEW } from '../sources/work-source.js';
 import {
   GOAL_STATE_LABELS,
   GOAL_TASK_SIZES,
   GOAL_TASK_STATE_LABELS,
   goalClosed,
   goalProgress,
+  lastInRepo,
   taskFinished,
+  taskSkippable,
+  tasksBefore,
   taskWaitsOn,
   type Agent,
   type Goal,
@@ -147,9 +151,12 @@ const NOTES_KEY = 'goal_notes';
 /**
  * Runs the goals Pam plans (issue #72). The plan and every task's state live
  * in the database, set here from what each worker does, never by Pam, so a
- * goal carries on through a compacted chat or a restart. When a task's PR
- * merges, the tasks waiting on it start at once. Pam's chat hears only of
- * blockers, failures and a finished goal, gathered into one message.
+ * goal carries on through a compacted chat or a restart. Tasks in one repo run
+ * one after another, each branching off the branch of the one before, with no
+ * PR of their own; the last one in each repo opens the one PR there, carrying
+ * all of it. When a task is done, or that PR merges, what waits on it starts at
+ * once. Pam's chat hears only of blockers, failures and a finished goal,
+ * gathered into one message.
  */
 export class GoalRunner {
   /** Tasks being hired for right now, `goal:n`, so two events at once hire one worker. */
@@ -205,6 +212,11 @@ export class GoalRunner {
       const now = next[old.n - 1];
       if (!now || !sameTask(now, old)) throw new GoalError(`Task #${old.n} has started, so it stays as it is: keep it at #${old.n} with the same title, repo, brief and after.`);
       next[old.n - 1] = old;
+    }
+    // A repo's tasks run in order, each on the one before, so nothing new can come before one that has started.
+    for (const started of next.filter((t) => t.state !== 'waiting')) {
+      const early = tasksBefore({ tasks: next }, started).find((t) => t.state === 'waiting');
+      if (early) throw new GoalError(`Task #${early.n} would run before #${started.n} in ${basename(started.repo)}, which has started. Number it after #${started.n}, or have it wait on #${started.n}.`);
     }
     const changed = this.save({ ...goal, title: plan.title, warnings, tasks: next, state: 'proposed' });
     this.office.unqueue(goal.id);
@@ -274,6 +286,7 @@ export class GoalRunner {
     if (goal.state === 'proposed') throw new GoalError(`Mission ${goal.id} is waiting for approval. Approve and start it first.`);
     if (action === 'skip') {
       if (taskFinished(task)) throw new GoalError(`Task #${task.n} is already ${GOAL_TASK_STATE_LABELS[task.state].toLowerCase()}.`);
+      if (!taskSkippable(goal, task)) throw new GoalError(`Task #${task.n} is the last in ${basename(task.repo)}: its PR carries the work of the tasks before it there. Retry it, or cancel the mission.`);
       const skipped = this.setTask(goal.id, task.n, { state: 'skipped', reason: null });
       await this.afterFinished(skipped);
       return this.store.getGoal(goal.id)!;
@@ -432,10 +445,49 @@ export class GoalRunner {
     return goal && task ? { goal, task } : null;
   }
 
-  /** Whether a worker's PR merges itself: it is on a task of a goal that runs, and the user hasn't skipped that task. */
+  /**
+   * Whether a worker's PR merges itself: it is on the last task in its repo of
+   * a goal that runs, whose PR carries the goal's work there, and the user
+   * hasn't skipped that task. Any other task has no PR to merge.
+   */
   autoMerges(agent: Pick<Agent, 'id' | 'goalId'>): boolean {
     const found = this.taskOf(agent);
-    return found?.goal.state === 'running' && found.task.state !== 'skipped';
+    return found?.goal.state === 'running' && found.task.state !== 'skipped' && lastInRepo(found.goal, found.task);
+  }
+
+  /** Whether a worker's task ends with no PR of its own: it is on a goal, and not the last task in its repo. */
+  endsWithoutPr(agent: Pick<Agent, 'id' | 'goalId'>): boolean {
+    const found = this.taskOf(agent);
+    return !!found && !lastInRepo(found.goal, found.task);
+  }
+
+  /**
+   * A worker whose task has no PR of its own finished it: its work is on its
+   * branch, for the next task in its repo to build on, and what waits on it
+   * starts. False when its task is not one of those, or already finished.
+   */
+  taskDone(agent: Pick<Agent, 'id' | 'goalId'>): boolean {
+    const found = this.taskOf(agent);
+    if (!found || taskFinished(found.task) || lastInRepo(found.goal, found.task)) return false;
+    const saved = this.setTask(found.goal.id, found.task.n, { state: 'done', reason: null });
+    void this.afterFinished(saved);
+    return true;
+  }
+
+  /** The branch a goal worker's task starts from, as branchBefore, or null. */
+  startBranch(agent: Pick<Agent, 'id' | 'goalId'>): string | null {
+    const found = this.taskOf(agent);
+    return found ? this.branchBefore(found.goal, found.task) : null;
+  }
+
+  /**
+   * The branch a task's work starts from: that of the nearest task before it
+   * in its repo that is done, whose branch holds the work of those before it
+   * too. Null when none is, so it starts from the repo's base branch.
+   */
+  branchBefore(goal: Goal, task: Pick<GoalTask, 'n' | 'repo'>): string | null {
+    const done = tasksBefore(goal, task).filter((t) => (t.state === 'done' || t.state === 'merged') && t.agentId).at(-1);
+    return done ? this.store.getAgent(done.agentId!)?.branch ?? null : null;
   }
 
   /**
@@ -480,12 +532,12 @@ export class GoalRunner {
     const found = this.taskOf(agent);
     if (!found || taskFinished(found.task)) return;
     const { goal, task } = found;
-    const reason = `${agent.name} left before the PR merged. If it did merge, Skip this task; or Retry to hire someone new.`;
+    const reason = leftReason(agent.name, goal, task);
     const saved = this.setTask(goal.id, task.n, { state: 'failed', reason });
     if (!goalClosed(saved)) this.note(saved, `#${task.n} ${task.title}: ${reason}`);
   }
 
-  /** A task merged or was skipped: what waits on it starts, and a goal with nothing left is done. */
+  /** A task is done, merged or was skipped: what waits on it starts, and a goal with nothing left is done. */
   private async afterFinished(goal: Goal): Promise<void> {
     if (goal.tasks.every(taskFinished) && !goalClosed(goal)) {
       const done = this.save({ ...goal, state: 'done' });
@@ -518,7 +570,7 @@ export class GoalRunner {
         if (!worker) {
           changed = true;
           const name = this.store.getAgent(task.agentId)?.name ?? 'Its worker';
-          return { ...task, state: 'failed', reason: `${name} left before the PR merged. If it did merge, Skip this task; or Retry to hire someone new.` };
+          return { ...task, state: 'failed', reason: leftReason(name, goal, task) };
         }
         if (worker.status === 'pr_merged') {
           changed = true;
@@ -623,6 +675,7 @@ export function describeGoal(goal: Goal, briefs: boolean): string {
   for (const w of goal.warnings) lines.push(`Warning: ${w}`);
   for (const t of goal.tasks) {
     const parts = [`${t.n}. ${t.title} [${basename(t.repo)}${t.size ? `, ${t.size}` : ''}]: ${GOAL_TASK_STATE_LABELS[t.state]}`];
+    if (lastInRepo(goal, t)) parts.push(`Opens the PR in ${basename(t.repo)}.`);
     if (t.reason) parts.push(t.reason);
     const waits = t.state === 'waiting' ? taskWaitsOn(goal, t) : null;
     if (waits) parts.push(`${waits}.`);
@@ -634,13 +687,33 @@ export function describeGoal(goal: Goal, briefs: boolean): string {
   return lines.join('\n');
 }
 
-/** What a worker on a goal task is told: its task first, then the goal around it, and how its part ends. */
+/** Why a task failed when its worker left before it finished: before its part was done, or, for the last task in its repo, before its PR merged. */
+function leftReason(name: string, goal: Goal, task: GoalTask): string {
+  return lastInRepo(goal, task)
+    ? `${name} left before the PR merged. If it did merge, Skip this task; or Retry to hire someone new.`
+    : `${name} left before finishing this task. Retry to hire someone new.`;
+}
+
+/**
+ * What a worker on a goal task is told: its task first, then the goal around
+ * it, and how its part ends: with no PR, its work committed for the next task
+ * in its repo to build on, or, the last task in its repo, with the one PR that
+ * carries the goal's work there.
+ */
 export function taskBrief(goal: Goal, task: GoalTask): string {
   const others = goal.tasks.map((t) => {
     if (t.n === task.n) return `${t.n}. ${t.title} (${basename(t.repo)}): this one`;
     const waits = t.state === 'waiting' ? taskWaitsOn(goal, t) : null;
     return `${t.n}. ${t.title} (${basename(t.repo)}): ${waits ?? GOAL_TASK_STATE_LABELS[t.state].toLowerCase()}`;
   });
+  const repo = basename(task.repo);
+  const before = tasksBefore(goal, task).filter((t) => t.state !== 'skipped');
+  const builds = before.length
+    ? `Your branch starts from the work of ${andList(before.map((t) => `#${t.n}`))} in ${repo}: build on it, and leave it in place.`
+    : `You are the first task in ${repo}, so your branch starts from its base branch.`;
+  const ending = lastInRepo(goal, task)
+    ? `You are the last task in ${repo}, so your branch holds the whole mission's work there. When your part is done, open one PR for the mission against the base branch, titled after the mission, saying what each task in ${repo} did. Once it merges, the tasks that wait on it start.`
+    : `Your task has no PR of its own: commit your work on your branch, and do not push it or open a PR. When your part is done and committed, print \`${READY_FOR_REVIEW} <commit sha>\` on its own line. The office has it reviewed if reviews are on, then the next task in ${repo} builds on your branch.`;
   return [
     `${task.title} (mission "${goal.title}", task #${task.n} of ${goal.tasks.length})`,
     '',
@@ -651,6 +724,8 @@ export function taskBrief(goal: Goal, task: GoalTask): string {
     `Pam planned the mission "${goal.title}" as these tasks, and the user approved the plan:`,
     ...others,
     '',
-    'Do your task only; the others are other workers\'. To read their briefs and where they stand, call the office goal_status tool. Open one PR for your task, against the base branch. Once it merges, the tasks that wait on it start.',
+    `Do your task only; the others are other workers'. To read their briefs and where they stand, call the office goal_status tool. ${builds}`,
+    '',
+    ending,
   ].join('\n');
 }

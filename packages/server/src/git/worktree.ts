@@ -41,12 +41,14 @@ export function planWorktree(
 export class WorktreeError extends Error {}
 
 /**
- * Creates the ticket's worktree: fetch, then branch off the remote base.
+ * Creates the ticket's worktree: fetch, then branch off the remote base, or
+ * off the local branch `startFrom`, as a goal's next task in a repo builds on
+ * the one before (issue #72), never an older pushed copy of it.
  *
  * Reuses an existing worktree at the same path rather than failing, because a
  * re-hire after a crash is the common case and the branch is already there.
  */
-export async function createWorktree(plan: WorktreePlan): Promise<{ reused: boolean; fetched: boolean }> {
+export async function createWorktree(plan: WorktreePlan, startFrom?: string | null): Promise<{ reused: boolean; fetched: boolean }> {
   if (!existsSync(join(plan.repoPath, '.git'))) {
     throw new WorktreeError(`${plan.repoPath} is not a git repository.`);
   }
@@ -72,7 +74,7 @@ export async function createWorktree(plan: WorktreePlan): Promise<{ reused: bool
     fetched = false;
   }
 
-  const base = await resolveBase(plan.repoPath, plan.baseBranch);
+  const base = startFrom ? `refs/heads/${startFrom}` : await resolveBase(plan.repoPath, plan.baseBranch);
 
   try {
     await run('git', ['worktree', 'add', plan.worktreePath, '-b', plan.branch, base], {

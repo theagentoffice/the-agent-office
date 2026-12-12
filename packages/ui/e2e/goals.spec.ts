@@ -96,10 +96,10 @@ async function open(page: Page, view: string, fill: (snapshot: { agents: Row[]; 
 const fakeGoal = {
   id: 90, title: 'Search page', state: 'running', warnings: [], createdAt: '2026-12-12T09:00:00Z', updatedAt: '2026-12-12T10:00:00Z',
   tasks: [
-    { n: 1, title: 'Search index', repo: '/code/sitekit', brief: 'x', after: [], size: 'S', state: 'merged', reason: null, agentId: 'cara', prUrl: 'https://github.com/acme/sitekit/pull/41' },
+    { n: 1, title: 'Search index', repo: '/code/sitekit', brief: 'x', after: [], size: 'S', state: 'done', reason: null, agentId: 'cara', prUrl: null },
     { n: 2, title: 'Search box', repo: '/code/sitekit', brief: 'x', after: [1], size: 'M', state: 'working', reason: null, agentId: 'ava', prUrl: null },
-    { n: 3, title: 'Results page', repo: '/code/sitekit', brief: 'x', after: [1], size: 'M', state: 'needs_you', reason: "Its PR didn't merge itself. Checks passed, but a person needs to merge: a person requested changes.", agentId: 'ben', prUrl: 'https://github.com/acme/sitekit/pull/43' },
-    { n: 4, title: 'Search docs', repo: '/code/sitekit', brief: 'x', after: [2, 3], size: 'S', state: 'waiting', reason: null, agentId: null, prUrl: null },
+    { n: 3, title: 'Search API', repo: '/code/api', brief: 'x', after: [], size: 'M', state: 'needs_you', reason: "Its PR didn't merge itself. Checks passed, but a person needs to merge: a person requested changes.", agentId: 'ben', prUrl: 'https://github.com/acme/api/pull/43' },
+    { n: 4, title: 'Search docs', repo: '/code/sitekit', brief: 'x', after: [3], size: 'S', state: 'waiting', reason: null, agentId: null, prUrl: null },
   ],
 };
 
@@ -111,7 +111,7 @@ const withGoalWorkers = (snapshot: { agents: Row[]; goals?: Row[] }) => {
   });
   if (!snapshot.agents.some((a) => a.id === 'ava')) snapshot.agents.push(
     worker('ava', 'Ava', 0, 2, { status: 'working', bubble: 'Wiring the search box' }),
-    worker('ben', 'Ben', 1, 3, { status: 'review', bubble: 'PR ready for review', prUrl: 'https://github.com/acme/sitekit/pull/43' }),
+    worker('ben', 'Ben', 1, 3, { status: 'review', bubble: 'PR ready for review', prUrl: 'https://github.com/acme/api/pull/43', worktreePath: '/code/api' }),
   );
   snapshot.goals = [fakeGoal, ...(snapshot.goals ?? []).filter((g) => g.id !== 90)];
 };
@@ -218,7 +218,11 @@ test.describe('Missions (goals)', () => {
     await goals.locator('.goal-row', { hasText: 'Search page' }).click();
     await expect(goals.locator('.goal-task').nth(2)).toContainText('Needs you');
     await expect(goals.locator('.goal-task').nth(3)).toContainText('Waits on #2 and #3');
-    await expect(goals.locator('.goal-task').nth(2).getByRole('link', { name: 'Open PR' })).toHaveAttribute('href', 'https://github.com/acme/sitekit/pull/43');
+    await expect(goals.locator('.goal-task').nth(2).getByRole('link', { name: 'Open PR' })).toHaveAttribute('href', 'https://github.com/acme/api/pull/43');
+    // web's tasks run one after another, and its last opens the one PR there.
+    await expect(goals.locator('.goal-task').nth(0)).toContainText('Done');
+    await expect(goals.locator('.goal-task').nth(3)).toContainText('opens the PR');
+    await expect(goals.locator('.goal-task').nth(1)).not.toContainText('opens the PR');
     await goals.locator('.goal-task').nth(1).getByRole('button', { name: 'Open chat' }).click();
     await expect(page.locator('#aName')).toHaveText('Ava');
   });

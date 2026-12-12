@@ -10,7 +10,9 @@ import {
   GOAL_STATE_LABELS,
   GOAL_TASK_STATE_LABELS,
   goalProgress,
-  taskFinished,
+  lastInRepo,
+  taskDeps,
+  taskSkippable,
   taskWaitsOn,
   type Agent,
   type AgentStatus,
@@ -38,13 +40,14 @@ export function goalLine(goal: Goal): string {
 
 /**
  * What one task offers from the Goals tab: Retry once it failed, or once its PR
- * didn't merge itself; Skip until it is finished. Neither before the plan is
+ * didn't merge itself; Skip until it is finished, but not the last task in its
+ * repo while its PR has earlier work there to carry. Neither before the plan is
  * approved, or once the goal is over. A worker's own question is answered in its chat instead.
  */
 export function taskActions(goal: Goal, task: GoalTask): { retry: boolean; skip: boolean } {
   // Only an approved goal's tasks move on: a skip could finish a plan nobody approved.
   if (goal.state !== 'running' && goal.state !== 'paused') return { retry: false, skip: false };
-  return { retry: task.state === 'failed' || (task.state === 'needs_you' && !!task.prUrl), skip: !taskFinished(task) };
+  return { retry: task.state === 'failed' || (task.state === 'needs_you' && !!task.prUrl), skip: taskSkippable(goal, task) };
 }
 
 /** The steps a goal offers in the state it is in. */
@@ -64,10 +67,10 @@ export function goalSteps(goal: Goal): GoalStep[] {
 
 const STEP_LABELS = { approve: 'Approve and start', discard: 'Discard', pause: 'Pause', resume: 'Resume', cancel: 'Cancel mission' } as const;
 
-/** A task's line under its title: its repo and size, then what it waits on or why it is stuck. */
+/** A task's line under its title: its repo and size, whether it opens its repo's PR, then what it waits on. */
 export function taskMeta(goal: Goal, task: GoalTask): string {
   const waits = task.state === 'waiting' ? taskWaitsOn(goal, task) : null;
-  return [repoName(task.repo), task.size, waits].filter(Boolean).join(' · ');
+  return [repoName(task.repo), task.size, lastInRepo(goal, task) ? 'opens the PR' : null, waits].filter(Boolean).join(' · ');
 }
 
 async function step(store: Store, run: () => Promise<unknown>): Promise<void> {
@@ -98,7 +101,7 @@ function pill(label: string, like: AgentStatus): HTMLElement {
 }
 
 const TASK_TONES: Record<GoalTask['state'], AgentStatus> = {
-  waiting: 'idle', queued: 'idle', working: 'working', needs_you: 'needs_you', pr_open: 'review', merged: 'pr_merged', failed: 'error', skipped: 'idle',
+  waiting: 'idle', queued: 'idle', working: 'working', needs_you: 'needs_you', done: 'done', pr_open: 'review', merged: 'pr_merged', failed: 'error', skipped: 'idle',
 };
 const GOAL_TONES: Record<Goal['state'], AgentStatus> = {
   proposed: 'needs_you', running: 'working', paused: 'idle', done: 'pr_merged', cancelled: 'idle', discarded: 'idle',
@@ -336,7 +339,8 @@ export function planCard(store: Store, m: Message & { goalId: number }): HTMLEle
     for (const task of goal.tasks) {
       const li = el('li');
       li.appendChild(el('b', null, task.title));
-      const meta = [repoName(task.repo), task.size ? `size ${task.size}` : null, task.after.length ? `waits on ${task.after.map((n) => `#${n}`).join(', ')}` : null];
+      const deps = taskDeps(goal, task);
+      const meta = [repoName(task.repo), task.size ? `size ${task.size}` : null, lastInRepo(goal, task) ? 'opens the PR' : null, deps.length ? `waits on ${deps.map((n) => `#${n}`).join(', ')}` : null];
       li.appendChild(el('span', 'm', meta.filter(Boolean).join(' · ')));
       if (goal.state !== 'proposed' || task.state !== 'waiting') li.appendChild(el('span', 'm plan-task-state', GOAL_TASK_STATE_LABELS[task.state]));
       tasks.appendChild(li);

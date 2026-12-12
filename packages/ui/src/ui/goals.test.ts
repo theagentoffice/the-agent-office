@@ -36,11 +36,18 @@ test('a task offers Retry once it failed or its PR did not merge itself, and Ski
   // A plan nobody approved yet, or a changed one waiting again, offers neither: a skip could finish it unapproved.
   assert.deepEqual(taskActions(goal('proposed', []), task(1, 'waiting')), { retry: false, skip: false });
   assert.deepEqual(taskActions(goal('proposed', []), task(1, 'failed')), { retry: false, skip: false });
+  // The last task in a repo has no Skip while a task before it there has work for its PR to carry.
+  const chain = goal('running', [task(1, 'working'), task(2, 'failed')]);
+  assert.deepEqual(taskActions(chain, chain.tasks[1]!), { retry: true, skip: false });
+  assert.deepEqual(taskActions(chain, chain.tasks[0]!), { retry: false, skip: true });
+  const cleared = goal('running', [task(1, 'skipped'), task(2, 'failed')]);
+  assert.deepEqual(taskActions(cleared, cleared.tasks[1]!), { retry: true, skip: true });
 });
 
 test('a task says its repo, size and what it still waits on', () => {
   const g = goal('running', [task(1, 'merged'), task(2, 'working'), task(3, 'waiting', { after: [1, 2], size: 'M' })]);
-  assert.equal(taskMeta(g, g.tasks[2]!), 'web · M · Waits on #2');
+  // The last task in its repo opens the PR there.
+  assert.equal(taskMeta(g, g.tasks[2]!), 'web · M · opens the PR · Waits on #2');
   assert.equal(taskMeta(g, g.tasks[1]!), 'web');
 });
 

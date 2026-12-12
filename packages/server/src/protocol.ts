@@ -1436,9 +1436,11 @@ export type GoalState = 'proposed' | 'running' | 'paused' | 'done' | 'cancelled'
 /**
  * Where a task stands, set by the office from what happened, never by Pam:
  * waiting on its tasks or a start, queued at the door, working, needing the
- * user, its PR open, merged, failed, or skipped by the user.
+ * user, done with its work on its branch, its PR open, merged, failed, or
+ * skipped by the user. Only the last task in each repo has a PR, which
+ * carries the work of the tasks before it there; the others end done.
  */
-export type GoalTaskState = 'waiting' | 'queued' | 'working' | 'needs_you' | 'pr_open' | 'merged' | 'failed' | 'skipped';
+export type GoalTaskState = 'waiting' | 'queued' | 'working' | 'needs_you' | 'done' | 'pr_open' | 'merged' | 'failed' | 'skipped';
 export const GOAL_TASK_SIZES = ['S', 'M', 'L'] as const;
 export type GoalTaskSize = (typeof GOAL_TASK_SIZES)[number];
 
@@ -1450,7 +1452,7 @@ export interface GoalTask {
   repo: string;
   /** What the worker is told to do. */
   brief: string;
-  /** The tasks whose PRs must merge before it starts, by number. */
+  /** The tasks in other repos that must be finished before it starts, by number. Those before it in its own repo always are. */
   after: number[];
   /** A rough size, for the plan card. */
   size: GoalTaskSize | null;
@@ -1495,9 +1497,53 @@ export function goalClosed(goal: Pick<Goal, 'state'>): boolean {
   return goal.state === 'done' || goal.state === 'cancelled' || goal.state === 'discarded';
 }
 
-/** A task that counts as finished for the tasks waiting on it. */
+/** A task that counts as finished for the tasks waiting on it: done, its PR merged, or skipped. */
 export function taskFinished(task: Pick<GoalTask, 'state'>): boolean {
-  return task.state === 'merged' || task.state === 'skipped';
+  return task.state === 'done' || task.state === 'merged' || task.state === 'skipped';
+}
+
+/**
+ * The order a goal's tasks run in: each after the tasks it waits on, and
+ * otherwise by number. Tasks in one repo run one after another in this order,
+ * each on top of the branch of the one before (issue #72).
+ */
+export function taskOrder(tasks: readonly Pick<GoalTask, 'n' | 'after'>[]): number[] {
+  const left = new Map(tasks.map((t) => [t.n, t]));
+  const order: number[] = [];
+  while (left.size) {
+    const next = [...left.values()].filter((t) => t.after.every((d) => !left.has(d))).sort((a, b) => a.n - b.n)[0];
+    // Only a loop, which a plan is refused for, leaves nothing free: the rest go by number.
+    if (!next) return [...order, ...[...left.keys()].sort((a, b) => a - b)];
+    order.push(next.n);
+    left.delete(next.n);
+  }
+  return order;
+}
+
+/** The tasks that run before `task` in its repo, in order. */
+export function tasksBefore<T extends Pick<GoalTask, 'n' | 'repo' | 'after'>>(goal: { tasks: readonly T[] }, task: Pick<GoalTask, 'n' | 'repo'>): T[] {
+  const order = taskOrder(goal.tasks);
+  return order.slice(0, order.indexOf(task.n)).map((n) => goal.tasks.find((t) => t.n === n)!).filter((t) => t.repo === task.repo);
+}
+
+/** Whether a task is the last in its repo: the one whose PR carries the goal's work there. */
+export function lastInRepo(goal: { tasks: readonly Pick<GoalTask, 'n' | 'repo' | 'after'>[] }, task: Pick<GoalTask, 'n' | 'repo'>): boolean {
+  const order = taskOrder(goal.tasks);
+  return !order.slice(order.indexOf(task.n) + 1).some((n) => goal.tasks.find((t) => t.n === n)!.repo === task.repo);
+}
+
+/** Every task that must be finished before `task` starts, by number: those it names, and those before it in its repo. */
+export function taskDeps(goal: { tasks: readonly Pick<GoalTask, 'n' | 'repo' | 'after'>[] }, task: Pick<GoalTask, 'n' | 'repo' | 'after'>): number[] {
+  return [...new Set([...task.after, ...tasksBefore(goal, task).map((t) => t.n)])].sort((a, b) => a - b);
+}
+
+/**
+ * Whether the user may skip a task: not finished, and not the last in its
+ * repo while a task before it there has work for its PR to carry.
+ */
+export function taskSkippable(goal: Pick<Goal, 'tasks'>, task: GoalTask): boolean {
+  if (taskFinished(task)) return false;
+  return !lastInRepo(goal, task) || tasksBefore(goal, task).every((t) => t.state === 'skipped');
 }
 
 /** How far a goal has got, and how many of its tasks wait on the user. */
@@ -1523,6 +1569,7 @@ export const GOAL_TASK_STATE_LABELS: Record<GoalTaskState, string> = {
   queued: 'Queued for a desk',
   working: 'Working',
   needs_you: 'Needs you',
+  done: 'Done',
   pr_open: 'PR open',
   merged: 'Merged',
   failed: 'Failed',
@@ -1530,8 +1577,8 @@ export const GOAL_TASK_STATE_LABELS: Record<GoalTaskState, string> = {
 };
 
 /** What a waiting task waits on: "Waits on #1 and #2", or null when nothing holds it. */
-export function taskWaitsOn(goal: Pick<Goal, 'tasks'>, task: Pick<GoalTask, 'after'>): string | null {
-  const open = task.after.filter((n) => !goal.tasks.some((t) => t.n === n && taskFinished(t)));
+export function taskWaitsOn(goal: Pick<Goal, 'tasks'>, task: Pick<GoalTask, 'n' | 'repo' | 'after'>): string | null {
+  const open = taskDeps(goal, task).filter((n) => !goal.tasks.some((t) => t.n === n && taskFinished(t)));
   if (!open.length) return null;
   const refs = open.map((n) => `#${n}`);
   return `Waits on ${refs.length === 1 ? refs[0] : `${refs.slice(0, -1).join(', ')} and ${refs.at(-1)}`}`;

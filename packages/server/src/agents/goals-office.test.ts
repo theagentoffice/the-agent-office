@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -83,7 +83,7 @@ function office(setUp: (cfg: Config) => void = () => undefined) {
   setUp(cfg);
   forgetRepoCache();
   const bus = new EventBus();
-  const manager = new AgentManager(cfg, repos, { all: () => [] } as never, bus, { onHire() {}, publish() {} } as never);
+  const manager = new AgentManager(cfg, repos, { all: () => [] } as never, bus, { onHire() {}, onDone() {}, publish() {} } as never);
   const runners: FakeRunner[] = [];
   manager['makeRunner'] = () => {
     const runner = new FakeRunner({ worktreePath: home });
@@ -211,6 +211,46 @@ describe('Pam as office manager (issue #72)', () => {
     }
   });
 
+  it('builds each task in a repo on the branch of the one before, with no PR until the last, which opens the one PR there', async () => {
+    const o = office((cfg) => {
+      cfg.agents.review.enabled = false;
+    });
+    o.repos.setMeta('pam_goals', '1');
+    try {
+      // A goal's hire takes its checkout at once here, as the plan would at Start work.
+      const hire = o.manager.hire.bind(o.manager);
+      o.manager.hire = (req, hireOpts = {}) => hire(req, { ...hireOpts, worktree: true });
+      await o.pam().callTool('propose_plan', { title: 'Chain', tasks: [{ title: 'Tokens', repo: o.web, brief: 'Add the tokens', size: 'S' }, { title: 'Toggle', repo: o.web, brief: 'Add the toggle', size: 'S' }] });
+      const [goal] = o.manager.goals.list();
+      o.manager.goalAction(goal!.id, 'approve');
+      await until(() => o.manager.listAgents().some((a) => a.goalId === goal!.id));
+      const first = o.manager.listAgents().find((a) => a.goalId === goal!.id)!;
+      const runnerOf = (id: string) => o.runners.find((r) => r === o.manager['live'].get(id)!.runner)!;
+      assert.match(runnerOf(first.id).prompts.join('\n'), /Your task has no PR of its own/);
+      assert.equal(o.repos.getGoal(goal!.id)!.tasks[1]!.state, 'waiting', 'the next task in web waits for it');
+
+      // Its work, committed, and the line that says it is done.
+      writeFileSync(join(first.worktreePath, 'tokens.css'), ':root {}\n');
+      execFileSync('git', ['-C', first.worktreePath, 'add', '.']);
+      execFileSync('git', ['-C', first.worktreePath, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'tokens']);
+      const sha = execFileSync('git', ['-C', first.worktreePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+      runnerOf(first.id).reply(`The tokens are in.\nREADY_FOR_REVIEW: ${sha}`);
+      await until(() => o.repos.getGoal(goal!.id)!.tasks[1]!.state === 'working');
+      assert.equal(o.repos.getGoal(goal!.id)!.tasks[0]!.state, 'done');
+      assert.ok(!o.manager.listAgents().some((a) => a.id === first.id), 'its worker was marked done');
+      assert.equal(first.prUrl, null);
+
+      // The next starts on top of it, and, last in web, opens the one PR against the base.
+      const second = o.manager.listAgents().find((a) => a.goalId === goal!.id)!;
+      assert.equal(execFileSync('git', ['-C', second.worktreePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), sha);
+      assert.ok(existsSync(join(second.worktreePath, 'tokens.css')));
+      assert.equal(second.baseBranch, 'main');
+      assert.match(runnerOf(second.id).prompts.join('\n'), /You are the last task in [\w-]+, so your branch holds the whole mission's work there\. When your part is done, open one PR for the mission/);
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+
   it('with PR watching off, warns to merge by hand, still runs the goal, and sees a goal PR merged by hand, starting what waits on it', async () => {
     const o = office((cfg) => {
       cfg.prWatch.enabled = false;
@@ -222,7 +262,7 @@ describe('Pam as office manager (issue #72)', () => {
       // A goal's hire takes its checkout at once here, as the plan would at Start work.
       const hire = o.manager.hire.bind(o.manager);
       o.manager.hire = (req, hireOpts = {}) => hire(req, { ...hireOpts, worktree: true });
-      await o.pam().callTool('propose_plan', { title: 'By hand', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'S' }, { title: 'B', repo: o.web, brief: 'Do B', after: [1], size: 'S' }] });
+      await o.pam().callTool('propose_plan', { title: 'By hand', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'S' }, { title: 'B', repo: o.api, brief: 'Do B', after: [1], size: 'S' }] });
       const [goal] = o.manager.goals.list();
       assert.ok(goal!.warnings.includes('PR watching is turned off for this office, so it never merges a PR itself. Merge each one by hand: the office still sees it merge, and the mission carries on.'), goal!.warnings.join('\n'));
       o.manager.goalAction(goal!.id, 'approve');
@@ -391,10 +431,10 @@ describe('Pam as office manager (issue #72)', () => {
       const [goal] = manager.goals.list();
       const name = (p: string) => p.split('/').at(-1);
       assert.deepEqual(goal!.warnings, [
-        `${name(web)} has no CI checks, so its PRs need a person to merge them.`,
+        `${name(web)} has no CI checks, so its PR needs a person to merge it.`,
         `${name(web)}'s main branch needs a person's approving review before anything merges.`,
-        `${name(api)} has no APPROVAL_POLICY.md on main, so every PR needs a person to merge it.`,
-        `${name(local)} isn't on GitHub, so its PRs need a person to merge them.`,
+        `${name(api)} has no APPROVAL_POLICY.md on main, so its PR needs a person to merge it.`,
+        `${name(local)} isn't on GitHub, so its PR needs a person to merge it.`,
       ]);
       assert.match(text(result), /Its card warns: /);
       assert.ok(asked.some((p) => p === '/repos/acme/web/branches/main/protection'));
@@ -423,7 +463,7 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
     // A goal's hire takes its checkout at once here, as the plan would at Start work.
     const hire = o.manager.hire.bind(o.manager);
     o.manager.hire = (req, hireOpts = {}) => hire(req, { ...hireOpts, worktree: true });
-    await o.pam().callTool('propose_plan', { title: 'Login', tasks: [{ title: 'Fix login', repo: o.web, brief: 'Fix the login button', size: 'S' }, { title: 'Docs', repo: o.web, brief: 'Document it', after: [1], size: 'S' }] });
+    await o.pam().callTool('propose_plan', { title: 'Login', tasks: [{ title: 'Fix login', repo: o.web, brief: 'Fix the login button', size: 'S' }, { title: 'Docs', repo: o.api, brief: 'Document it', after: [1], size: 'S' }] });
     const [proposed] = o.manager.goals.list();
     o.manager.goalAction(proposed!.id, 'approve');
     await until(() => o.manager.listAgents().some((a) => a.goalId === proposed!.id));

@@ -128,35 +128,66 @@ describe('readPlan: what propose_plan refuses (issue #72)', () => {
 });
 
 describe('GoalRunner', () => {
-  it('starts each task as soon as the tasks it waits on have merged, and finishes the goal with the last merge', async () => {
+  it("runs a repo's tasks one after another and other repos' at once, each repo ending in one PR, and finishes the goal with the last merge", async () => {
     const o = office();
-    // 1 first; 2 and 3 both wait on 1; 4 waits on 2 and 3.
-    const goal = o.propose(readPlan({ title: 'Dark mode', tasks: [task('Tokens'), task('Settings', [1]), task('Toggle', [1]), task('Docs', [2, 3])] }, 6));
+    // web runs 1, 2 and then 4, which also waits on api's 3.
+    const goal = o.propose(readPlan({ title: 'Dark mode', tasks: [task('Tokens'), task('Settings'), task('API', [], 'api'), task('Docs', [3])] }, 6));
     await tick();
     assert.deepEqual(o.hired, [], 'nothing starts before the user approves');
     o.runner.approve(goal.id);
     await tick();
-    assert.deepEqual(o.hired, ['#1']);
-    assert.deepEqual(o.states(goal.id), ['#1 working', '#2 waiting', '#3 waiting', '#4 waiting']);
+    assert.deepEqual(o.hired, ['#1', '#3'], 'the first task in each repo');
+    assert.deepEqual(o.states(goal.id), ['#1 working', '#2 waiting', '#3 working', '#4 waiting']);
+    const w = (n: number) => o.workers.get(`a-${goal.id}-${n}`)!;
+    // Only the last task in a repo has a PR, and only that one merges itself.
+    assert.deepEqual([w(1), w(3)].map((a) => [o.runner.endsWithoutPr(a), o.runner.autoMerges(a)]), [[true, false], [false, true]]);
 
-    o.set(`a-${goal.id}-1`, 'review', { prUrl: 'https://github.com/acme/web/pull/1' });
-    assert.deepEqual(o.states(goal.id).slice(0, 1), ['#1 pr_open']);
-    // The merge itself starts what waited on it, with nobody asked.
-    o.set(`a-${goal.id}-1`, 'pr_merged');
+    // #1 is done, with no PR: #2 starts on top of it, with nobody asked.
+    assert.equal(o.runner.taskDone(w(1)), true);
     await tick();
-    assert.deepEqual(o.hired, ['#1', '#2', '#3']);
-    o.set(`a-${goal.id}-2`, 'pr_merged', { prUrl: 'https://github.com/acme/web/pull/2' });
+    assert.deepEqual(o.hired, ['#1', '#3', '#2']);
+    assert.equal(o.runner.taskDone(w(3)), false, "api's one task opens its PR instead");
+    o.set(`a-${goal.id}-3`, 'review', { prUrl: 'https://github.com/acme/api/pull/3' });
+    o.set(`a-${goal.id}-3`, 'pr_merged');
     await tick();
-    assert.deepEqual(o.hired, ['#1', '#2', '#3'], '#4 still waits on #3');
-    o.set(`a-${goal.id}-3`, 'pr_merged', { prUrl: 'https://github.com/acme/web/pull/3' });
+    assert.deepEqual(o.hired, ['#1', '#3', '#2'], '#4 still waits on #2, before it in web');
+    o.runner.taskDone(w(2));
     await tick();
-    assert.deepEqual(o.hired, ['#1', '#2', '#3', '#4']);
+    assert.deepEqual(o.hired, ['#1', '#3', '#2', '#4']);
+    assert.equal(o.runner.autoMerges(w(4)), true, "web's last task opens web's one PR");
     o.set(`a-${goal.id}-4`, 'pr_merged', { prUrl: 'https://github.com/acme/web/pull/4' });
     await tick();
+    assert.deepEqual(o.states(goal.id), ['#1 done', '#2 done', '#3 merged', '#4 merged']);
     assert.equal(o.repos.getGoal(goal.id)!.state, 'done');
     assert.equal(o.told.length, 1);
     assert.match(o.told[0]!, /\*\*Mission: Dark mode\*\*\n- Done: all 4 tasks are finished\./);
     assert.ok(o.events.every((g) => g.id === goal.id), 'every change went out as goal.updated');
+  });
+
+  it('keeps the last task in a repo from being skipped while a task before it there has work for its PR, and lets it go once they are all skipped', async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Chain', tasks: [task('A'), task('B')] }, 6));
+    o.runner.approve(goal.id);
+    await tick();
+    await assert.rejects(o.runner.taskAction(goal.id, 2, 'skip'), /^GoalError: Task #2 is the last in web: its PR carries the work of the tasks before it there\. Retry it, or cancel the mission\.$/);
+    await o.runner.taskAction(goal.id, 1, 'skip');
+    await tick();
+    assert.deepEqual(o.states(goal.id), ['#1 skipped', '#2 working'], 'with #1 skipped, #2 starts');
+    await o.runner.taskAction(goal.id, 2, 'skip');
+    assert.equal(o.repos.getGoal(goal.id)!.state, 'done');
+  });
+
+  it('keeps a changed plan from putting a task before one that has started in the same repo', async () => {
+    const o = office();
+    // #2 is first in web, as #1 waits on api's #3.
+    const goal = o.propose(readPlan({ title: 'Order', tasks: [task('A', [3]), task('B'), task('C', [], 'api')] }, 6));
+    o.runner.approve(goal.id);
+    await tick();
+    assert.deepEqual(o.states(goal.id), ['#1 waiting', '#2 working', '#3 working']);
+    const changed = (tasks: Array<{ repo: string }>) => o.runner.update(goal.id, readPlan({ title: 'Order', tasks }, 6), tasks.map((t) => `/code/${t.repo}`), []);
+    // Waiting on nothing, #1 would run before #2 in web.
+    assert.throws(() => changed([task('A'), task('B'), task('C', [], 'api')]), /^GoalError: Task #1 would run before #2 in web, which has started\./);
+    assert.equal(changed([task('A', [2]), task('B'), task('C', [], 'api')]).state, 'proposed');
   });
 
   it('puts a task in the queue when every desk is taken, and on its worker once a desk frees', async () => {
@@ -228,7 +259,7 @@ describe('GoalRunner', () => {
 
   it('tells Pam once, in one message, what happened together, and nothing more while it stays so', async () => {
     const o = office();
-    const goal = o.propose(readPlan({ title: 'Billing', tasks: [task('API'), task('Web')] }, 6));
+    const goal = o.propose(readPlan({ title: 'Billing', tasks: [task('API', [], 'api'), task('Web')] }, 6));
     o.runner.approve(goal.id);
     await tick();
     o.set(`a-${goal.id}-1`, 'needs_you', { bubble: 'Which currency?' });
@@ -248,7 +279,7 @@ describe('GoalRunner', () => {
 
   it('holds a task whose merge was refused at Needs you with the reason, tells Pam once, and counts a merge by hand the same', async () => {
     const o = office();
-    const goal = o.propose(readPlan({ title: 'Merge', tasks: [task('A'), task('B', [1])] }, 6));
+    const goal = o.propose(readPlan({ title: 'Merge', tasks: [task('A'), task('B', [1], 'api')] }, 6));
     o.runner.approve(goal.id);
     await tick();
     const id = `a-${goal.id}-1`;
@@ -317,7 +348,7 @@ describe('GoalRunner', () => {
 
   it("stops merging a task's PR itself once the user skips the task", async () => {
     const o = office();
-    const goal = o.propose(readPlan({ title: 'Skip', tasks: [task('A'), task('B')] }, 6));
+    const goal = o.propose(readPlan({ title: 'Skip', tasks: [task('A'), task('B', [], 'api')] }, 6));
     o.runner.approve(goal.id);
     await tick();
     const worker = o.workers.get(`a-${goal.id}-1`)!;
@@ -329,7 +360,7 @@ describe('GoalRunner', () => {
 
   it('retries a worker that hit an error, a refused PR, or a task whose worker left; skips a task so what waits on it starts', async () => {
     const o = office();
-    const goal = o.propose(readPlan({ title: 'Retry', tasks: [task('A'), task('B'), task('C', [1, 2])] }, 6));
+    const goal = o.propose(readPlan({ title: 'Retry', tasks: [task('A'), task('B', [], 'api'), task('C', [1, 2], 'docs')] }, 6));
     o.runner.approve(goal.id);
     await tick();
     o.set(`a-${goal.id}-1`, 'error', { lastError: 'boom' });
@@ -380,14 +411,14 @@ describe('GoalRunner', () => {
     for (const step of ['pause', 'cancel', 'update'] as const) {
       const o = office();
       // #1 and #2 are both ready; #1's hire is slow.
-      const goal = o.propose(readPlan({ title: 'Held', tasks: [task('A'), task('B')] }, 6));
+      const goal = o.propose(readPlan({ title: 'Held', tasks: [task('A'), task('B', [], 'api')] }, 6));
       const finish = o.holdHire(1);
       o.runner.approve(goal.id);
       await tick();
       if (step === 'pause') o.runner.pause(goal.id);
       if (step === 'cancel') o.runner.cancel(goal.id);
       // A changed plan puts another task at #1, which nobody has approved.
-      if (step === 'update') o.runner.update(goal.id, readPlan({ title: 'Held', tasks: [task('A2'), task('B')] }, 6), ['/code/web', '/code/web'], []);
+      if (step === 'update') o.runner.update(goal.id, readPlan({ title: 'Held', tasks: [task('A2'), task('B', [], 'api')] }, 6), ['/code/web', '/code/api'], []);
       finish();
       await tick();
       assert.deepEqual(o.hired, [], `${step}: nobody is started, for #1 or #2`);
@@ -463,7 +494,7 @@ describe('GoalRunner', () => {
 
   it('carries on after a restart with each task as its worker left it, then starts what became ready', async () => {
     const o = office();
-    const goal = o.propose(readPlan({ title: 'Restart', tasks: [task('A'), task('B'), task('C', [1]), task('D')] }, 6));
+    const goal = o.propose(readPlan({ title: 'Restart', tasks: [task('A', [], 'api'), task('B', [], 'mobile'), task('C', [1]), task('D', [], 'docs')] }, 6));
     o.runner.approve(goal.id);
     await tick();
     // #4 is a hire that waited at the door, which a restart forgets.
@@ -540,7 +571,7 @@ describe('GoalRunner', () => {
 
   it('marks a goal worker a restart stopped, and nobody picked back up, so its task says so, and Retry starts it again', async () => {
     const o = office();
-    const goal = o.propose(readPlan({ title: 'Stopped', tasks: [task('A'), task('B')] }, 6));
+    const goal = o.propose(readPlan({ title: 'Stopped', tasks: [task('A'), task('B', [], 'api')] }, 6));
     o.runner.approve(goal.id);
     await tick();
     // #1's worker was cut off by the restart and not resumed; #2's ended its turn, and its session is still there.
@@ -560,7 +591,7 @@ describe('GoalRunner', () => {
   it('starts nothing once the office closes the account, waits for the start under way, and keeps Pam\'s notes for when it opens again', async () => {
     const o = office();
     // #1 and #2 are both ready; #1's hire is under way as the office closes, and is refused for it.
-    const goal = o.propose(readPlan({ title: 'Closing', tasks: [task('A'), task('B')] }, 6));
+    const goal = o.propose(readPlan({ title: 'Closing', tasks: [task('A'), task('B', [], 'api')] }, 6));
     const finish = o.holdHire(1);
     o.runner.approve(goal.id);
     await tick();
@@ -593,18 +624,25 @@ describe('GoalRunner', () => {
 
   it('describes a goal for goal_status, and briefs a task with the goal around it', async () => {
     const o = office();
-    const goal = o.propose(readPlan({ title: 'Docs', tasks: [{ ...task('API'), size: 'S' }, task('Site', [1])] }, 6), ['web has no CI checks, so its PRs need a person to merge them.']);
+    const goal = o.propose(readPlan({ title: 'Docs', tasks: [{ ...task('API'), size: 'S' }, task('Site', [1])] }, 6), ['web has no CI checks, so its PR needs a person to merge it.']);
     const status = o.runner.status(goal.id);
     assert.match(status, /^Mission \d+: Docs \(Waiting for approval, 0 of 2 finished\)/);
     assert.match(status, /Warning: web has no CI checks/);
     assert.match(status, /1\. API \[web, S\]: Waiting\n {3}Brief: Do API/);
-    assert.match(status, /2\. Site \[web, M\]: Waiting Waits on #1\./);
+    assert.match(status, /2\. Site \[web, M\]: Waiting Opens the PR in web\. Waits on #1\./);
     assert.match(o.runner.status(), /Mission \d+: Docs/);
     assert.throws(() => o.runner.status(999), /No mission 999/);
     const brief = taskBrief(goal, goal.tasks[1]!);
     assert.match(brief, /^Site \(mission "Docs", task #2 of 2\)\n\nDo Site/);
     assert.match(brief, /1\. API \(web\): waiting\n2\. Site \(web\): this one/);
     assert.match(brief, /goal_status/);
+    // The last task in a repo builds on the ones before it and opens the one PR; any other has none of its own.
+    assert.match(brief, /Your branch starts from the work of #1 in web: build on it/);
+    assert.match(brief, /You are the last task in web, so your branch holds the whole mission's work there\. When your part is done, open one PR for the mission/);
+    const first = taskBrief(goal, goal.tasks[0]!);
+    assert.match(first, /You are the first task in web, so your branch starts from its base branch\./);
+    assert.match(first, /Your task has no PR of its own: commit your work on your branch, and do not push it or open a PR\. When your part is done and committed, print `READY_FOR_REVIEW: <commit sha>` on its own line\./);
+    assert.doesNotMatch(first, /open one PR/);
   });
 
   it('discards a plan nobody approved, and refuses the steps that do not fit where a goal is', () => {
