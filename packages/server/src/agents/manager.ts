@@ -4075,7 +4075,7 @@ export class AgentManager {
       tools.push({
         name: 'submit_feedback',
         description:
-          "Draft feedback for The Agent Office's public feedback repo, when the app can't do what the user asked or seems broken, and show it in your chat as a card they can edit, with an Open on GitHub button that posts it from their own account. Call it only after the user said yes. The office adds the app version, agent and macOS version. It is public: never put a repo name, ticket key, worker name, file path or code in it.",
+          "Draft feedback for The Agent Office's public repo, when the app can't do what the user asked or seems broken, and show it in your chat as a card they can edit, with an Open on GitHub button that posts it from their own account. Call it only after the user said yes. The office adds the app version, agent and macOS version. It is public: never put a repo name, ticket key, worker name, file path or code in it.",
         inputSchema: {
           type: 'object' as const,
           properties: {

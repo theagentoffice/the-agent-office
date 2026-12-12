@@ -57,6 +57,6 @@ against `latest-linux.yml` in the release.
 
 ## Found a bug?
 
-File an issue in the [feedback repo](https://github.com/theagentoffice/feedback/issues/new?template=bug_report.yml). Include your app version (Settings → Version) and what happened.
+File an issue in the [public repo](https://github.com/theagentoffice/the-agent-office/issues/new). Include your app version (Settings → Version) and what happened.
 
 For feedback with logs or sensitive details, use the in-app Feedback form (Settings → Feedback).

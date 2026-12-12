@@ -33,7 +33,7 @@ import { setSoundPrefs, soundPrefs, type SoundPrefs } from './sound.js';
 import { versionSection } from './update.js';
 import { openLibraryItem, openLibraryTab, showLibrary } from './library.js';
 import { recordTracking, setShareErrorDetails, shareErrorDetails } from './tracking.js';
-import { buildFeedbackUrl, getAppVersion, getMacOsVersion, runnerDisplayName } from './feedback.js';
+import { feedbackSettingsUrl, getAppVersion, getMacOsVersion, runnerDisplayName } from './feedback.js';
 import { accessToken, fetchPerkOverrides, getEmailOptOut, getInviteLink, getInviteStats, openTermsOfService, resetAvatar, saveUsername, sendFeedback, setEmailOptOut, signedInAvatarUrl, signedInEmail, signedInUserId, signedInUsername, signOut, uploadAvatar, usernameAvailable } from './auth.js';
 import { avatarImg } from './avatar.js';
 import { AVATAR_TYPES, avatarFileError, encodeAvatar, encodedAvatarError } from './avatar-upload.js';
@@ -663,7 +663,7 @@ function feedbackSection(): HTMLElement {
     const macos = getMacOsVersion();
     // Runner is stored in localStorage by the store
     const runner = localStorage.getItem('runner') ?? '';
-    const url = buildFeedbackUrl({
+    const url = feedbackSettingsUrl({
       template,
       version,
       runner: runnerDisplayName(runner),
