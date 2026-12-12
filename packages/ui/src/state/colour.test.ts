@@ -200,12 +200,16 @@ describe('the IDE palette', () => {
     assert.deepEqual([...used].filter((k) => !tokens(IDE).has(k)), []);
   });
 
-  it('goes dark with the Mac, or the app, set to dark, the same in both, changing only colours it sets in light', () => {
+  it('goes dark with the app set to dark, changing only colours it sets in light', () => {
     const light = tokens(IDE);
-    const mac = tokens(`${IDE}:not([data-theme='light'])`);
-    const app = tokens(`${IDE}[data-theme='dark']`);
-    assert.deepEqual([...app], [...mac]);
-    assert.deepEqual([...mac.keys()].filter((k) => !light.has(k)), []);
+    const dark = tokens(`${IDE}[data-theme='dark']`);
+    assert.deepEqual([...dark.keys()].filter((k) => !light.has(k)), []);
+  });
+
+  it('keeps its accent written as channels the same as the accent itself, light and dark', () => {
+    for (const palette of [tokens(IDE), tokens(`${IDE}[data-theme='dark']`)]) {
+      assert.deepEqual(channels(palette.get('--amber-rgb')!), channels(palette.get('--amber')!));
+    }
   });
 });
 

@@ -4481,25 +4481,26 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 
 /*
  * The Classic view drawn like a code editor, while state/colour.ts marks the
- * page data-classic="ide": a title bar across the top, the workers as the
- * explorer, the chat as the editor, and a blue status bar along the bottom.
- * Flat panes ruled by single lines, square corners, no drops, the system font
- * at an editor's sizes and one blue accent. Its colours are tokens like the
- * rest, light or dark as the Mac is set, and the whole app's while it shows,
- * the panels and dialogs over it too. Last in the file, so it wins its ties.
+ * page data-classic="ide" and data-theme dark or light: a title bar across the
+ * top, the workers as the explorer, the chat as the editor, and a status bar
+ * along the bottom. Flat panes ruled by faint lines, small corners, no drops,
+ * the system font at an editor's sizes and one yellow accent, a deeper gold on
+ * light where it is a line or an icon. Its colours are tokens like the rest,
+ * and the whole app's while it shows, the panels and dialogs over it too. Last
+ * in the file, so it wins its ties.
  */
 :root[data-classic='ide'] {
-  --scene: #f3f3f3;
+  --scene: #f8f8f8;
   --panel: #ffffff;
-  --panel-2: #f3f3f3;
+  --panel-2: #f8f8f8;
   --ink: #333333;
   --muted: #6f6f6f;
-  --line: #e0e0e0;
-  --amber: #007acc;
+  --line: #e5e5e5;
+  --amber: #9a6700;
   --amber-ink: #ffffff;
-  --amber-rgb: 0, 122, 204;
-  --amber-tint: #dbe9f8;
-  --amber-tint-ink: #0b3a66;
+  --amber-rgb: 154, 103, 0;
+  --amber-tint: #fbefc6;
+  --amber-tint-ink: #5c4300;
   --blue: #0066b8;
   --drop: transparent;
   --drop-light: transparent;
@@ -4508,50 +4509,37 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
   --hover: rgba(0, 0, 0, 0.06);
   --display: system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: 'SF Mono', Menlo, Consolas, ui-monospace, monospace;
-  /* The editor's own: its title bar, the row picked, a text box, and the shade under what floats. */
-  --ide-title: #e8e8e8;
+  /* The editor's own: its title bar, the row picked, a text box, the shade under what floats, and a button filled with the accent. */
+  --ide-title: #ffffff;
   --ide-select: #e4e6f1;
   --ide-input: #ffffff;
   --ide-shadow: rgba(0, 0, 0, 0.16);
+  --ide-fill: #f2c230;
+  --ide-fill-ink: #1f1f1f;
+  /* Two corners: the small one for buttons, rows, tabs and boxes, the bigger for what floats and the chat's box. */
+  --ide-radius: 4px;
+  --ide-radius-big: 6px;
 }
-@media (prefers-color-scheme: dark) {
-  :root[data-classic='ide']:not([data-theme='light']) {
-    --scene: #1e1e1e;
-    --panel: #1e1e1e;
-    --panel-2: #252526;
-    --ink: #cccccc;
-    --muted: #9d9d9d;
-    --line: #3c3c3c;
-    --amber: #0e639c;
-    --amber-rgb: 14, 99, 156;
-    --amber-tint: #1b3a57;
-    --amber-tint-ink: #d6e6f7;
-    --blue: #3794ff;
-    --hover: rgba(255, 255, 255, 0.07);
-    --ide-title: #323233;
-    --ide-select: #37373d;
-    --ide-input: #3c3c3c;
-    --ide-shadow: rgba(0, 0, 0, 0.5);
-  }
-}
-/* Dark when the app is set to dark too, as the colour theme is. */
 :root[data-classic='ide'][data-theme='dark'] {
   --scene: #1e1e1e;
   --panel: #1e1e1e;
   --panel-2: #252526;
   --ink: #cccccc;
   --muted: #9d9d9d;
-  --line: #3c3c3c;
-  --amber: #0e639c;
-  --amber-rgb: 14, 99, 156;
-  --amber-tint: #1b3a57;
-  --amber-tint-ink: #d6e6f7;
+  --line: #2b2b2b;
+  --amber: #e2b13c;
+  --amber-ink: #1e1e1e;
+  --amber-rgb: 226, 177, 60;
+  --amber-tint: #3a3118;
+  --amber-tint-ink: #f2dc9e;
   --blue: #3794ff;
   --hover: rgba(255, 255, 255, 0.07);
-  --ide-title: #323233;
+  --ide-title: #1e1e1e;
   --ide-select: #37373d;
-  --ide-input: #3c3c3c;
+  --ide-input: #313131;
   --ide-shadow: rgba(0, 0, 0, 0.5);
+  --ide-fill: #e2b13c;
+  --ide-fill-ink: #1e1e1e;
 }
 
 /* The title bar: the HUD as one strip across the top, with its chips and buttons flat on it. */
@@ -4562,7 +4550,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .stats { gap: 2px; }
 :root[data-classic='ide'] .hud > .stats { padding-bottom: 3px; }
 :root[data-classic='ide'] :is(.brand, .chip) {
-  min-height: 28px; padding: 0 8px; border: 0; border-radius: 3px;
+  min-height: 28px; padding: 0 8px; border: 0; border-radius: var(--ide-radius);
   background: transparent; box-shadow: none; font-size: 13px;
 }
 :root[data-classic='ide'] .chip:hover { background: var(--hover); }
@@ -4570,7 +4558,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .space-bar { height: auto; gap: 2px; border-bottom: 0; }
 :root[data-classic='ide'] .space-tabs { gap: 2px; }
 :root[data-classic='ide'] :is(.space-tab-wrap, .space-more, .space-add) {
-  height: 28px; border: 0; border-radius: 3px; background: transparent; box-shadow: none; font-size: 13px;
+  height: 28px; border: 0; border-radius: var(--ide-radius); background: transparent; box-shadow: none; font-size: 13px;
 }
 :root[data-classic='ide'] .space-tab-wrap:not(.on):hover, :root[data-classic='ide'] :is(.space-more, .space-add):hover:not([disabled]) { background: var(--hover); }
 /* The tabs on the title bar's foot, the one on screen in the editor's colour, open into it over the rule. */
@@ -4578,10 +4566,10 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .space-tab-wrap { color: var(--ink); }
 :root[data-classic='ide'] :is(.space-tab-wrap, .space-more, .space-add) { margin-bottom: 3px; }
 :root[data-classic='ide'] .space-tab-wrap.on { height: 35px; margin-bottom: -1px; border-radius: 0; background: var(--panel); color: var(--ink); box-shadow: inset 0 2px 0 var(--amber); }
-:root[data-classic='ide'] .space-tab { border-radius: 3px; font: 400 13px var(--body); }
+:root[data-classic='ide'] .space-tab { border-radius: var(--ide-radius); font: 400 13px var(--body); }
 :root[data-classic='ide'] .space-tab-wrap:has(.space-tab:focus-visible) { outline: 1px solid var(--amber); outline-offset: -1px; }
 :root[data-classic='ide'] .space-add { width: 28px; }
-:root[data-classic='ide'] .space-swatch { border-width: 1px; border-radius: 2px; }
+:root[data-classic='ide'] .space-swatch { border-width: 1px; border-radius: var(--ide-radius); }
 :root[data-classic='ide'] .space-add-input { min-height: 26px; }
 :root[data-classic='ide'] .space-tab-wrap.drop-before { box-shadow: -3px 0 0 var(--amber); }
 :root[data-classic='ide'] .space-tab-wrap.drop-after { box-shadow: 3px 0 0 var(--amber); }
@@ -4594,15 +4582,15 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .hud .btn { min-height: 28px; padding: 0 10px; }
 :root[data-classic='ide'] .hud .btn:not(.primary) { border-color: transparent; background: transparent; }
 :root[data-classic='ide'] .hud :is(.messages-btn, .home-btn, .avatar-btn) { width: 28px; padding: 0; }
-:root[data-classic='ide'] .hud .avatar-btn .avatar { width: 22px; height: 22px; border-radius: 3px; }
+:root[data-classic='ide'] .hud .avatar-btn .avatar { width: 22px; height: 22px; border-radius: var(--ide-radius); }
 
-/* Buttons: flat with square corners, the accent for the main one and a hairline round the rest. */
+/* Buttons: flat with small corners, the accent's fill for the main one and a soft tint for the rest. */
 :root[data-classic='ide'] .btn {
-  min-height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 2px;
-  background: var(--panel-2); color: var(--ink); font: 400 13px var(--body); box-shadow: none;
+  min-height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: var(--ide-radius);
+  background: var(--hover); color: var(--ink); font: 400 13px var(--body); box-shadow: none;
 }
 :root[data-classic='ide'] .btn.small { min-height: 26px; padding: 0 8px; font-size: 12px; box-shadow: none; }
-:root[data-classic='ide'] .btn.primary { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); }
+:root[data-classic='ide'] .btn.primary { background: var(--ide-fill); border-color: var(--ide-fill); color: var(--ide-fill-ink); }
 :root[data-classic='ide'] .btn.danger:not(.filled) { background: transparent; border-color: var(--red); color: var(--red); }
 /* Pointed at or pressed, a button is tinted whatever its colour: darker in light, lighter in dark. */
 :root[data-classic='ide'] .btn:hover:not([disabled]) { box-shadow: inset 0 0 0 99px var(--hover); }
@@ -4614,7 +4602,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .tabs .btn.small.icon-only { width: 28px; }
 :root[data-classic='ide'] .tabs .btn.small.primary { color: var(--amber); }
 :root[data-classic='ide'] .tabs .btn.small.danger { color: var(--red); }
-:root[data-classic='ide'] .tabs #rehireAgent { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); }
+:root[data-classic='ide'] .tabs #rehireAgent { background: var(--ide-fill); border-color: var(--ide-fill); color: var(--ide-fill-ink); }
 :root[data-classic='ide'] :is(.diff-style .selected, #viewDiff.selected, #viewFiles.selected, #viewPreview.selected, #viewTerminal.selected, #previewPick.selected) {
   background: var(--ide-select); color: var(--ink); border-color: transparent;
 }
@@ -4624,7 +4612,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
   .panel, .space-pop, .move-menu-list, .guide, .startup-card, .standup-card,
   .tip, .usage-pop, .filter-pop, .repo-multi-pop, .slash-menu, .at-menu, .card-menu-list
 ) {
-  border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 4px 16px var(--ide-shadow);
+  border: 1px solid var(--line); border-radius: var(--ide-radius-big); box-shadow: 0 4px 16px var(--ide-shadow);
 }
 /* The small ones on the side bar's grey, standing off the page as an editor's hovers and pickers do. */
 :root[data-classic='ide'] :is(
@@ -4633,40 +4621,43 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
   background: var(--panel-2);
 }
 :root[data-classic='ide'] .tip { padding: 4px 8px; font: 400 12px/1.4 var(--body); }
-:root[data-classic='ide'] :is(.space-row, .space-item, .move-menu-item, .slash-item, .at-item, .card-menu-item) { border-radius: 2px; }
+:root[data-classic='ide'] :is(.space-row, .space-item, .move-menu-item, .slash-item, .at-item, .card-menu-item) { border-radius: var(--ide-radius); }
 :root[data-classic='ide'] :is(.space-item, .move-menu-item, .card-menu-item) { font: 400 13px var(--body); }
 :root[data-classic='ide'] :is(.slash-item, .at-item)[aria-selected='true'] { background: var(--ide-select); }
 :root[data-classic='ide'] :is(.space-item, .space-name-input) { min-height: 28px; }
-:root[data-classic='ide'] .space-skin { border-radius: 3px; }
+:root[data-classic='ide'] .space-skin { border-radius: var(--ide-radius); }
 :root[data-classic='ide'] .space-skin { border-width: 1px; }
-:root[data-classic='ide'] .space-skin-pic { border-radius: 2px; }
-:root[data-classic='ide'] .space-name-input { border-width: 1px; border-radius: 2px; background: var(--ide-input); font: 400 13px var(--body); }
-:root[data-classic='ide'] .card-menu-btn { border: 1px solid var(--line); border-radius: 2px; }
-:root[data-classic='ide'] .dropdown { border-width: 1px; border-radius: 2px; background-color: var(--ide-input); }
+:root[data-classic='ide'] .space-skin-pic { border-radius: var(--ide-radius); }
+:root[data-classic='ide'] .space-name-input { border-width: 1px; border-radius: var(--ide-radius); background: var(--ide-input); font: 400 13px var(--body); }
+:root[data-classic='ide'] .card-menu-btn { border: 1px solid var(--line); border-radius: var(--ide-radius); }
+:root[data-classic='ide'] .dropdown { border-width: 1px; border-radius: var(--ide-radius); background-color: var(--ide-input); }
 /* The book and the toolbox by a worker's name, flat as the toolbar's icons: tinted when pointed at, picked while open. */
-:root[data-classic='ide'] .brain { border-width: 1px; border-radius: 3px; }
+:root[data-classic='ide'] .brain { border-width: 1px; border-radius: var(--ide-radius); }
 :root[data-classic='ide'] .brain:hover { border-color: transparent; box-shadow: inset 0 0 0 99px var(--hover); }
 :root[data-classic='ide'] .usage-btn[aria-expanded='true'] { border-color: transparent; background: var(--ide-select); color: var(--ink); }
 /* What a worker used, as an editor's list: flush rows, lit when pointed at, and square tags. */
 :root[data-classic='ide'] .usage-pop { gap: 10px; padding: 8px; }
 :root[data-classic='ide'] .usage-heading { padding: 0 8px; }
 :root[data-classic='ide'] .usage-list { gap: 0; }
-:root[data-classic='ide'] .usage-row { padding: 4px 8px; border: 0; border-radius: 2px; background: transparent; }
+:root[data-classic='ide'] .usage-row { padding: 4px 8px; border: 0; border-radius: var(--ide-radius); background: transparent; }
 :root[data-classic='ide'] .usage-row:is(:hover, :focus-visible) { background: var(--hover); }
-:root[data-classic='ide'] .usage-tag { border-width: 1px; border-radius: 2px; }
+:root[data-classic='ide'] .usage-tag { border-width: 1px; border-radius: var(--ide-radius); }
 :root[data-classic='ide'] :is(.ph, .pf) { padding: 8px 12px; }
 :root[data-classic='ide'] .ph { gap: 4px; border-bottom-width: 1px; }
 :root[data-classic='ide'] .pf { border-top-width: 1px; }
 :root[data-classic='ide'] .ph h2 { font: 600 14px var(--display); }
-:root[data-classic='ide'] .close { width: 26px; height: 26px; border: 0; border-radius: 3px; }
+:root[data-classic='ide'] .close { width: 26px; height: 26px; border: 0; border-radius: var(--ide-radius); }
 :root[data-classic='ide'] .close:hover { background: var(--hover); }
-:root[data-classic='ide'] .pill { padding: 1px 6px; border: 0; border-radius: 2px; font-size: 11px; font-weight: 600; }
-:root[data-classic='ide'] .tab { min-height: 26px; padding: 0 10px; border-width: 1px; border-radius: 2px; font: 400 13px var(--body); }
-:root[data-classic='ide'] .tab[aria-selected='true'] { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); }
-:root[data-classic='ide'] :is(.ticket, .ask) { border-width: 1px; border-radius: 3px; }
+:root[data-classic='ide'] .pill { padding: 1px 6px; border: 0; border-radius: var(--ide-radius); font-size: 11px; font-weight: 600; }
+:root[data-classic='ide'] .tab { min-height: 26px; padding: 0 10px; border-width: 1px; border-radius: var(--ide-radius); font: 400 13px var(--body); }
+:root[data-classic='ide'] .tab[aria-selected='true'] { background: var(--ide-fill); border-color: var(--ide-fill); color: var(--ide-fill-ink); }
+:root[data-classic='ide'] :is(.ticket, .ask) { border-width: 1px; border-radius: var(--ide-radius); }
 :root[data-classic='ide'] :is(.ticket b, .ask b) { font: 600 13px var(--display); }
-:root[data-classic='ide'] .ask-input { border-width: 1px; border-radius: 2px; font-size: 13px; }
-:root[data-classic='ide'] .toast { border: 1px solid var(--line); border-radius: 4px; font: 400 13px var(--body); box-shadow: 0 4px 16px var(--ide-shadow); }
+:root[data-classic='ide'] .ask-input { border-width: 1px; border-radius: var(--ide-radius); font-size: 13px; }
+/* The search boxes in Hire, Workers and Memory, and a repo's path, as an editor's: a hairline round its own box colour. */
+:root[data-classic='ide'] :is(.ask-path, .ask-repo) { border-width: 1px; border-radius: var(--ide-radius); background: var(--ide-input); }
+:root[data-classic='ide'] .filter-btn { border-width: 1px; border-radius: var(--ide-radius); }
+:root[data-classic='ide'] .toast { border: 1px solid var(--line); border-radius: var(--ide-radius-big); font: 400 13px var(--body); box-shadow: 0 4px 16px var(--ide-shadow); }
 
 /* The panes butt together from the title bar to the status bar, ruled by single lines. */
 :root[data-classic='ide'] #app[data-view='classic'] {
@@ -4678,8 +4669,8 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #classicEmpty) { right: 0; }
 :root[data-classic='ide'] .classic-empty { border: 0; border-radius: 0; font-size: 13px; }
 :root[data-classic='ide'] .classic-empty :is(.home-head, .home-label) { font-size: 13px; }
-:root[data-classic='ide'] .home-fold { padding: 8px 12px; border-radius: 3px; }
-:root[data-classic='ide'] .home-fold-mark { width: 24px; height: 24px; border-radius: 2px; }
+:root[data-classic='ide'] .home-fold { padding: 8px 12px; border-radius: var(--ide-radius); }
+:root[data-classic='ide'] .home-fold-mark { width: 24px; height: 24px; border-radius: var(--ide-radius); }
 :root[data-classic='ide'] .home-fold-mark .text-icon { width: 14px; height: 14px; }
 :root[data-classic='ide'] .home-fold-words b { font: 600 13px var(--body); }
 :root[data-classic='ide'] .home-fold-words span { font-size: 12px; }
@@ -4714,12 +4705,12 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .panel-resize:is(:hover, .dragging) { box-shadow: inset 2px 0 0 var(--amber); }
 :root[data-classic='ide'] .panel-resize.right:is(:hover, .dragging) { box-shadow: inset -2px 0 0 var(--amber); }
 
-/* The chat as an editor's chat pane: what you send in a ruled box, the worker's words as plain text, its steps in the editor's mono. */
-:root[data-classic='ide'] .msg { font-size: 13px; line-height: 1.5; border-radius: 4px; }
-:root[data-classic='ide'] .msg.you { background: var(--panel-2); color: var(--ink); border: 1px solid var(--line); }
+/* The chat as an editor's chat pane: what you send on a soft tint, the worker's words as plain text, its steps in the editor's mono. */
+:root[data-classic='ide'] .msg { font-size: 13px; line-height: 1.5; border-radius: var(--ide-radius-big); }
+:root[data-classic='ide'] .msg.you { background: var(--hover); color: var(--ink); border: 0; }
 :root[data-classic='ide'] .msg.agent { background: transparent; padding-left: 0; padding-right: 0; }
-:root[data-classic='ide'] .chip-tool { border-style: solid; border-radius: 3px; font: 12px var(--mono); }
-:root[data-classic='ide'] .pf :is(input, textarea) { min-height: 32px; border-width: 1px; border-radius: 2px; background: var(--ide-input); font-size: 13px; }
+:root[data-classic='ide'] .chip-tool { border-style: solid; border-radius: var(--ide-radius); font: 12px var(--mono); }
+:root[data-classic='ide'] .pf :is(input, textarea) { min-height: 32px; border-width: 1px; border-radius: var(--ide-radius-big); background: var(--ide-input); font-size: 13px; }
 :root[data-classic='ide'] .pf textarea { padding: 6px 8px; line-height: 18px; }
 :root[data-classic='ide'] .pf .btn { min-height: 32px; }
 :root[data-classic='ide'] .pf .attach { min-width: 32px; padding: 0 6px; }
@@ -4751,8 +4742,8 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] #app .music-toggle { right: 0; }
 :root[data-classic='ide'] #app .viewbar { right: 38px; bottom: 0; gap: 0; }
 :root[data-classic='ide'] #app .views { gap: 0; }
-:root[data-classic='ide'] #app .classic-looks { bottom: calc(100% + 4px); padding: 4px; border: 1px solid var(--line); border-radius: 3px; box-shadow: 0 2px 8px var(--ide-shadow); }
-:root[data-classic='ide'] #app .classic-look { padding: 4px 8px; border-radius: 2px; font: 400 13px var(--body); }
+:root[data-classic='ide'] #app .classic-looks { bottom: calc(100% + 4px); padding: 4px; border: 1px solid var(--line); border-radius: var(--ide-radius-big); box-shadow: 0 2px 8px var(--ide-shadow); }
+:root[data-classic='ide'] #app .classic-look { padding: 4px 8px; border-radius: var(--ide-radius); font: 400 13px var(--body); }
 :root[data-classic='ide'] #app .classic-look:hover { background: var(--ide-select); }
 :root[data-classic='ide'] #app :is(.phone-btn svg, .update-badge svg, .music-toggle .btn-icon) { width: 16px; height: 16px; }
 :root[data-classic='ide'] #app .phone-btn:has(.phone-dot.off) svg { color: inherit; opacity: 0.7; }
@@ -4822,6 +4813,7 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { d
 }
 /* In the IDE style the HUD is the title bar's strip, so the part left of it, behind the window buttons and the toggle, is that strip too: the same colour, height and rule. */
 :root[data-classic='ide'] #app[data-view='classic'] .titlebar { height: 40px; background: var(--ide-title); border-bottom: 1px solid var(--line); box-sizing: border-box; }
+:root[data-classic='ide'] .titlebar-toggle { border-radius: var(--ide-radius); }
 
 /* ---------- Classic: the right pane's tiles (ui/tools-pane.ts) ---------- */
 
@@ -4838,7 +4830,7 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { d
 .tools-tile-words { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .tools-tile-words b { font: 600 14px var(--display); }
 .tools-tile-words span { color: var(--muted); }
-:root[data-classic='ide'] .tools-tile { border-radius: 3px; }
+:root[data-classic='ide'] .tools-tile { border-radius: var(--ide-radius); }
 :root[data-classic='ide'] .tools-tile-words b { font: 600 13px var(--body); }
 /* Its toggle is the last of the HUD's, on the right of the title bar's row, as high and as far in as the left pane's toggle is on the left. */
 .titlebar-toggle[hidden] { display: none; }
