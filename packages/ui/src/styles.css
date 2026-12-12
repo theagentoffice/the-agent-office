@@ -4646,9 +4646,15 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .ph { gap: 4px; border-bottom-width: 1px; }
 :root[data-classic='ide'] .pf { border-top-width: 1px; }
 :root[data-classic='ide'] .ph h2 { font: 600 14px var(--display); }
+/* The rules inside a panel single lines too, as .ph's and .pf's are: Settings' side menu, the diff's file list, the bars over the chat's box, and the rest. */
+:root[data-classic='ide'] :is(
+  .settings-nav, .diff-side, .diff-stale, .preview-tabs, .preview-calls, .terminal-body .diff-note, .pr-watch-bar, .readout-bar, .queue-bar,
+  .agent-picker-head, .tickets-head, .library-scope-bar, .library-toolbar, .library-discovered, .automation-divider, .automation-group,
+  .standup-header, .standup-slack-footer
+) { border-width: 1px; }
 :root[data-classic='ide'] .close { width: 26px; height: 26px; border: 0; border-radius: var(--ide-radius); }
 :root[data-classic='ide'] .close:hover { background: var(--hover); }
-:root[data-classic='ide'] .pill { padding: 1px 6px; border: 0; border-radius: var(--ide-radius); font-size: 11px; font-weight: 600; }
+:root[data-classic='ide'] .pill { padding: 2px 8px; border: 0; border-radius: var(--ide-radius); font-size: 11px; font-weight: 600; }
 :root[data-classic='ide'] .tab { min-height: 26px; padding: 0 10px; border-width: 1px; border-radius: var(--ide-radius); font: 400 13px var(--body); }
 :root[data-classic='ide'] .tab[aria-selected='true'] { background: var(--ide-fill); border-color: var(--ide-fill); color: var(--ide-fill-ink); }
 :root[data-classic='ide'] :is(.ticket, .ask) { border-width: 1px; border-radius: var(--ide-radius); }
