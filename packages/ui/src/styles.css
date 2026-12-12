@@ -4565,7 +4565,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .hud { padding-bottom: 0; }
 :root[data-classic='ide'] .space-tab-wrap { color: var(--ink); }
 :root[data-classic='ide'] :is(.space-tab-wrap, .space-more, .space-add) { margin-bottom: 3px; }
-:root[data-classic='ide'] .space-tab-wrap.on { height: 35px; margin-bottom: -1px; border-radius: 0; background: var(--panel); color: var(--ink); box-shadow: inset 0 2px 0 var(--amber); }
+:root[data-classic='ide'] .space-tab-wrap.on { height: 35px; margin-bottom: -1px; border-radius: 0; background: var(--panel); color: var(--ink); box-shadow: inset 0 2px 0 var(--amber), inset 1px 0 0 var(--line), inset -1px 0 0 var(--line); }
 :root[data-classic='ide'] .space-tab { border-radius: var(--ide-radius); font: 400 13px var(--body); }
 :root[data-classic='ide'] .space-tab-wrap:has(.space-tab:focus-visible) { outline: 1px solid var(--amber); outline-offset: -1px; }
 :root[data-classic='ide'] .space-add { width: 28px; }
