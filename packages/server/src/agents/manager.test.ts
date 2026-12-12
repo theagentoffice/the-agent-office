@@ -8,10 +8,10 @@ import { EventBus } from '../bus.js';
 import { DEFAULT_CONFIG, setActiveUsername } from '../config.js';
 import { openDb, Repositories } from '../db/index.js';
 import type { Game } from '../game/index.js';
-import { autoWorkerName, CLAUDE_MODEL_MENU, INTER_WORKER_LIMITS, isMidTurn, MAX_SPACES, type Agent, type ServerEvent, type BackgroundAgent, type ModelMenu, type PreviewState, type QuestionAnswers, type QuestionRequest, type RunnerMode, type SlashCommand, type Ticket, type WorkerSetup, canWatchPr, prWatchLine, reviewActions, viewPrUrl } from '../protocol.js';
+import { autoWorkerName, CLAUDE_MODEL_MENU, INTER_WORKER_LIMITS, isMidTurn, MAX_SPACES, type Agent, type ServerEvent, type BackgroundAgent, type Memory, type ModelMenu, type PreviewState, type QuestionAnswers, type QuestionRequest, type RunnerMode, type SlashCommand, type Ticket, type WorkerSetup, canWatchPr, prWatchLine, reviewActions, viewPrUrl } from '../protocol.js';
 import type { WorkSources } from '../sources/work-source.js';
 import { makePermissionRequest, NO_WORKTREE_YET, sessionRuleForToolCall, type RunnerEvent } from './events.js';
-import { AgentManager, type JobEvent, checkPersonas, checkSetup, CODEX_QUESTIONS, HireError, MESSAGE_LINKS, namedModels, officeToolName, PAM_BRIEF, PAM_ID, PLAIN_AUDIENCE, personaName, PR_STUDY_CHIP, REVIEWER_TASK } from './manager.js';
+import { AgentManager, type JobEvent, checkPersonas, checkSetup, CODEX_QUESTIONS, HireError, MESSAGE_LINKS, namedModels, officeToolName, PAM_BRIEF, PAM_ID, PLAIN_AUDIENCE, personaName, PR_STUDY_CHIP, prFixMessage, REVIEWER_TASK } from './manager.js';
 import { CHECKPOINT_PROMPT, COMPACT_PROMPT } from './compact.js';
 import { officeSecrets } from '../secrets.js';
 import { CLI_SHAPES, type CliShape } from './process-tree.js';
@@ -22,6 +22,7 @@ import { SecretStore } from '../secrets.js';
 import { DriveError, NO_DESKTOP, OffAppError, type DriveAsk, type DriveResult } from '../preview-drive.js';
 import { MASK } from '../skills/mcp.js';
 import { osVersion } from '../tracking/error-signature.js';
+import { PUSH_RECALL } from '../memory/brief.js';
 
 class FakeRunner extends BaseRunner {
   readonly mode: RunnerMode = 'acp';
@@ -4068,6 +4069,25 @@ describe('cleaning up a worker\'s worktree', () => {
   });
 });
 
+const OPEN_PR_NOW = 'Push your branch and open the PR now, then print its link on its own line.';
+const PUSH_LESSON = { id: 9, lesson: 'Push over SSH with the github.com-personal alias', kind: 'gotcha', source: 'worker', files: [] } as unknown as Memory;
+
+/** What the lessons on pushing search finds, what the message then ends with, and the lessons noted as read. */
+const PUSH_SEARCHES = [
+  { found: 'a lesson', search: async () => [{ memory: PUSH_LESSON, score: 0.6 }], note: `\n\n## Before you push\n\n- [id=9] ${PUSH_LESSON.lesson}`, read: [[9]] },
+  { found: 'no lesson', search: async () => [], note: `\n\n${PUSH_RECALL}`, read: [] },
+  { found: 'the search failing', search: async () => { throw new Error('database is locked'); }, note: '', read: [] },
+];
+
+/** Answers the memory search with `search`, and returns the lessons the worker is noted as reading. */
+function stubPushSearch(manager: AgentManager, search: () => Promise<unknown>): number[][] {
+  const memory = manager['repos'].memory;
+  memory.search = search as typeof memory.search;
+  const read: number[][] = [];
+  memory.recordUsage = (ids) => { read.push(ids); };
+  return read;
+}
+
 describe('PR watcher integration', () => {
   const PR3 = 'https://github.com/acme/app/pull/3';
 
@@ -4908,6 +4928,26 @@ describe('PR watcher integration', () => {
       manager.stopPrWatcher();
     }
   });
+
+  for (const { found, search, note, read } of PUSH_SEARCHES) {
+    it(`sends the lessons on pushing after the review lessons with a PR's problems, given ${found}`, async () => {
+      const { manager, runner, id, live } = await adaWithPr();
+      try {
+        live.record.repoPath = '/tmp/agent-office-test';
+        live.record.prWatch = { on: true, checking: false, lastCheckedAt: null, lastResult: null };
+        const noted = stubPushSearch(manager, search);
+        const review = { kind: 'review' as const, authors: ['lead'], comments: 1, changesRequested: false, url: PR3, threads: [{ reviewer: 'lead', url: `${PR3}#discussion_r1` }] };
+        await manager['handlePrEvent']({
+          agentId: id, agentName: 'Ada', prUrl: PR3, repo: 'acme/app', number: 3, branch: 'fix-x',
+          problems: [review],
+        });
+        assert.ok(runner.prompts[0]!.endsWith(`${prFixMessage([review], 'fix-x')}${note}`), runner.prompts[0]);
+        assert.deepEqual(noted, read);
+      } finally {
+        manager.stopPrWatcher();
+      }
+    });
+  }
 
   it('sends nothing for a poll that ends after watching was turned off', async () => {
     const { manager, runner, id } = await adaWithPr();
@@ -5851,8 +5891,29 @@ describe('review before the PR', () => {
     const { manager, ada, rex } = await underReview();
     await manager.dismissReviewer(rex.id, 'needs_user');
     await manager.openPr(ada.id);
-    assert.equal(ada.runner.prompts.at(-1), 'Push your branch and open the PR now, then print its link on its own line.');
+    assert.equal(ada.runner.prompts.at(-1), `${OPEN_PR_NOW}\n\n${PUSH_RECALL}`);
   });
+
+  for (const { found, search, note, read } of PUSH_SEARCHES) {
+    it(`sends the lessons on pushing with a passed review, given ${found}`, async () => {
+      const { manager, ada, rex } = await underReview();
+      const noted = stubPushSearch(manager, search);
+      await manager.dismissReviewer(rex.id, 'approved');
+      await tick();
+      await tick();
+      assert.equal(ada.runner.prompts.at(-1), `The review passed for abc1234. ${OPEN_PR_NOW}${note}`);
+      assert.deepEqual(noted, read);
+    });
+
+    it(`sends the lessons on pushing with Open the PR, given ${found}`, async () => {
+      const { manager, ada, rex } = await underReview();
+      await manager.dismissReviewer(rex.id, 'needs_user');
+      const noted = stubPushSearch(manager, search);
+      await manager.openPr(ada.id);
+      assert.equal(ada.runner.prompts.at(-1), `${OPEN_PR_NOW}${note}`);
+      assert.deepEqual(noted, read);
+    });
+  }
 
   it('Open the PR refuses a worker with a PR, with no branch, or not in the office', async () => {
     const { manager, ada, adaLive } = await underReview();
