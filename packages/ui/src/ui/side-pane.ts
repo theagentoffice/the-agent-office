@@ -16,6 +16,16 @@ const HIDDEN_KEY = 'agent-office.sideHidden';
 /** How far the middle pane's edge is dragged right, with the left pane hidden, to bring it out. */
 const REVEAL_AFTER = 24;
 
+/** The tab a key moves to along the strip, as a tablist does: the arrows round it, Home and End to its ends. Null for any other key. */
+export function tabMove<T>(ids: readonly T[], current: T, key: string): T | null {
+  const at = ids.indexOf(current);
+  if (key === 'ArrowRight') return ids[(at + 1) % ids.length]!;
+  if (key === 'ArrowLeft') return ids[(at - 1 + ids.length) % ids.length]!;
+  if (key === 'Home') return ids[0]!;
+  if (key === 'End') return ids[ids.length - 1]!;
+  return null;
+}
+
 /** The patch the toggle makes: hide the open one of Hire, Workers and Goals, or else open the one last shown. */
 export function sideToggle(open: SideOpen, last: SideTab): SideOpen {
   if (open.ticketPanelOpen || open.workersOpen || open.goalsOpen) return { ticketPanelOpen: false, workersOpen: false, goalsOpen: false };
@@ -46,10 +56,23 @@ export function mountSidePane(store: Store): void {
       button.type = 'button';
       button.setAttribute('role', 'tab');
       button.setAttribute('aria-selected', String(tab.id === own.id));
+      button.setAttribute('aria-controls', tab.panel);
+      button.dataset.tab = tab.id;
+      // Only the tab shown is in the Tab order; the arrows move along the strip.
+      button.tabIndex = tab.id === own.id ? 0 : -1;
       // Clicking the one already shown does nothing; the toggle is what hides the pane.
       button.addEventListener('click', () => tab.id !== own.id && $(tab.button).click());
       strip.appendChild(button);
     }
+    strip.addEventListener('keydown', (e) => {
+      const to = tabMove(tabs.map((t) => t.id), own.id, e.key);
+      if (!to) return;
+      e.preventDefault();
+      const tab = tabs.find((t) => t.id === to)!;
+      if (to !== own.id) $(tab.button).click();
+      // Each panel has its own strip, so the keyboard lands on the same tab in the one now shown.
+      $(tab.panel).querySelector<HTMLElement>(`.side-tabs [data-tab="${to}"]`)?.focus();
+    });
     $(own.panel).prepend(strip);
   }
 

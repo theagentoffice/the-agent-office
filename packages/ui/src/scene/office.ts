@@ -1108,7 +1108,7 @@ export function mountOffice(store: Store): void {
           icon.style.setProperty('--st', status.color);
           w.el.appendChild(icon);
         }
-        w.el.setAttribute('aria-label', `${w.name}, ${displayKey(w.ticketKey)}, ${status.label}${w.model ? `, ${w.model}` : ''}: ${text}`);
+        w.el.setAttribute('aria-label', `${w.name}, ${displayKey(w.ticketKey)}${w.goalTag ? `, ${w.goalTag}` : ''}, ${status.label}${w.model ? `, ${w.model}` : ''}: ${text}`);
         resized = true;
       }
       // Measured here, when the size changes, so the frame loop never forces a layout.

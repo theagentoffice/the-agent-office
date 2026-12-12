@@ -108,6 +108,15 @@ describe('loading the config', () => {
     assert.equal(loadConfig().workersSort, 'oldest');
   });
 
+  it('keeps hand-edited goal limits that are whole numbers from 1 to 20, and puts any other back to the default (issue #72)', () => {
+    write({ goals: { maxTasks: 4, maxRunning: 3 } });
+    assert.deepEqual(loadConfig().goals, { maxTasks: 4, maxRunning: 3 });
+    for (const goals of [{ maxTasks: 0, maxRunning: 'two' }, { maxTasks: 2.5, maxRunning: -1 }, { maxTasks: 99, maxRunning: null }, 'lots']) {
+      write({ goals });
+      assert.deepEqual(loadConfig().goals, { maxTasks: 6, maxRunning: 2 }, JSON.stringify(goals));
+    }
+  });
+
   it("drops the old Telegram settings, and keeps the rest", () => {
     write({ configVersion: 2, telegram: { enabled: true, pollSeconds: 30 }, messageStyle: 'plain' });
     assert.equal('telegram' in loadConfig(), false);

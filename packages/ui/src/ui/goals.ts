@@ -276,8 +276,13 @@ export function mountGoalsPanel(store: Store): void {
 /** Opens the Goals tab on a goal; set once the tab is mounted. */
 let showGoal: (id: number) => void = () => undefined;
 
-/** Made once per message and kept current from the goal, which the chat's redraws put back in place. */
-const planCards = new Map<number, { card: HTMLElement; draw: () => void }>();
+/**
+ * Made once per message and kept current from the goal, which the chat's
+ * redraws put back in place. Keyed by more than the id, which another
+ * account's database hands out again.
+ */
+const planCards = new Map<string, { card: HTMLElement; draw: () => void }>();
+const cardKey = (m: Message): string => `${m.agentId}:${m.id}:${m.createdAt}:${m.goalId}`;
 
 /**
  * Pam's plan card: the numbered tasks, each with its repo, what it waits on
@@ -286,7 +291,7 @@ const planCards = new Map<number, { card: HTMLElement; draw: () => void }>();
  * Drawn from the goal in the store, so it follows every goal.updated.
  */
 export function planCard(store: Store, m: Message & { goalId: number }): HTMLElement {
-  const made = planCards.get(m.id);
+  const made = planCards.get(cardKey(m));
   if (made) {
     made.draw();
     return made.card;
@@ -355,7 +360,8 @@ export function planCard(store: Store, m: Message & { goalId: number }): HTMLEle
     if (focused) card.querySelector<HTMLElement>(`[data-focus="${focused}"]`)?.focus();
   };
   draw();
-  planCards.set(m.id, { card, draw });
-  store.subscribe(draw);
+  planCards.set(cardKey(m), { card, draw });
+  // A card out of the chat waits for the chat to put it back, which draws it then.
+  store.subscribe(() => card.isConnected && draw());
   return card;
 }

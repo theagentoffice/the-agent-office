@@ -984,8 +984,8 @@ export class Repositories {
     return row ? this.toGoal(row) : null;
   }
 
-  /** Goals newest first, those in `states` only when given. */
-  listGoals(states?: readonly GoalState[], limit = 50): Goal[] {
+  /** Goals newest first, those in `states` only when given, the first `limit` only when given. */
+  listGoals(states?: readonly GoalState[], limit = -1): Goal[] {
     const rows = (states
       ? this.db.prepare(`SELECT * FROM goals WHERE state IN (${states.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT ?`).all(...states, limit)
       : this.db.prepare('SELECT * FROM goals ORDER BY id DESC LIMIT ?').all(limit)) as GoalRow[];

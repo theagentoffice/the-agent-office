@@ -102,14 +102,26 @@ function andList(items: string[]): string {
   return items.length <= 1 ? items[0] ?? '' : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 }
 
+/** What a hire that waits at the door reports back, and asks, before and when a desk frees up. */
+export interface QueuedHire {
+  /** It was seated. */
+  onHired: (agent: Agent) => void;
+  /** Asked just before it is seated: false drops it, as when its goal was paused, cancelled or changed. */
+  stillWanted: () => boolean;
+  /** It was dropped: `why` it could not be seated, or null when it was no longer wanted. */
+  onDropped: (why: string | null) => void;
+}
+
 /** What the runner needs from the office: hiring through the normal path, its workers, and Pam's chat. */
 export interface GoalOffice {
   /**
    * Hires a worker for a task through the normal hire path, its desks and
-   * queue: the worker, or 'queued' when it waits at the door, in which case
-   * `onHired` runs once it is seated. Throws why nobody could be hired.
+   * queue: the worker, or 'queued' when it waits at the door, which reports
+   * back through `queued`. Throws why nobody could be hired.
    */
-  hire(goal: Goal, task: GoalTask, onHired: (agent: Agent) => void): Promise<Agent | 'queued'>;
+  hire(goal: Goal, task: GoalTask, queued: QueuedHire): Promise<Agent | 'queued'>;
+  /** Drops a goal's hires waiting at the door, as it is paused, cancelled or changed; each reports back through onDropped. */
+  unqueue(goalId: number): void;
   /** A worker at a desk, or null once it has left. */
   worker(id: string): Agent | null;
   /** Says something in Pam's chat, which she is told with the user's next message. */
@@ -122,6 +134,8 @@ export interface GoalOffice {
 
 /** How long the runner gathers what Pam is told, so things that happen together reach her as one message. */
 const NOTE_DELAY_MS = 1500;
+/** The meta key holding what Pam has yet to be told, so a crash in the gathering moment loses none of it. */
+const NOTES_KEY = 'goal_notes';
 
 /**
  * Runs the goals Pam plans (issue #72). The plan and every task's state live
@@ -144,9 +158,9 @@ export class GoalRunner {
     private readonly noteDelayMs = NOTE_DELAY_MS,
   ) {}
 
-  /** The goals for the snapshot and the Goals tab: every one but those discarded, newest first. */
+  /** The goals for the snapshot and the Goals tab: every one but those discarded, newest first, so every plan card finds its goal. */
   list(): Goal[] {
-    return this.store.listGoals(['proposed', 'running', 'paused', 'done', 'cancelled'], 30);
+    return this.store.listGoals(['proposed', 'running', 'paused', 'done', 'cancelled']);
   }
 
   get(id: unknown): Goal {
@@ -182,7 +196,9 @@ export class GoalRunner {
       if (!same) throw new GoalError(`Task #${old.n} has started, so it stays as it is: keep it at #${old.n} with the same title, repo, brief and after.`);
       next[old.n - 1] = old;
     }
-    return this.save({ ...goal, title: plan.title, warnings, tasks: next, state: 'proposed' });
+    const changed = this.save({ ...goal, title: plan.title, warnings, tasks: next, state: 'proposed' });
+    this.office.unqueue(goal.id);
+    return changed;
   }
 
   /** The user approved the plan: it runs, and its first tasks start. */
@@ -211,7 +227,9 @@ export class GoalRunner {
   pause(id: unknown): Goal {
     const goal = this.get(id);
     if (goal.state !== 'running') throw new GoalError(`Goal ${goal.id} is not running.`);
-    return this.save({ ...goal, state: 'paused' });
+    const paused = this.save({ ...goal, state: 'paused' });
+    this.office.unqueue(goal.id);
+    return paused;
   }
 
   resume(id: unknown): Goal {
@@ -226,7 +244,9 @@ export class GoalRunner {
   cancel(id: unknown): Goal {
     const goal = this.get(id);
     if (goalClosed(goal)) throw new GoalError(`Goal ${goal.id} is already ${GOAL_STATE_LABELS[goal.state].toLowerCase()}.`);
-    return this.save({ ...goal, state: 'cancelled' });
+    const cancelled = this.save({ ...goal, state: 'cancelled' });
+    this.office.unqueue(goal.id);
+    return cancelled;
   }
 
   /**
@@ -283,7 +303,11 @@ export class GoalRunner {
       this.starting.add(key);
       try {
         const latest = this.store.getGoal(id)!;
-        const hired = await this.office.hire(latest, task, (agent) => this.hired(id, task.n, agent));
+        const hired = await this.office.hire(latest, task, {
+          onHired: (agent) => this.hired(id, task.n, agent),
+          stillWanted: () => this.stillQueued(id, task.n),
+          onDropped: (why) => this.dropped(id, task.n, why),
+        });
         if (hired === 'queued') {
           if (this.stillWaiting(id, task.n)) this.setTask(id, task.n, { state: 'queued' });
           said.push(`#${task.n} ${task.title} is queued for a free desk.`);
@@ -329,6 +353,31 @@ export class GoalRunner {
     return !!task && !task.agentId && (task.state === 'waiting' || task.state === 'queued');
   }
 
+  /** Whether a hire waiting at the door may still be seated: its goal runs, and its task still waits for it. */
+  private stillQueued(id: number, n: number): boolean {
+    const goal = this.store.getGoal(id);
+    const task = goal?.tasks.find((t) => t.n === n);
+    return goal?.state === 'running' && task?.state === 'queued' && !task.agentId;
+  }
+
+  /**
+   * A hire that waited at the door was dropped: no longer wanted, so its task
+   * waits to start again once the goal runs, or it could not be seated, so it
+   * failed with why, for Retry, and Pam hears of it.
+   */
+  private dropped(id: number, n: number, why: string | null): void {
+    const goal = this.store.getGoal(id);
+    const task = goal?.tasks.find((t) => t.n === n);
+    if (!goal || !task || task.state !== 'queued' || task.agentId) return;
+    if (why === null) {
+      this.setTask(id, n, { state: 'waiting' });
+      return;
+    }
+    const reason = `No worker could be hired: ${why}`;
+    const failed = this.setTask(id, n, { state: 'failed', reason });
+    if (!goalClosed(failed)) this.note(failed, `#${n} ${task.title} failed. ${reason}`);
+  }
+
   /** The goal and task a worker is on, from its own goal. */
   private taskOf(agent: Pick<Agent, 'id' | 'goalId'>): { goal: Goal; task: GoalTask } | null {
     if (agent.goalId == null) return null;
@@ -337,9 +386,10 @@ export class GoalRunner {
     return goal && task ? { goal, task } : null;
   }
 
-  /** Whether a worker's PR merges itself: it is on a task of a goal that runs. */
+  /** Whether a worker's PR merges itself: it is on a task of a goal that runs, and the user hasn't skipped that task. */
   autoMerges(agent: Pick<Agent, 'id' | 'goalId'>): boolean {
-    return this.taskOf(agent)?.goal.state === 'running';
+    const found = this.taskOf(agent);
+    return found?.goal.state === 'running' && found.task.state !== 'skipped';
   }
 
   /**
@@ -405,6 +455,9 @@ export class GoalRunner {
    * worker may have merged, failed or left meanwhile. Hires nothing; startAll does.
    */
   restore(): void {
+    // What Pam had yet to be told when the office stopped, told now, in the account it is about.
+    this.notes = savedNotes(this.store.getMeta(NOTES_KEY));
+    if (this.notes.length) this.flush();
     for (const goal of this.store.listGoals(['proposed', 'running', 'paused'])) {
       let changed = false;
       const tasks = goal.tasks.map((task): GoalTask => {
@@ -426,9 +479,13 @@ export class GoalRunner {
         }
         return task;
       });
-      if (!changed) continue;
-      const saved = this.save({ ...goal, tasks });
-      if (saved.tasks.every(taskFinished) && saved.state !== 'proposed') this.save({ ...saved, state: 'done' });
+      // A goal whose last task finished just before the office stopped is done, though nothing else changed.
+      const finished = tasks.every(taskFinished) && goal.state !== 'proposed';
+      if (!changed && !finished) continue;
+      const saved = changed ? this.save({ ...goal, tasks }) : goal;
+      if (!finished) continue;
+      const done = this.save({ ...saved, state: 'done' });
+      this.note(done, `Done: all ${done.tasks.length} tasks are finished.`);
     }
   }
 
@@ -444,6 +501,7 @@ export class GoalRunner {
   /** What Pam is told, gathered for a moment so things that happen together reach her as one message. */
   private note(goal: Goal, line: string): void {
     this.notes.push({ goal: goal.title, line });
+    this.store.setMeta(NOTES_KEY, JSON.stringify(this.notes));
     if (this.noteTimer) return;
     this.noteTimer = setTimeout(() => this.flush(), this.noteDelayMs);
     this.noteTimer.unref?.();
@@ -456,6 +514,7 @@ export class GoalRunner {
     const notes = this.notes;
     this.notes = [];
     if (!notes.length) return;
+    this.store.setMeta(NOTES_KEY, '[]');
     const goals = [...new Set(notes.map((n) => n.goal))];
     const text = goals
       .map((g) => [`**Goal: ${g}**`, ...notes.filter((n) => n.goal === g).map((n) => `- ${n.line}`)].join('\n'))
@@ -481,6 +540,16 @@ export class GoalRunner {
 
   private publish(goal: Goal): void {
     this.bus.emit({ type: 'goal.updated', goal });
+  }
+}
+
+/** What Pam had yet to be told, as saved; nothing for anything that isn't. */
+function savedNotes(raw: string | null): Array<{ goal: string; line: string }> {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((n): n is { goal: string; line: string } => typeof n?.goal === 'string' && typeof n?.line === 'string') : [];
+  } catch {
+    return [];
   }
 }
 

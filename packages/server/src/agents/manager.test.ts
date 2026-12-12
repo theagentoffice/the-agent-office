@@ -7441,7 +7441,7 @@ describe("Pam's introduction and PR study offers (issue #602)", () => {
     const { manager, pam, pamSaid, tracked, events } = introducing(null);
     await manager.introducePam();
     const [intro] = pamSaid();
-    assert.match(intro!, /^Hi, I'm Pam, the office secretary\./);
+    assert.match(intro!, /^Hi, I'm Pam, the office manager\./);
     assert.match(intro!, /"Tell Ada to add tests"/);
     assert.doesNotMatch(intro!, /merged PRs/);
     assert.deepEqual(pam().suggestions, ['Hire a worker for a ticket', 'What is everyone working on?']);

@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { EventBus } from '../bus.js';
 import { openDb, Repositories } from '../db/index.js';
 import type { Agent, AgentStatus, Goal } from '../protocol.js';
-import { findLoop, GoalError, GoalRunner, readPlan, taskBrief, type GoalOffice, type Plan } from './goals.js';
+import { findLoop, GoalError, GoalRunner, readPlan, taskBrief, type GoalOffice, type Plan, type QueuedHire } from './goals.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -12,7 +12,8 @@ const task = (title: string, after: number[] = [], repo = 'web') => ({ title, re
 
 /**
  * A runner over a real database, with a stand-in office: each hire seats a
- * worker at once, or queues it while `full`, and Pam's chat is a list.
+ * worker at once, or queues it while `full` until `free` seats it as the
+ * office's queue does, and Pam's chat is a list.
  */
 function office(opts: { maxRunning?: number } = {}) {
   const repos = new Repositories(openDb(':memory:'));
@@ -22,7 +23,8 @@ function office(opts: { maxRunning?: number } = {}) {
   const told: string[] = [];
   const resumed: string[] = [];
   const rechecked: string[] = [];
-  const queued: Array<() => void> = [];
+  const queued: Array<{ goalId: number; seat: () => Agent; hire: QueuedHire }> = [];
+  const unqueued: number[] = [];
   const events: Goal[] = [];
   bus.subscribe((e) => {
     if (e.type === 'goal.updated') events.push(e.goal);
@@ -36,13 +38,20 @@ function office(opts: { maxRunning?: number } = {}) {
     return agent;
   };
   const fake: GoalOffice = {
-    hire: async (goal, t, onHired) => {
+    hire: async (goal, t, hire) => {
       if (refuse) throw new Error(refuse);
       if (full) {
-        queued.push(() => onHired(seat(goal, t.n)));
+        queued.push({ goalId: goal.id, seat: () => seat(goal, t.n), hire });
         return 'queued';
       }
       return seat(goal, t.n);
+    },
+    unqueue: (goalId) => {
+      unqueued.push(goalId);
+      for (const q of queued.filter((q) => q.goalId === goalId)) {
+        queued.splice(queued.indexOf(q), 1);
+        q.hire.onDropped(null);
+      }
     },
     worker: (id) => workers.get(id) ?? null,
     tellPam: (text) => told.push(text),
@@ -57,7 +66,14 @@ function office(opts: { maxRunning?: number } = {}) {
   };
   const propose = (plan: Plan, warnings: string[] = []) => runner.propose(plan, plan.tasks.map((t) => `/code/${t.repo}`), warnings);
   const states = (id: number) => repos.getGoal(id)!.tasks.map((t) => `#${t.n} ${t.state}`);
-  return { repos, bus, runner, workers, hired, told, resumed, rechecked, queued, events, set, propose, states, fake, full: (on: boolean) => (full = on), refuse: (why: string | null) => (refuse = why) };
+  /** A desk frees: the first hire at the door is asked if it is still wanted, then seated, or it fails with `fail`. */
+  const free = (fail?: string) => {
+    const q = queued.shift()!;
+    if (!q.hire.stillWanted()) return q.hire.onDropped(null);
+    if (fail) return q.hire.onDropped(fail);
+    q.hire.onHired(q.seat());
+  };
+  return { repos, bus, runner, workers, hired, told, resumed, rechecked, queued, unqueued, events, set, propose, states, fake, free, full: (on: boolean) => (full = on), refuse: (why: string | null) => (refuse = why) };
 }
 
 describe('readPlan: what propose_plan refuses (issue #72)', () => {
@@ -119,9 +135,64 @@ describe('GoalRunner', () => {
     o.runner.approve(goal.id);
     await tick();
     assert.deepEqual(o.states(goal.id), ['#1 queued']);
-    o.queued.shift()!();
+    o.free();
     assert.deepEqual(o.states(goal.id), ['#1 working']);
     assert.equal(o.repos.getGoal(goal.id)!.tasks[0]!.agentId, `a-${goal.id}-1`);
+  });
+
+  it('takes a queued hire back when its goal is paused, cancelled or changed, and hires again on resume', async () => {
+    for (const step of ['pause', 'cancel', 'update'] as const) {
+      const o = office();
+      const goal = o.propose(readPlan({ title: 'Wait', tasks: [task('A')] }, 6));
+      o.full(true);
+      o.runner.approve(goal.id);
+      await tick();
+      if (step === 'pause') o.runner.pause(goal.id);
+      if (step === 'cancel') o.runner.cancel(goal.id);
+      if (step === 'update') o.runner.update(goal.id, readPlan({ title: 'Wait', tasks: [task('A'), task('B')] }, 6), ['/code/web', '/code/web'], []);
+      assert.deepEqual(o.unqueued, [goal.id], step);
+      assert.deepEqual(o.queued, [], `${step}: nobody waits at the door for it`);
+      assert.equal(o.states(goal.id)[0], '#1 waiting', step);
+      assert.deepEqual(o.hired, [], step);
+    }
+    // Resumed, it queues afresh and is seated once a desk frees.
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Back', tasks: [task('A')] }, 6));
+    o.full(true);
+    o.runner.approve(goal.id);
+    await tick();
+    o.runner.pause(goal.id);
+    o.runner.resume(goal.id);
+    await tick();
+    assert.deepEqual(o.states(goal.id), ['#1 queued']);
+    o.free();
+    assert.deepEqual([o.hired, o.states(goal.id)], [['#1'], ['#1 working']]);
+  });
+
+  it('seats nobody for a queued task its goal no longer wants when a desk frees, as when the hire outlived a pause', async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Late', tasks: [task('A')] }, 6));
+    o.full(true);
+    o.runner.approve(goal.id);
+    await tick();
+    // Paused straight in the database, as if the office's queue had not been told.
+    o.repos.saveGoal({ ...o.repos.getGoal(goal.id)!, state: 'paused' });
+    o.free();
+    assert.deepEqual(o.hired, []);
+    assert.deepEqual(o.states(goal.id), ['#1 waiting']);
+  });
+
+  it('fails a queued task whose hire failed once a desk freed, and tells Pam why', async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Door', tasks: [task('A')] }, 6));
+    o.full(true);
+    o.runner.approve(goal.id);
+    await tick();
+    o.free('Claude Code is not logged in.');
+    const [t] = o.repos.getGoal(goal.id)!.tasks;
+    assert.deepEqual([t!.state, t!.reason], ['failed', 'No worker could be hired: Claude Code is not logged in.']);
+    await tick();
+    assert.match(o.told[0]!, /#1 A failed\. No worker could be hired: Claude Code is not logged in\./);
   });
 
   it('tells Pam once, in one message, what happened together, and nothing more while it stays so', async () => {
@@ -213,6 +284,18 @@ describe('GoalRunner', () => {
     assert.equal(o.runner.autoMerges(worker), false);
   });
 
+  it("stops merging a task's PR itself once the user skips the task", async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Skip', tasks: [task('A'), task('B')] }, 6));
+    o.runner.approve(goal.id);
+    await tick();
+    const worker = o.workers.get(`a-${goal.id}-1`)!;
+    o.set(worker.id, 'review', { prUrl: 'https://github.com/acme/web/pull/1' });
+    assert.equal(o.runner.autoMerges(worker), true);
+    await o.runner.taskAction(goal.id, 1, 'skip');
+    assert.equal(o.runner.autoMerges(worker), false);
+  });
+
   it('retries a worker that hit an error, a refused PR, or a task whose worker left; skips a task so what waits on it starts', async () => {
     const o = office();
     const goal = o.propose(readPlan({ title: 'Retry', tasks: [task('A'), task('B'), task('C', [1, 2])] }, 6));
@@ -249,11 +332,11 @@ describe('GoalRunner', () => {
       const slow = new Promise<void>((resolve) => (finish = resolve));
       const goal = o.propose(readPlan({ title: 'Race', tasks: [task('A'), task('B', [1])] }, 6));
       const hire = o.fake.hire;
-      o.fake.hire = async (g, t, onHired) => {
-        if (t.n !== 1) return hire(g, t, onHired);
+      o.fake.hire = async (g, t, queued) => {
+        if (t.n !== 1) return hire(g, t, queued);
         await slow;
         if (outcome === 'fails') throw new Error('Claude Code is not logged in.');
-        return hire(g, t, onHired);
+        return hire(g, t, queued);
       };
       o.runner.approve(goal.id);
       await tick();
@@ -306,6 +389,45 @@ describe('GoalRunner', () => {
     await restarted.startAll();
     assert.deepEqual(hired, ['#3', '#4']);
     assert.deepEqual(o.states(goal.id), ['#1 merged', '#2 failed', '#3 working', '#4 working']);
+  });
+
+  it('finishes, after a restart, a goal whose last task was saved finished just before the office stopped', () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Last', tasks: [task('A')] }, 6));
+    // Saved as running with its one task merged, as a crash between the two saves leaves it.
+    o.repos.saveGoal({ ...goal, state: 'running', tasks: goal.tasks.map((t) => ({ ...t, state: 'merged' })) });
+    const told: string[] = [];
+    const restarted = new GoalRunner(o.repos, new EventBus(), { ...o.fake, tellPam: (text) => void told.push(text) }, () => ({ maxTasks: 6, maxRunning: 2 }), 0);
+    restarted.restore();
+    restarted.flush();
+    assert.equal(o.repos.getGoal(goal.id)!.state, 'done');
+    assert.match(told.join('\n'), /\*\*Goal: Last\*\*\n- Done: all 1 tasks are finished\./);
+  });
+
+  it('keeps what Pam had yet to be told through a restart, and tells her once the office is back', async () => {
+    const o = office();
+    // A delay the office never waits out: it stops first.
+    const told: string[] = [];
+    const before = new GoalRunner(o.repos, new EventBus(), { ...o.fake, tellPam: (text) => void told.push(text) }, () => ({ maxTasks: 6, maxRunning: 2 }), 60_000);
+    const goal = before.propose(readPlan({ title: 'Crash', tasks: [task('A')] }, 6), ['/code/web'], []);
+    o.refuse('Default is full.');
+    before.approve(goal.id);
+    await tick();
+    assert.equal(told.length, 0, 'still gathering when the office stopped');
+    const after = new GoalRunner(o.repos, new EventBus(), { ...o.fake, tellPam: (text) => void told.push(text) }, () => ({ maxTasks: 6, maxRunning: 2 }), 0);
+    after.restore();
+    assert.equal(told.length, 1);
+    assert.match(told[0]!, /\*\*Goal: Crash\*\*\n- #1 A failed\. No worker could be hired: Default is full\./);
+    // Told once: another restart says nothing again.
+    new GoalRunner(o.repos, new EventBus(), { ...o.fake, tellPam: (text) => void told.push(text) }, () => ({ maxTasks: 6, maxRunning: 2 }), 0).restore();
+    assert.equal(told.length, 1);
+    before.stop();
+  });
+
+  it('lists every goal the office has, past any small cap, so an old plan card still finds its goal', () => {
+    const o = office();
+    for (let i = 1; i <= 35; i++) o.propose(readPlan({ title: `G${i}`, tasks: [task('A')] }, 6));
+    assert.equal(o.runner.list().length, 35);
   });
 
   it('describes a goal for goal_status, and briefs a task with the goal around it', async () => {

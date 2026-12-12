@@ -487,7 +487,7 @@ const PAM_FEEDBACK_RULE = `When the app can't do what the user asked, or somethi
 /** The meta key holding the chat Pam was last told PAM_FEEDBACK_RULE in. */
 const PAM_FEEDBACK_RULE_KEY = 'pam_feedback_rule_chat';
 
-export const PAM_BRIEF = `You are Pam, the permanent secretary in The Agent Office. You sit at reception and help the user get work handed to the right worker.
+export const PAM_BRIEF = `You are Pam, the office manager in The Agent Office. You sit at reception and help the user get work handed to the right worker.
 
 You do not create branches, create worktrees, or do assigned implementation work yourself. When the user asks for work to be done, use the office hire_worker tool to hire a worker and give that worker the task. Normal worker limits and the waiting queue still apply. You may use the connected ticket tools to identify a ticket first. Explain clearly who you hired or that the hire was queued. To pass a message or context to a worker, use list_workers to find them and message_worker to send it; workers reach you with tell_pam.
 
@@ -521,7 +521,7 @@ export const REPORT_TICKET_NO = 'No';
  */
 export function pamIntro(worker: string | null, study: boolean): string {
   return [
-    "Hi, I'm Pam, the office secretary. Your first worker is on it. From here you can hand most things to me:",
+    "Hi, I'm Pam, the office manager. Your first worker is on it. From here you can hand most things to me:",
     "- **Hire for you.** Give me a task or a ticket key and I'll pick the repo and hire a worker.",
     `- **Pass messages.** "Tell ${worker ?? 'Ava'} to add tests" goes straight to that worker.`,
     '- **Keep lessons.** Corrections you give me are saved for every future worker in that repo.',
@@ -589,6 +589,10 @@ interface HireOptions {
   autoStart?: boolean;
   /** A task of this goal (issue #72), whose approved plan authorised the work. */
   goalId?: number;
+  /** Asked just before a hire that waited at the door is seated: false drops it, as for a goal paused or cancelled meanwhile. */
+  stillWanted?: () => boolean;
+  /** A hire that waited at the door was dropped: why it could not be seated, or null when it was no longer wanted. */
+  onDropped?: (why: string | null) => void;
 }
 
 /**
@@ -778,11 +782,17 @@ function planProperties(maxTasks: number): Record<string, object> {
  * spends no tokens on them.
  */
 export function pamGoalsBrief(maxTasks: number): string {
-  return `You are also the office manager. When the user wants something bigger than one worker's task, plan it as a goal with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's PR in one repo from list_repos, with after naming the tasks whose PRs must merge first. Keep the tasks few, and independent where you can. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks it waits on have merged, and merges each PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where goals stand with goal_status. The office notes blockers, failures and finished goals in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
+  return `As office manager, you run goals. When the user wants something bigger than one worker's task, plan it as a goal with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's PR in one repo from list_repos, with after naming the tasks whose PRs must merge first. Keep the tasks few, and independent where you can. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks it waits on have merged, and merges each PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where goals stand with goal_status. The office notes blockers, failures and finished goals in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
 }
 
 /** The meta key set once the user has asked Pam about goals, so her goal tools stay hers. */
 const PAM_GOALS_KEY = 'pam_goals';
+/**
+ * A message to Pam that asks for a goal: names one, or work in several tasks
+ * or for several workers. Kept narrow, as a match gives every later chat of
+ * hers the goal part of her brief.
+ */
+export const ASKS_FOR_GOAL = /\b(?:goals?|multi-?task|(?:several|multiple|many) (?:tasks|workers|PRs)|split (?:it|this|the work) (?:up|into tasks))\b/i;
 /** The meta key holding the chat Pam was last told pamGoalsBrief in. */
 const PAM_GOALS_CHAT_KEY = 'pam_goals_chat';
 
@@ -976,7 +986,7 @@ export class AgentManager {
   private readonly toldIdentity = new Map<number, string>();
   /** Numbers the messages that wait above the input, which have no chat id until they are sent. */
   private waitingIds = 0;
-  private readonly hireQueue: Array<HireRequest & Pick<HireOptions, 'onHired' | 'fromPam' | 'goalId'>> = [];
+  private readonly hireQueue: Array<HireRequest & Pick<HireOptions, 'onHired' | 'fromPam' | 'goalId' | 'stillWanted' | 'onDropped'>> = [];
   /** Reviewers waiting for a slot, oldest first. */
   private readonly reviewerQueue: Array<{ workerId: string; workerName: string; queuedAt: string }> = [];
   /** Guards the whole hire path, which races on desks and worktrees. */
@@ -1035,14 +1045,15 @@ export class AgentManager {
     this.grants = repos.listGrants();
     this.toolkit = new ToolkitUsage(repos, bus, () => cfg.personas);
     this.goals = new GoalRunner(repos, bus, {
-      hire: async (goal, task, onHired) => {
+      hire: async (goal, task, queued) => {
         try {
-          return await this.hire({ task: taskBrief(goal, task), repo: task.repo }, { fromPam: true, goalId: goal.id, onHired });
+          return await this.hire({ task: taskBrief(goal, task), repo: task.repo }, { fromPam: true, goalId: goal.id, ...queued });
         } catch (err) {
           if (err instanceof HireError && err.reason === 'queued') return 'queued';
           throw err;
         }
       },
+      unqueue: (goalId) => this.unqueueGoal(goalId),
       worker: (id) => {
         const l = this.live.get(id);
         return l ? this.view(l) : null;
@@ -1326,10 +1337,17 @@ export class AgentManager {
       if (on) void this.notePr(prUrl, 'auto-merge', `**Auto-merge:** ${reason}`);
       return;
     }
-    const decision = decide(this.cfg, this.repos.automation, record.repoPath, 'merge', 'merge', prUrl, { goal });
+    // The goal may have been paused or cancelled, or the task skipped, while the checks above ran: only what holds now counts.
+    const stillGoal = goal && this.goals.autoMerges(record);
+    if (goal && !stillGoal) {
+      // Judged again once it runs again, as nothing else it goes by changed.
+      l.mergeJudged = undefined;
+      if (!repoAutomation(this.cfg, record.repoPath).autoMerge) return;
+    }
+    const decision = decide(this.cfg, this.repos.automation, record.repoPath, 'merge', 'merge', prUrl, { goal: stillGoal });
     if (!decision.ok) {
       tell(false, false, decision.reason);
-      if (goal) this.goals.mergeRefused(record, decision.reason);
+      if (stillGoal) this.goals.mergeRefused(record, decision.reason);
       return;
     }
     const why = `Auto-merged by The Agent Office. ${risk ? `Low risk under ${POLICY_FILE}: ${risk.reasons.join('; ')}. ` : ''}CI is green, and a review approved ${ready.sha.slice(0, 7)}.`;
@@ -1339,7 +1357,7 @@ export class AgentManager {
       // GitHub's own words stay on the Mac: they can name the account it works as.
       this.bus.toast(`${record.name}'s PR could not be merged: ${result.message}`, 'error', record.id, 'worker');
       tell(false, false, 'Checks passed, but GitHub would not merge it; a person needs to merge.');
-      if (goal) this.goals.mergeRefused(record, 'Checks passed, but GitHub would not merge it; a person needs to merge.');
+      if (stillGoal) this.goals.mergeRefused(record, 'Checks passed, but GitHub would not merge it; a person needs to merge.');
       return;
     }
     l.mergedPrUrl = prUrl;
@@ -2069,10 +2087,12 @@ export class AgentManager {
     if (!replaced && this.runningCount() >= this.cfg.agents.maxConcurrent) {
       if (opts.noQueue) throw new HireError(`All ${this.cfg.agents.maxConcurrent} desks are taken.`, 'full');
       this.track('limit_reached', null);
-      if (!this.hireQueue.some((q) => q.ticketKey === key || (q.task && q.task === task))) {
+      // Two goals' tasks may read the same, so a goal's hire is only the same as another of that goal.
+      if (!this.hireQueue.some((q) => q.ticketKey === key || (q.task && q.task === task && q.goalId === opts.goalId))) {
         // It keeps its space, so it lands where it was asked for whichever space is viewed when it starts.
         const queued = { ...req, spaceId: space.id };
-        this.hireQueue.push({ ...queued, ...(opts.onHired ? { onHired: opts.onHired } : {}), ...(opts.fromPam ? { fromPam: true } : {}), ...(opts.goalId != null ? { goalId: opts.goalId } : {}) });
+        const { onHired, fromPam, goalId, stillWanted, onDropped } = opts;
+        this.hireQueue.push({ ...queued, ...(onHired ? { onHired } : {}), ...(fromPam ? { fromPam: true } : {}), ...(goalId != null ? { goalId, stillWanted, onDropped } : {}) });
         this.bus.emit({ type: 'queue.update', queue: this.queueView() });
         this.bus.toast(`${displayKey(key)} is waiting at the door for a free desk.`);
       }
@@ -3985,7 +4005,7 @@ export class AgentManager {
     if (!mentioned.length) return '';
     const lines = mentioned.map((w) =>
       w.record.builtInPam
-        ? '- @Pam is the office secretary. Reach her with the office tell_pam tool.'
+        ? '- @Pam is the office manager. Reach her with the office tell_pam tool.'
         : `- @${w.record.name} is a worker in this office (ID ${w.record.id}). Reach them with the office message_worker tool.`,
     );
     return `\n\n[Office note: these @-mentions are workers in The Agent Office, not people in other systems.\n${lines.join('\n')}]`;
@@ -7007,8 +7027,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     // Her runner was turned off mid-turn: she moves before reading this.
     await this.movePamOff(l);
     const trimmed = text.trim();
-    // Asking Pam about a goal makes her the office manager (issue #72). Her session reads its tools as it starts, so an idle one starts again.
-    if (l.record.builtInPam && fromUser && !this.pamGoals() && /\bgoals?\b/i.test(trimmed)) this.repos.setMeta(PAM_GOALS_KEY, '1');
+    // Asking Pam for a goal makes her goal tools hers (issue #72). Her session reads its tools as it starts, so an idle one starts again.
+    if (l.record.builtInPam && fromUser && !this.pamGoals() && ASKS_FOR_GOAL.test(trimmed)) this.repos.setMeta(PAM_GOALS_KEY, '1');
     await this.refreshPamTools(l);
     const dir = uploadsDir(agentId);
     const attachments = saveUploads(dir, uploads);
@@ -8126,7 +8146,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   async fire(agentId: string, opts: { removeWorktree: boolean }): Promise<void> {
     const l = this.need(agentId);
     this.refuseIfClosing(l);
-    if (l.record.builtInPam) throw new HireError('Pam is the permanent secretary and cannot be fired.');
+    if (l.record.builtInPam) throw new HireError('Pam is the office manager and cannot be fired.');
     // A helper goes as it does when its lead ends it: its branch is the lead's to merge.
     if (l.record.helpingId) {
       await this.endHelper(l, 'ended');
@@ -9416,14 +9436,29 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       const next = this.hireQueue.shift();
       if (!next) break;
       this.bus.emit({ type: 'queue.update', queue: this.queueView() });
+      const { onHired, fromPam, goalId, stillWanted, onDropped, ...req } = next;
+      // Its goal was paused, cancelled or changed while it waited: nobody is seated for it.
+      if (stillWanted && !stillWanted()) {
+        onDropped?.(null);
+        continue;
+      }
       try {
-        const { onHired, fromPam, goalId, ...req } = next;
         const hired = await this.doHire(req, { ...(fromPam ? { fromPam } : {}), ...(goalId != null ? { goalId } : {}) });
         await onHired?.(hired);
       } catch (err) {
         this.bus.toast(`Could not start ${next.ticketKey ? displayKey(next.ticketKey) : 'that job'}: ${(err as Error).message}`, 'error', null, 'ticket_start');
+        onDropped?.((err as Error).message);
       }
     }
+  }
+
+  /** Drops a goal's hires waiting at the door, as it is paused, cancelled or changed (issue #72). Each hears it through onDropped. */
+  private unqueueGoal(goalId: number): void {
+    const dropped = this.hireQueue.filter((q) => q.goalId === goalId);
+    if (!dropped.length) return;
+    this.hireQueue.splice(0, this.hireQueue.length, ...this.hireQueue.filter((q) => q.goalId !== goalId));
+    this.bus.emit({ type: 'queue.update', queue: this.queueView() });
+    for (const q of dropped) q.onDropped?.(null);
   }
 
   /**
