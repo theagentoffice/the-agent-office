@@ -38,7 +38,7 @@ export function mountIdeasPanel(store: Store): void {
 
   // Opened from the corkboard in the room, or with its shortcut (I to start with).
   onShortcut('ideas', () =>
-    store.patch({ ideasOpen: !store.state.ideasOpen, ticketPanelOpen: false, settingsOpen: false, workersOpen: false, messagesOpen: false, memoryOpen: false }),
+    store.patch({ ideasOpen: !store.state.ideasOpen, ticketPanelOpen: false, settingsOpen: false, workersOpen: false, goalsOpen: false, messagesOpen: false, memoryOpen: false }),
   );
   $('closeIdeas').addEventListener('click', () => store.patch({ ideasOpen: false }));
 

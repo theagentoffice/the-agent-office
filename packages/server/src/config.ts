@@ -274,6 +274,11 @@ export interface Config {
       reviewComments: boolean;
     };
   };
+  /** Goals Pam plans and runs (issue #72): at most this many tasks in one, and this many running at once. */
+  goals: {
+    maxTasks: number;
+    maxRunning: number;
+  };
   /** Voice input, off until the user turns it on. The speech model is shared by every account, under STATE_DIR/models. */
   voice: {
     enabled: boolean;
@@ -609,6 +614,10 @@ export const DEFAULT_CONFIG: Config = {
       conflicts: true,
       reviewComments: true,
     },
+  },
+  goals: {
+    maxTasks: 6,
+    maxRunning: 2,
   },
   voice: {
     enabled: false,

@@ -34,6 +34,7 @@ import type { FactoryWorkSource } from '../sources/factory/factory-source.js';
 import type { FactoryProject } from '../sources/factory/work-orders.js';
 import { disconnectFactory, factoryAuth, finishFactoryConnect, startFactoryConnect } from '../sources/factory/connect.js';
 import { AgentManager, checkPersonas, HireError } from '../agents/manager.js';
+import { GoalError } from '../agents/goals.js';
 import { IdeaError, IdeaService, type TicketMaker } from '../ideas.js';
 import { DESIGNER_TURN_TIMEOUT_MS, OfficeService } from '../offices/service.js';
 import { OfficeError } from '../offices/store.js';
@@ -199,7 +200,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     slack.attach({
       ideas,
       target: () => ({ project: cfg.ideas.lastProject, issueType: cfg.ideas.lastIssueType }),
-      board: () => ({ tickets: repos.listTickets(), workers: agents.listAgents() }),
+      board: () => ({ tickets: repos.listTickets(), workers: agents.listAgents(), goals: agents.goals.list() }),
       repoFor: (project) => projectRepo(cfg, project, () => findCheckouts(cfg)),
       repos: () => listRepos(cfg),
       jobs,
@@ -347,6 +348,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     limits: agents.limits,
     queue: agents.queueView(),
     reviewQueue: agents.reviewQueueView(),
+    goals: agents.goals.list(),
     personas: cfg.personas,
     repoPersonas: repoPersonas(cfg.agents, agents.modelMenu),
     ...runnerSettings(cfg),
@@ -391,7 +393,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     if (err instanceof OfficeError) {
       return reply.code(err.status).send({ error: err.message, ...(err.errors.length ? { errors: err.errors } : {}) });
     }
-    const notFound = (err instanceof HireError && err.reason === 'not_found') || (err instanceof IdeaError && err.notFound);
+    const notFound = (err instanceof HireError && err.reason === 'not_found') || (err instanceof IdeaError && err.notFound) || (err instanceof GoalError && err.notFound);
     const status = notFound ? 404 : 400;
     return reply.code(status).send({ error: (err as Error).message });
   };
@@ -857,6 +859,34 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     try {
       agents.viewSpace(id);
       return { ok: true };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  /* ---------- goals (issue #72) ---------- */
+
+  app.get('/api/goals', async () => ({ goals: agents.goals.list() }));
+
+  /** A goal's id or task number from the path: a whole number, or else as given, which every goal route refuses as missing. */
+  const goalId = (raw: string): number | string => (/^\d{1,9}$/.test(raw) ? Number(raw) : raw);
+
+  /** Approve and start, Discard, Pause, Resume and Cancel, from Pam's plan card and the Goals tab. */
+  for (const action of ['approve', 'discard', 'pause', 'resume', 'cancel'] as const) {
+    app.post<{ Params: { id: string } }>(`/api/goals/:id/${action}`, async (req, reply) => {
+      try {
+        return { goal: agents.goalAction(goalId(req.params.id), action) };
+      } catch (err) {
+        return fail(reply, err);
+      }
+    });
+  }
+
+  /** Retry or Skip on one task, from the Goals tab. */
+  app.post<{ Params: { id: string; n: string } }>('/api/goals/:id/tasks/:n/action', async (req, reply) => {
+    const { action } = (req.body ?? {}) as { action?: unknown };
+    try {
+      return { goal: await agents.goalTaskAction(goalId(req.params.id), goalId(req.params.n), action) };
     } catch (err) {
       return fail(reply, err);
     }

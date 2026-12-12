@@ -15,6 +15,8 @@ import type {
   Attachment,
   WaitingMessage,
   AgentKind,
+  Goal,
+  GoalTaskAction,
   BackgroundCommand,
   AgentStatus,
   Editor,
@@ -196,6 +198,7 @@ import type { ReplayBrowser } from '../bug-report-replay.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { BUG_REPORT_TOOLS, callBugReportTool, fixPassed, reproduced } from './bug-report-tools.js';
 import { PrWatcher, describeProblem, parsePrUrl, reviewLessonNote, type GitHubApi, type MergeReadiness, type PrEvent, type PrClosedEvent, type PrPollReport, type PrProblem } from './pr-watcher.js';
+import { GoalError, GoalRunner, readPlan, taskBrief, type Plan } from './goals.js';
 
 /** Sixteen seats, matching the four pods of four desks in the scene. Each space has its own. */
 const DESK_COUNT = 16;
@@ -584,6 +587,8 @@ interface HireOptions {
   worktree?: boolean;
   /** Its plans start without a click, and Watch PR turns on for its PR: the job that hired it authorised the work. */
   autoStart?: boolean;
+  /** A task of this goal (issue #72), whose approved plan authorised the work. */
+  goalId?: number;
 }
 
 /**
@@ -742,6 +747,45 @@ export const HIRE_WORKER_PROPERTIES: Record<string, object> = {
   runner: { type: 'string', enum: [...RUNNER_CHOICES], description: 'Optional. The coding agent to run the worker on. Leave out for the one in Settings.' },
 };
 
+/** A goal's id, for Pam's goal tools. */
+const GOAL_ID = { type: 'number', description: 'The goal\'s id, from propose_plan or goal_status' } as const;
+
+/** propose_plan's and update_plan's fields (issue #72). */
+function planProperties(maxTasks: number): Record<string, object> {
+  return {
+    title: { type: 'string', description: 'What the goal achieves, in a few words, such as "Dark mode"' },
+    tasks: {
+      type: 'array',
+      description: `The tasks, in order, at most ${maxTasks}. Each is one worker's work in one repo, ending in one PR.`,
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: 'The task in a few words' },
+          repo: { type: 'string', description: 'A repo from list_repos, by name or path' },
+          brief: { type: 'string', description: 'What its worker should do, as you would brief a worker hired for it' },
+          after: { type: 'array', items: { type: 'number' }, description: 'The numbers (from 1) of the tasks whose PRs must merge before this one starts' },
+          size: { type: 'string', enum: ['S', 'M', 'L'], description: 'A rough size' },
+        },
+        required: ['title', 'repo', 'brief'],
+      },
+    },
+  };
+}
+
+/**
+ * What Pam is told once the office has a goal, or the user asks for one (issue
+ * #72), with the tools to match. Never before: an office that never uses goals
+ * spends no tokens on them.
+ */
+export function pamGoalsBrief(maxTasks: number): string {
+  return `You are also the office manager. When the user wants something bigger than one worker's task, plan it as a goal with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's PR in one repo from list_repos, with after naming the tasks whose PRs must merge first. Keep the tasks few, and independent where you can. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks it waits on have merged, and merges each PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where goals stand with goal_status. The office notes blockers, failures and finished goals in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
+}
+
+/** The meta key set once the user has asked Pam about goals, so her goal tools stay hers. */
+const PAM_GOALS_KEY = 'pam_goals';
+/** The meta key holding the chat Pam was last told pamGoalsBrief in. */
+const PAM_GOALS_CHAT_KEY = 'pam_goals_chat';
+
 interface LiveAgent {
   record: Agent;
   runner: AgentRunner;
@@ -798,6 +842,8 @@ interface LiveAgent {
   sessionGrants?: Map<string, string>;
   /** Pam only: what the office said in her chat for her, told with the user's next message, as it is not in her session. */
   pamNote?: string | null;
+  /** Pam only: whether her session's tool list had the goal tools (issue #72), read when her session listed them. */
+  goalTools?: boolean;
   /** A PR study: it has read the last page of its PRs, and whether its end was reported. */
   studyRead?: boolean;
   studyReported?: boolean;
@@ -930,7 +976,7 @@ export class AgentManager {
   private readonly toldIdentity = new Map<number, string>();
   /** Numbers the messages that wait above the input, which have no chat id until they are sent. */
   private waitingIds = 0;
-  private readonly hireQueue: Array<HireRequest & Pick<HireOptions, 'onHired' | 'fromPam'>> = [];
+  private readonly hireQueue: Array<HireRequest & Pick<HireOptions, 'onHired' | 'fromPam' | 'goalId'>> = [];
   /** Reviewers waiting for a slot, oldest first. */
   private readonly reviewerQueue: Array<{ workerId: string; workerName: string; queuedAt: string }> = [];
   /** Guards the whole hire path, which races on desks and worktrees. */
@@ -976,6 +1022,8 @@ export class AgentManager {
   onJob: ((event: JobEvent) => void) | null = null;
   /** Each repo's GitHub, for PR studies (issue #602): its API, and which repos an account here can read. Set once it is built. */
   private github: { api: GitHubApi; accounts: () => Promise<RepoGitHubAccounts[]> } | null = null;
+  /** The goals Pam plans and the office runs (issue #72). */
+  readonly goals: GoalRunner;
 
   constructor(
     private readonly cfg: Config,
@@ -986,6 +1034,23 @@ export class AgentManager {
   ) {
     this.grants = repos.listGrants();
     this.toolkit = new ToolkitUsage(repos, bus, () => cfg.personas);
+    this.goals = new GoalRunner(repos, bus, {
+      hire: async (goal, task, onHired) => {
+        try {
+          return await this.hire({ task: taskBrief(goal, task), repo: task.repo }, { fromPam: true, goalId: goal.id, onHired });
+        } catch (err) {
+          if (err instanceof HireError && err.reason === 'queued') return 'queued';
+          throw err;
+        }
+      },
+      worker: (id) => {
+        const l = this.live.get(id);
+        return l ? this.view(l) : null;
+      },
+      tellPam: (text) => this.tellPamAboutGoals(text),
+      resume: (id) => this.resume(id),
+      recheckPr: (id) => this.recheckPr(id),
+    }, () => cfg.goals);
   }
 
   attachSlack(slack: Pick<SlackService, 'channels' | 'publicText' | 'say'>): void {
@@ -1204,8 +1269,9 @@ export class AgentManager {
    * #574): the worker at rest with its PR up, checks green and none pending,
    * GitHub calling it mergeable, still aimed at the base branch, no review
    * open from a person or the auto-review, and the repo's Auto-merge switch
-   * on. The same state is judged once; every decision is logged with
-   * automation's others, and a job's thread hears why a person is needed.
+   * on, or the PR a task of a running goal (issue #72). The same state is
+   * judged once; every decision is logged with automation's others, and a
+   * job's thread, or the goal's task, hears why a person is needed.
    */
   private async maybeMerge(l: LiveAgent, prUrl: string, ready: MergeReadiness): Promise<void> {
     const { record } = l;
@@ -1215,7 +1281,9 @@ export class AgentManager {
     if (ready.checks === 'pending' || ready.mergeable === null) return;
     // A failed check or a conflict is the worker's to fix, and the watcher has told it: wait for its next push.
     if (ready.checks === 'failed' || ready.mergeable === false) return;
-    const on = repoAutomation(this.cfg, record.repoPath).autoMerge;
+    // The goal's approval turns it on for that goal's own PRs alone, with the repo's switch off.
+    const goal = this.goals.autoMerges(record);
+    const on = repoAutomation(this.cfg, record.repoPath).autoMerge || goal;
     // Judged again whenever anything it goes by changes: a new commit, a review, or the switch turned on.
     const judged = [prUrl, ready.sha, ready.checks, ready.base, ready.changesRequested, ready.openComments, record.approvedSha, on].join('|');
     if (l.mergeJudged === judged) return;
@@ -1254,12 +1322,14 @@ export class AgentManager {
       const reason = `${ready.checks === 'green' ? 'Checks passed, but a person needs to merge' : 'A person needs to merge'}: ${listPhrases(blockers)}.`;
       this.repos.automation.recordDecision({ repo: record.repoPath, flow: 'merge', action: 'merge', subject: prUrl, allowed: false, reason });
       tell(false, false, reason);
+      if (goal) this.goals.mergeRefused(record, reason);
       if (on) void this.notePr(prUrl, 'auto-merge', `**Auto-merge:** ${reason}`);
       return;
     }
-    const decision = decide(this.cfg, this.repos.automation, record.repoPath, 'merge', 'merge', prUrl);
+    const decision = decide(this.cfg, this.repos.automation, record.repoPath, 'merge', 'merge', prUrl, { goal });
     if (!decision.ok) {
       tell(false, false, decision.reason);
+      if (goal) this.goals.mergeRefused(record, decision.reason);
       return;
     }
     const why = `Auto-merged by The Agent Office. ${risk ? `Low risk under ${POLICY_FILE}: ${risk.reasons.join('; ')}. ` : ''}CI is green, and a review approved ${ready.sha.slice(0, 7)}.`;
@@ -1269,6 +1339,7 @@ export class AgentManager {
       // GitHub's own words stay on the Mac: they can name the account it works as.
       this.bus.toast(`${record.name}'s PR could not be merged: ${result.message}`, 'error', record.id, 'worker');
       tell(false, false, 'Checks passed, but GitHub would not merge it; a person needs to merge.');
+      if (goal) this.goals.mergeRefused(record, 'Checks passed, but GitHub would not merge it; a person needs to merge.');
       return;
     }
     l.mergedPrUrl = prUrl;
@@ -1329,6 +1400,14 @@ export class AgentManager {
     } catch (err) {
       console.warn(`[agents] Could not post the ${key} note on ${prUrl}: ${(err as Error).message}`);
     }
+  }
+
+  /** Judges a worker's PR afresh on its next poll, now: Retry on a goal task whose merge was refused (issue #72). */
+  private recheckPr(agentId: string): void {
+    const l = this.live.get(agentId);
+    if (!l?.record.prUrl) return;
+    l.mergeJudged = undefined;
+    this.prWatcher?.checkNow(l.record.prUrl);
   }
 
   /** The commit a worker's worktree is at, or null when it can't be read. */
@@ -1672,6 +1751,8 @@ export class AgentManager {
       });
     }
     this.repairReviewLinks();
+    // Each goal's tasks as its workers left them; nothing is hired until the account is open (startGoals).
+    this.goals.restore();
     if (this.live.size) console.log(`[agents] restored ${this.live.size} agent(s) as idle`);
   }
 
@@ -1991,7 +2072,7 @@ export class AgentManager {
       if (!this.hireQueue.some((q) => q.ticketKey === key || (q.task && q.task === task))) {
         // It keeps its space, so it lands where it was asked for whichever space is viewed when it starts.
         const queued = { ...req, spaceId: space.id };
-        this.hireQueue.push({ ...queued, ...(opts.onHired ? { onHired: opts.onHired } : {}), ...(opts.fromPam ? { fromPam: true } : {}) });
+        this.hireQueue.push({ ...queued, ...(opts.onHired ? { onHired: opts.onHired } : {}), ...(opts.fromPam ? { fromPam: true } : {}), ...(opts.goalId != null ? { goalId: opts.goalId } : {}) });
         this.bus.emit({ type: 'queue.update', queue: this.queueView() });
         this.bus.toast(`${displayKey(key)} is waiting at the door for a free desk.`);
       }
@@ -2066,6 +2147,7 @@ export class AgentManager {
       adopted: false,
       ...(req.discuss === true ? { discuss: true } : {}),
       ...(opts.autoStart === true ? { autoStart: true } : {}),
+      ...(opts.goalId != null ? { goalId: opts.goalId } : {}),
       ...(req.prStudy ? { prStudy: req.prStudy } : {}),
       kind,
       workPlan: null,
@@ -4087,6 +4169,53 @@ export class AgentManager {
           required: ['kind', 'title', 'problem', 'wanted'],
         },
       });
+      if (this.pamGoals()) {
+        const { maxTasks } = this.cfg.goals;
+        tools.push({
+          name: 'propose_plan',
+          description: `Propose a goal: work bigger than one task, as at most ${maxTasks} tasks, each one worker's PR in one repo, some waiting on others' PRs to merge first. The office shows the user the plan as a card with Approve and start, Edit and Discard, and warns about any repo whose PRs can never merge themselves. Nothing starts until they approve. A loop of tasks waiting on each other, too many tasks or an unknown repo is refused.`,
+          inputSchema: { type: 'object' as const, properties: planProperties(maxTasks), required: ['title', 'tasks'] },
+        });
+        tools.push({
+          name: 'update_plan',
+          description: "Change a goal's plan, given whole again. Tasks that have started keep their number and stay as they are. An approved goal waits for the user to approve it again on its card.",
+          inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID, ...planProperties(maxTasks) }, required: ['goal_id', 'title', 'tasks'] },
+        });
+        tools.push({
+          name: 'goal_status',
+          description: 'Where goals stand: each task, its worker, PR and what blocks it. Give goal_id for one goal with its briefs, or leave it out for every goal still open.',
+          inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID } },
+        });
+        tools.push({
+          name: 'start_ready_tasks',
+          description: "Hire for every task of a running goal whose tasks it waits on have merged, through the normal hire path, its desk limit and queue. The office does this itself when a PR merges; use it after the user unblocks something.",
+          inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID }, required: ['goal_id'] },
+        });
+        tools.push({
+          name: 'pause_goal',
+          description: 'Hold a running goal: no task starts and no PR of it merges itself until it is resumed. Its workers keep working.',
+          inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID }, required: ['goal_id'] },
+        });
+        tools.push({
+          name: 'resume_goal',
+          description: 'Carry a paused goal on, starting the tasks that are ready.',
+          inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID }, required: ['goal_id'] },
+        });
+        tools.push({
+          name: 'cancel_goal',
+          description: 'Stop a goal for good. Its workers stay at their desks for the user to finish with.',
+          inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID }, required: ['goal_id'] },
+        });
+      }
+    }
+
+    // A goal's workers read its plan, the other tasks' briefs too (issue #72).
+    if (!isPam && l.record.goalId != null) {
+      tools.push({
+        name: 'goal_status',
+        description: 'Your goal as it stands: every task with its brief, worker, PR and state. Read only.',
+        inputSchema: { type: 'object' as const, properties: {} },
+      });
     }
 
     // Reviewer tools
@@ -4571,7 +4700,11 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     });
 
     return {
-      listTools: async () => tools,
+      listTools: async () => {
+        // What her session sees is what it keeps: a list without the goal tools stays so until her next session.
+        if (isPam) l.goalTools = tools.some((t) => t.name === 'propose_plan');
+        return tools;
+      },
       callTool: async (name, args) => this.handleOfficeTool(l, name, args),
     };
   }
@@ -4718,6 +4851,33 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         if (!isPam) return err('Only Pam can hire workers.');
         const hired = await this.hireFromTool(args);
         return hired.ok ? ok(hired.text) : err(hired.text);
+      }
+
+      case 'propose_plan':
+      case 'update_plan':
+      case 'start_ready_tasks':
+      case 'pause_goal':
+      case 'resume_goal':
+      case 'cancel_goal': {
+        if (!isPam) return err('Only Pam runs goals.');
+        try {
+          return ok(await this.goalTool(name, args));
+        } catch (e) {
+          if (e instanceof GoalError || e instanceof HireError) return err(e.message);
+          throw e;
+        }
+      }
+
+      case 'goal_status': {
+        const own = isPam ? undefined : l.record.goalId;
+        if (!isPam && own == null) return err('You are not on a goal.');
+        const id = own ?? (args.goal_id === undefined ? undefined : Number(args.goal_id));
+        try {
+          return ok(this.goals.status(id));
+        } catch (e) {
+          if (e instanceof GoalError) return err(e.message);
+          throw e;
+        }
       }
 
       case 'send_findings': {
@@ -5708,6 +5868,11 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     // once the stop is done.
     const next = l.holdingQueue ? undefined : l.queued.shift();
     if (next !== undefined) {
+      // Pam became the office manager mid-turn: a fresh session on the same chat lists her goal tools, then reads the message.
+      if (this.pamToolsStale(l)) {
+        void this.rewakePam(l, next).catch((err: Error) => this.fail(l, err.message));
+        return;
+      }
       const from = l.record.conversationId;
       void this.startTurn(l, this.takeWorktreeNote(l) + next.text, next.files, next.channels).then(() => this.delivered(l, next, from), (err: Error) => this.undelivered(l, next, from, err));
       this.setStatus(l, l.record.status === 'fixing_findings' ? 'fixing_findings' : 'working', 'Picking up your note');
@@ -5794,7 +5959,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       // is. Both go by the branch, which a new PR may be on.
       void this.refreshBranch(l, prUrl).then(() => this.confirmPrOwner(l, prUrl)).then(() => {
         if (this.live.get(l.record.id) !== l || l.record.prUrl !== prUrl) return;
-        if (l.record.prWatch?.on || ((l.record.autoStart || this.cfg.prWatch.autoWatch) && ownsPr(l.record))) this.followPr(l, prUrl);
+        if (l.record.prWatch?.on || ((l.record.autoStart || l.record.goalId != null || this.cfg.prWatch.autoWatch) && ownsPr(l.record))) this.followPr(l, prUrl);
         void this.ensurePrFooter(l.record, prUrl);
       }).catch((err: Error) => console.warn(`[agents] Could not follow ${l.record.name} to ${prUrl}: ${err.message}`));
 
@@ -6081,6 +6246,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     } else if (status !== 'needs_you' && l.record.activity === 'idle') {
       this.setActivity(l, 'thinking');
     }
+    // A goal's task moves on from what its worker does (issue #72).
+    if (changed && l.record.goalId != null) this.goals.onWorker(this.view(l));
   }
 
   private publishStatus(l: LiveAgent): void {
@@ -6840,6 +7007,9 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     // Her runner was turned off mid-turn: she moves before reading this.
     await this.movePamOff(l);
     const trimmed = text.trim();
+    // Asking Pam about a goal makes her the office manager (issue #72). Her session reads its tools as it starts, so an idle one starts again.
+    if (l.record.builtInPam && fromUser && !this.pamGoals() && /\bgoals?\b/i.test(trimmed)) this.repos.setMeta(PAM_GOALS_KEY, '1');
+    await this.refreshPamTools(l);
     const dir = uploadsDir(agentId);
     const attachments = saveUploads(dir, uploads);
     if (!trimmed && !attachments.length) return;
@@ -7000,7 +7170,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       // is ready to read it. The brief goes first because the agent reads it
       // first.
       const brief = needsBrief
-        ? this.briefFor(l.record, l.record.builtInPam ? PAM_BRIEF : await this.resumePrompt(l, true))
+        ? this.briefFor(l.record, l.record.builtInPam ? this.pamBrief() : await this.resumePrompt(l, true))
         : null;
       if (brief) this.say(l.record.id, 'brief', brief);
       if (shown !== null) this.say(l.record.id, 'you', shown, attachments);
@@ -7685,12 +7855,12 @@ Do NOT save facts specific to this one ticket. The office will show you related 
 
   /**
    * Whether a plan starts without a click: only a job that already authorised
-   * the work, automation's or a Slack job's. Every other plan waits for its
+   * the work, automation's, a Slack job's or an approved goal's. Every other plan waits for its
    * start-work card, even on Full auto, so the model, effort and permission get
    * picked there. A Discuss hire's first plan always waits.
    */
   private autoStarts(l: LiveAgent): boolean {
-    return (this.automation?.autoStarts(l.record) === true || l.record.autoStart === true) && !l.record.discuss;
+    return (this.automation?.autoStarts(l.record) === true || l.record.autoStart === true || l.record.goalId != null) && !l.record.discuss;
   }
 
   /**
@@ -8008,6 +8178,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     this.live.delete(agentId);
     this.repos.deleteReviewThreads(agentId);
     this.automation?.onWorkerLeft(agentId, 'fired');
+    this.goals.onWorkerLeft(l.record);
     this.bus.emit({ type: 'agent.removed', agentId });
     const reviewed = l.record.reviewingId ? this.live.get(l.record.reviewingId) : undefined;
     if (reviewed?.record.reviewerId === agentId) this.reviewerLeft(reviewed, 'Review ended');
@@ -8489,7 +8660,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   private takePamNote(l: LiveAgent): string {
     const note = l.pamNote;
     l.pamNote = null;
-    return (note ? `${note}\n\n` : '') + this.pamBriefUpdate(l);
+    return (note ? `${note}\n\n` : '') + this.pamBriefUpdate(l) + this.pamGoalsUpdate(l);
   }
 
   /**
@@ -9203,6 +9374,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     this.live.delete(agentId);
     this.repos.deleteReviewThreads(agentId);
     this.automation?.onWorkerLeft(agentId, 'done');
+    this.goals.onWorkerLeft(l.record);
     this.bus.emit({ type: 'agent.removed', agentId });
     const reviewed = l.record.reviewingId ? this.live.get(l.record.reviewingId) : undefined;
     if (reviewed?.record.reviewerId === agentId) this.reviewerLeft(reviewed, 'Review ended');
@@ -9245,8 +9417,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       if (!next) break;
       this.bus.emit({ type: 'queue.update', queue: this.queueView() });
       try {
-        const { onHired, fromPam, ...req } = next;
-        const hired = await this.doHire(req, fromPam ? { fromPam } : {});
+        const { onHired, fromPam, goalId, ...req } = next;
+        const hired = await this.doHire(req, { ...(fromPam ? { fromPam } : {}), ...(goalId != null ? { goalId } : {}) });
         await onHired?.(hired);
       } catch (err) {
         this.bus.toast(`Could not start ${next.ticketKey ? displayKey(next.ticketKey) : 'that job'}: ${(err as Error).message}`, 'error', null, 'ticket_start');
@@ -9395,6 +9567,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
 
   async shutdown(): Promise<void> {
     this.closing = true;
+    this.goals.stop();
     this.stopPrWatcher();
     await Promise.all(
       [...this.live.values()].map(async (l) => {
@@ -9482,6 +9655,189 @@ Do NOT save facts specific to this one ticket. The office will show you related 
    */
   private noteReviewThreads(agentId: string, problems: PrProblem[]): void {
     this.repos.addReviewThreads(agentId, problems.flatMap((p) => (p.kind === 'review' ? p.threads : [])));
+  }
+
+  /* ---------- goals (issue #72) ---------- */
+
+  /** Whether Pam is the office manager: the office has a goal, or the user asked her about one. Until then her brief and tools are as they were. */
+  private pamGoals(): boolean {
+    return this.repos.hasGoals() || this.repos.getMeta(PAM_GOALS_KEY) === '1';
+  }
+
+  /** Pam's brief for a new chat: the goal part only once she is the office manager. */
+  private pamBrief(): string {
+    return this.pamGoals() ? `${PAM_BRIEF}\n\n${pamGoalsBrief(this.cfg.goals.maxTasks)}` : PAM_BRIEF;
+  }
+
+  /** pamGoalsBrief, once, for a chat of Pam's begun before she became the office manager; a new chat has it in its brief. */
+  private pamGoalsUpdate(l: LiveAgent): string {
+    if (!l.record.builtInPam || !this.pamGoals()) return '';
+    const chat = String(l.record.conversationId);
+    if (this.repos.getMeta(PAM_GOALS_CHAT_KEY) === chat) return '';
+    this.repos.setMeta(PAM_GOALS_CHAT_KEY, chat);
+    return l.record.chatId ? `[Office note: your instructions gained this:\n${pamGoalsBrief(this.cfg.goals.maxTasks)}]\n\n` : '';
+  }
+
+  /** Pam's session listed its tools before she had the goal ones, so it has to start again to see them. */
+  private pamToolsStale(l: LiveAgent): boolean {
+    return l.record.builtInPam && l.goalTools === false && this.pamGoals();
+  }
+
+  /** Ends Pam's idle session, so the next message wakes her on the same chat with the goal tools listed. */
+  private async refreshPamTools(l: LiveAgent): Promise<void> {
+    if (!this.pamToolsStale(l) || !l.runner.isStarted || l.runner.isBusy || l.waking) return;
+    await l.runner.dispose().catch(() => {});
+    this.attachRunner(l, l.record.chatId);
+    this.wire(l);
+  }
+
+  /** A message that waited for Pam's turn to end, read by a fresh session on the same chat that lists her goal tools. */
+  private async rewakePam(l: LiveAgent, next: LiveAgent['queued'][number]): Promise<void> {
+    await this.wake(l, next.text, next.waiting?.attachments ?? [], next.files, next.waiting?.text ?? null, next.channels ?? []);
+  }
+
+  /** Adds to what Pam is told with the user's next message. */
+  private addPamNote(text: string): void {
+    const pam = this.live.get(PAM_ID);
+    if (pam) pam.pamNote = pam.pamNote ? `${pam.pamNote}\n${text}` : text;
+  }
+
+  /** The office's news about goals, in Pam's chat in her name, and told to her with the user's next message. */
+  private tellPamAboutGoals(text: string): void {
+    const pam = this.live.get(PAM_ID);
+    if (!pam) return;
+    this.say(PAM_ID, 'agent', text);
+    this.addPamNote(`[Office note: the office posted this in your chat about goals:\n${text}]`);
+    this.leaveNote(pam);
+  }
+
+  /** Pam's plan card: a line in her chat that the app draws from the goal itself, as it stands. */
+  private showPlan(goal: Goal): void {
+    const pam = this.live.get(PAM_ID);
+    if (!pam) return;
+    const count = `${goal.tasks.length} task${goal.tasks.length === 1 ? '' : 's'}`;
+    const message = this.repos.addMessage(PAM_ID, pam.record.conversationId, 'agent', `Plan for "${goal.title}": ${count}.`, [], null, null, null, null, goal.id);
+    this.bus.emit({ type: 'agent.message', message });
+  }
+
+  /** A plan Pam gave, read and with each task's repo found among the office's own, plus why any of them could never merge itself. */
+  private async checkPlan(args: Record<string, unknown>): Promise<{ plan: Plan; repos: string[]; warnings: string[] }> {
+    const plan = readPlan(args, this.cfg.goals.maxTasks);
+    const repos: string[] = [];
+    for (const [i, task] of plan.tasks.entries()) {
+      const found = task.repo === GLOBAL_REPO ? { error: 'Use list_repos to see them.' } : await this.memoryRepo(task.repo);
+      if ('error' in found) throw new GoalError(`Task #${i + 1}'s repo ${task.repo} is not one of the office's repos. ${found.error}`);
+      repos.push(found.path);
+    }
+    return { plan, repos, warnings: await this.mergeReadiness([...new Set(repos)]) };
+  }
+
+  /**
+   * Why a goal's PRs in each repo could never merge themselves, found as its
+   * plan is proposed so the card says so before anyone approves it: reviews or
+   * PR watching off, the repo's automation stopped, not on GitHub, no approval
+   * policy, no CI checks, or a branch that needs a person's approving review.
+   * Whatever GitHub doesn't answer is left out rather than guessed.
+   */
+  private async mergeReadiness(paths: string[]): Promise<string[]> {
+    const warnings: string[] = [];
+    if (!this.cfg.agents.review.enabled) warnings.push('Reviews are off in Settings, so no PR is ever approved to merge itself.');
+    if (!this.cfg.prWatch.enabled) warnings.push('PR watching is off in Settings, so the office never merges a PR.');
+    const known = await listRepos(this.cfg);
+    for (const path of paths) {
+      const name = basename(path);
+      const base = known.find((r) => samePath(r.path, path))?.baseBranch || 'main';
+      if (repoAutomation(this.cfg, path).stopped) {
+        warnings.push(`${name}: automation is stopped for this repo, so its PRs need a person to merge them.`);
+        continue;
+      }
+      const github = await githubRepoOf(path);
+      if (!github) {
+        warnings.push(`${name} isn't on GitHub, so its PRs need a person to merge them.`);
+        continue;
+      }
+      const policy = await run('git', ['cat-file', '-e', `origin/${base}:${POLICY_FILE}`], { cwd: path, timeoutMs: 30_000 })
+        .catch(() => run('git', ['cat-file', '-e', `${base}:${POLICY_FILE}`], { cwd: path, timeoutMs: 30_000 }))
+        .then(() => true, () => false);
+      if (!policy) warnings.push(`${name} has no ${POLICY_FILE} on ${base}, so every PR needs a person to merge it.`);
+      const api = this.github?.api;
+      if (!api) continue;
+      const ask = <T>(p: string): Promise<T | null> => api.fetch<T>(p).catch(() => null);
+      const at = encodeURIComponent(base);
+      const [workflows, runs, statuses, protection, rules] = await Promise.all([
+        ask<{ total_count?: number }>(`/repos/${github}/actions/workflows?per_page=1`),
+        ask<{ total_count?: number }>(`/repos/${github}/commits/${at}/check-runs?per_page=1`),
+        ask<{ total_count?: number }>(`/repos/${github}/commits/${at}/status`),
+        ask<{ required_pull_request_reviews?: { required_approving_review_count?: number } }>(`/repos/${github}/branches/${at}/protection`),
+        ask<Array<{ type?: string; parameters?: { required_approving_review_count?: number } }>>(`/repos/${github}/rules/branches/${at}`),
+      ]);
+      if (workflows && runs && statuses && !workflows.total_count && !runs.total_count && !statuses.total_count) {
+        warnings.push(`${name} has no CI checks, so its PRs need a person to merge them.`);
+      }
+      const reviews = [
+        protection?.required_pull_request_reviews?.required_approving_review_count ?? 0,
+        ...(Array.isArray(rules) ? rules : []).filter((r) => r.type === 'pull_request').map((r) => r.parameters?.required_approving_review_count ?? 0),
+      ];
+      if (Math.max(...reviews) > 0) warnings.push(`${name}'s ${base} branch needs a person's approving review before anything merges.`);
+    }
+    return warnings;
+  }
+
+  /** Pam's goal tools but goal_status, in words for her. */
+  private async goalTool(name: string, args: Record<string, unknown>): Promise<string> {
+    const id = typeof args.goal_id === 'string' ? Number(args.goal_id) : args.goal_id;
+    switch (name) {
+      case 'propose_plan': {
+        const { plan, repos, warnings } = await this.checkPlan(args);
+        const goal = this.goals.propose(plan, repos, warnings);
+        this.showPlan(goal);
+        const warned = warnings.length ? ` Its card warns: ${warnings.join(' ')}` : '';
+        return `Goal ${goal.id} is proposed. Its plan is in your chat as a card with Approve and start, Edit and Discard, and nothing starts until the user approves it.${warned}`;
+      }
+      case 'update_plan': {
+        const { plan, repos, warnings } = await this.checkPlan(args);
+        const goal = this.goals.update(id as number, plan, repos, warnings);
+        this.showPlan(goal);
+        return `Goal ${goal.id}'s plan changed. Its card is in your chat again, waiting for the user to approve it.`;
+      }
+      case 'start_ready_tasks': {
+        const goal = this.goals.get(id);
+        if (goal.state !== 'running') throw new GoalError(`Goal ${goal.id} is not running, so nothing starts.`);
+        const said = await this.goals.startReady(goal.id);
+        return said.length ? said.join('\n') : 'No task is ready to start: each one has started, or waits on a PR that has not merged.';
+      }
+      case 'pause_goal':
+        return `Goal ${this.goals.pause(id).id} is paused: no task starts and no PR of it merges itself until it is resumed.`;
+      case 'resume_goal':
+        return `Goal ${this.goals.resume(id).id} is running again.`;
+      default:
+        return `Goal ${this.goals.cancel(id).id} is cancelled. Its workers stay at their desks.`;
+    }
+  }
+
+  /** The user's step on a goal, from its card or the Goals tab; Pam hears of it with the next message. */
+  goalAction(id: unknown, action: 'approve' | 'discard' | 'pause' | 'resume' | 'cancel'): Goal {
+    const goal = this.goals[action](id);
+    const did = { approve: 'approved', discard: 'discarded', pause: 'paused', resume: 'resumed', cancel: 'cancelled' }[action];
+    this.addPamNote(`[Office note: the user ${did} goal ${goal.id}, "${goal.title}".]`);
+    return goal;
+  }
+
+  /** Retry or Skip on one of a goal's tasks, from the Goals tab. */
+  async goalTaskAction(id: unknown, n: unknown, action: unknown): Promise<Goal> {
+    const goal = await this.goals.taskAction(id, n, action as GoalTaskAction);
+    this.addPamNote(`[Office note: the user chose ${String(action)} on task #${String(n)} of goal ${goal.id}, "${goal.title}".]`);
+    return goal;
+  }
+
+  /** Hires for what is ready in every running goal, once the account is open. */
+  startGoals(): Promise<void> {
+    return this.goals.startAll();
+  }
+
+  /** goal_status, for the phone and Slack. */
+  goalStatus(id?: number): string {
+    return this.goals.status(id);
   }
 
   /* ---------- Pam's introduction and PR studies (issue #602) ---------- */

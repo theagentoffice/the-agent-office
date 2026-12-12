@@ -30,6 +30,14 @@ describe('automation authority', () => {
     assert.equal(canWrite(cfgWith({ autoMerge: true }), REPO, 'dev', 'push').ok, false);
   });
 
+  it('merges a running goal’s PR with the switch off, still not while paused or stopped, and lends the goal to no other flow (issue #72)', () => {
+    assert.deepEqual(canWrite(cfgWith({}), REPO, 'merge', 'merge', { goal: true }), { ok: true, reason: "Auto-merge is on for this goal's PRs." });
+    assert.deepEqual(canWrite(cfgWith(null), REPO, 'merge', 'merge', { goal: true }).ok, true);
+    assert.match(canWrite(cfgWith({ paused: true }), REPO, 'merge', 'merge', { goal: true }).reason, /paused/);
+    assert.match(canWrite(cfgWith({ stopped: true }), REPO, 'merge', 'merge', { goal: true }).reason, /Stopped/);
+    assert.equal(canWrite(cfgWith({}), REPO, 'dev', 'push', { goal: true }).ok, false);
+  });
+
   it('keeps the two flows apart across all four combinations', () => {
     const combos: Array<[boolean, boolean]> = [[false, false], [true, false], [false, true], [true, true]];
     for (const [qa, autoDev] of combos) {

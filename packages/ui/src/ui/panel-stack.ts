@@ -4,6 +4,7 @@ import { $ } from './dom.js';
 export const CLOSES: Record<string, Partial<UiState>> = {
   ticketPanel: { ticketPanelOpen: false },
   workersPanel: { workersOpen: false },
+  goalsPanel: { goalsOpen: false },
   messagesPanel: { messagesOpen: false },
   ideasPanel: { ideasOpen: false },
   diffPanel: { diffOpen: false },

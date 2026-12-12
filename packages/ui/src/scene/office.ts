@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BUILT_IN_PAM_ID, DEFAULT_LOOK, PAM_NOTE_BUBBLE, displayKey, lastSaid, parentOf, type Activity, type Agent, type AgentStatus, type Message } from '@shared';
+import { BUILT_IN_PAM_ID, DEFAULT_LOOK, PAM_NOTE_BUBBLE, displayKey, goalTag, lastSaid, parentOf, type Activity, type Agent, type AgentStatus, type Message } from '@shared';
 import { hashString } from '../state/look.js';
 import { loadEnabledPerks, onPerksChange } from '../state/perks.js';
 import { onPetsChange, petsEnabled } from '../state/pets.js';
@@ -239,6 +239,8 @@ interface Worker {
   name: string;
   /** The repo whose agent it was hired as, badged after its name. */
   personaRepo: string | null;
+  /** "Goal: Dark mode · #2" for a worker on a goal's task (issue #72). */
+  goalTag: string | null;
   ticketKey: string;
   status: AgentStatus;
   activity: Activity;
@@ -581,6 +583,7 @@ export function mountOffice(store: Store): void {
       id: agent.id,
       name: agent.name,
       personaRepo: agent.personaRepo ?? null,
+      goalTag: goalTag(agent, store.state.goals),
       ticketKey: agent.ticketKey,
       status: agent.status,
       activity: agent.activity,
@@ -786,6 +789,7 @@ export function mountOffice(store: Store): void {
       if (existing.dressed !== dressKey(agent)) redress(existing, agent);
       existing.name = agent.name;
       existing.personaRepo = agent.personaRepo ?? null;
+      existing.goalTag = goalTag(agent, store.state.goals);
       existing.ticketKey = agent.ticketKey;
       existing.bubble = bubbleOf(agent);
       existing.model = agent.model;
@@ -1065,7 +1069,7 @@ export function mountOffice(store: Store): void {
         w.el.className = cls;
       }
 
-      const label = `${status.label}|${w.model}|${text}|${w.name}|${w.personaRepo}|${w.ticketKey}`;
+      const label = `${status.label}|${w.model}|${text}|${w.name}|${w.personaRepo}|${w.ticketKey}|${w.goalTag}`;
       if (w.el.dataset.l !== label) {
         w.el.dataset.l = label;
         w.el.textContent = '';
@@ -1085,6 +1089,8 @@ export function mountOffice(store: Store): void {
         if (w.model) head.appendChild(makeEl('span', 'md', w.model));
         w.el.appendChild(small);
         small.appendChild(head);
+        // Its goal and task on a line of their own, under the name (issue #72).
+        if (w.goalTag) w.el.appendChild(makeEl('span', 'goal-tag', w.goalTag));
         // A bubble is one line over a worker's head, so the command inside it
         // is set in mono but without a box around it — the backticks showing
         // as characters was the thing to be rid of.
@@ -1307,16 +1313,16 @@ export function mountOffice(store: Store): void {
     const u = hits[0]?.object.userData ?? {};
     if (u.pet) showPet(u.pet as PetKind);
     else if (u.agentId) store.selectAgent(u.agentId);
-    else if (u.kind === 'board') store.patch({ ticketPanelOpen: true, settingsOpen: false, workersOpen: false, ideasOpen: false, memoryOpen: false });
-    else if (u.kind === 'ideas') store.patch({ ideasOpen: true, ticketPanelOpen: false, settingsOpen: false, workersOpen: false, memoryOpen: false });
+    else if (u.kind === 'board') store.patch({ ticketPanelOpen: true, settingsOpen: false, workersOpen: false, goalsOpen: false, ideasOpen: false, memoryOpen: false });
+    else if (u.kind === 'ideas') store.patch({ ideasOpen: true, ticketPanelOpen: false, settingsOpen: false, workersOpen: false, goalsOpen: false, memoryOpen: false });
     else if (u.kind === 'arcade') bugBlaster.open();
     else if (u.kind === 'hire') {
-      store.patch({ ticketPanelOpen: true, settingsOpen: false, workersOpen: false, ideasOpen: false, memoryOpen: false });
+      store.patch({ ticketPanelOpen: true, settingsOpen: false, workersOpen: false, goalsOpen: false, ideasOpen: false, memoryOpen: false });
     }
     else if (u.kind === 'desk') {
       const occupant = store.spaceAgents().find((a) => !a.builtInPam && a.deskIndex % desks.length === u.deskIndex);
       if (occupant) store.selectAgent(occupant.id);
-      else store.patch({ ticketPanelOpen: true, settingsOpen: false, workersOpen: false, ideasOpen: false, memoryOpen: false });
+      else store.patch({ ticketPanelOpen: true, settingsOpen: false, workersOpen: false, goalsOpen: false, ideasOpen: false, memoryOpen: false });
     }
   }
 

@@ -1064,6 +1064,12 @@ export interface Agent {
   autoStart?: boolean;
   /** Hired to learn lessons from this many of its repo's last merged PRs (issue #602), with read_past_reviews. */
   prStudy?: number;
+  /**
+   * The goal it works a task of (issue #72). Its plans start without a click and
+   * Watch PR turns on for its PR, as the user approved the goal's plan, and its PR
+   * merges itself under every guard rail while the goal runs.
+   */
+  goalId?: number;
   kind: AgentKind;
   workPlan: string | null;
   workSetup?: WorkSetup | null;
@@ -1415,7 +1421,114 @@ export interface Message {
   ticket?: ReportTicketCard;
   /** Pam's draft of feedback for the public feedback repo (issue #822). */
   feedback?: FeedbackDraft;
+  /** Pam's plan for a goal (issue #72), drawn as a card from the goal itself as it stands. */
+  goalId?: number;
   createdAt: string;
+}
+
+/* ---------- goals (issue #72) ---------- */
+
+/**
+ * A goal's plan: proposed until the user approves it (and again once it
+ * changes), then running, paused or done, or cancelled or discarded.
+ */
+export type GoalState = 'proposed' | 'running' | 'paused' | 'done' | 'cancelled' | 'discarded';
+/**
+ * Where a task stands, set by the office from what happened, never by Pam:
+ * waiting on its tasks or a start, queued at the door, working, needing the
+ * user, its PR open, merged, failed, or skipped by the user.
+ */
+export type GoalTaskState = 'waiting' | 'queued' | 'working' | 'needs_you' | 'pr_open' | 'merged' | 'failed' | 'skipped';
+export const GOAL_TASK_SIZES = ['S', 'M', 'L'] as const;
+export type GoalTaskSize = (typeof GOAL_TASK_SIZES)[number];
+
+export interface GoalTask {
+  /** Its number in the plan, from 1. */
+  n: number;
+  title: string;
+  /** The repo it works in, as a path on this Mac. */
+  repo: string;
+  /** What the worker is told to do. */
+  brief: string;
+  /** The tasks whose PRs must merge before it starts, by number. */
+  after: number[];
+  /** A rough size, for the plan card. */
+  size: GoalTaskSize | null;
+  state: GoalTaskState;
+  /** Why it needs the user or failed, in plain words. */
+  reason: string | null;
+  /** The worker on it, once hired. */
+  agentId: string | null;
+  prUrl: string | null;
+}
+
+export interface Goal {
+  id: number;
+  title: string;
+  state: GoalState;
+  tasks: GoalTask[];
+  /** Repos whose PRs can never merge themselves, found when the plan was proposed. */
+  warnings: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What the user does to one task from the Goals tab: hire again, or move on without it. */
+export type GoalTaskAction = 'retry' | 'skip';
+
+/** A goal no longer moving on, kept for the Goals tab. */
+export function goalClosed(goal: Pick<Goal, 'state'>): boolean {
+  return goal.state === 'done' || goal.state === 'cancelled' || goal.state === 'discarded';
+}
+
+/** A task that counts as finished for the tasks waiting on it. */
+export function taskFinished(task: Pick<GoalTask, 'state'>): boolean {
+  return task.state === 'merged' || task.state === 'skipped';
+}
+
+/** How far a goal has got, and how many of its tasks wait on the user. */
+export function goalProgress(goal: Pick<Goal, 'tasks'>): { finished: number; total: number; needsYou: number } {
+  return {
+    finished: goal.tasks.filter(taskFinished).length,
+    total: goal.tasks.length,
+    needsYou: goal.tasks.filter((t) => t.state === 'needs_you' || t.state === 'failed').length,
+  };
+}
+
+export const GOAL_STATE_LABELS: Record<GoalState, string> = {
+  proposed: 'Waiting for approval',
+  running: 'Running',
+  paused: 'Paused',
+  done: 'Done',
+  cancelled: 'Cancelled',
+  discarded: 'Discarded',
+};
+
+export const GOAL_TASK_STATE_LABELS: Record<GoalTaskState, string> = {
+  waiting: 'Waiting',
+  queued: 'Queued for a desk',
+  working: 'Working',
+  needs_you: 'Needs you',
+  pr_open: 'PR open',
+  merged: 'Merged',
+  failed: 'Failed',
+  skipped: 'Skipped',
+};
+
+/** What a waiting task waits on: "Waits on #1 and #2", or null when nothing holds it. */
+export function taskWaitsOn(goal: Pick<Goal, 'tasks'>, task: Pick<GoalTask, 'after'>): string | null {
+  const open = task.after.filter((n) => !goal.tasks.some((t) => t.n === n && taskFinished(t)));
+  if (!open.length) return null;
+  const refs = open.map((n) => `#${n}`);
+  return `Waits on ${refs.length === 1 ? refs[0] : `${refs.slice(0, -1).join(', ')} and ${refs.at(-1)}`}`;
+}
+
+/** The tag on a goal worker's nameplate and Workers row: "Goal: Dark mode · #2". Null for any other worker. */
+export function goalTag(agent: Pick<Agent, 'id' | 'goalId'>, goals: readonly Goal[]): string | null {
+  if (agent.goalId == null) return null;
+  const goal = goals.find((g) => g.id === agent.goalId);
+  const task = goal?.tasks.find((t) => t.agentId === agent.id);
+  return goal && task ? `Goal: ${goal.title} · #${task.n}` : null;
 }
 
 /**
@@ -2227,6 +2340,8 @@ export interface Snapshot {
   queue: Array<{ ticketKey: string; summary: string }>;
   /** Reviewers waiting for a slot, in queue order. */
   reviewQueue: QueuedReviewer[];
+  /** Goals (issue #72), newest first: running and proposed ones, and the latest finished. Missing from an older server. */
+  goals?: Goal[];
   /** What a new hire starts as, so the hire cards can show it. */
   workerDefaults: WorkerSetup;
   personas: Persona[];
@@ -2450,6 +2565,8 @@ export type ServerEvent =
   | { type: 'onboarding'; seq: number; onboarding: Onboarding }
   | { type: 'tracking'; seq: number; fact: TrackingFact; progress: ProgressSnapshot }
   | { type: 'queue.update'; seq: number; queue: Array<{ ticketKey: string; summary: string }> }
+  /** A goal was proposed, changed, approved or moved on (issue #72): the whole goal, replacing what the browser holds. */
+  | { type: 'goal.updated'; seq: number; goal: Goal }
   | { type: 'health'; seq: number; health: Health }
   /** A coding agent was turned on or off, or the default for new hires changed. */
   | { type: 'runners'; seq: number; runner: RunnerChoice; enabledRunners: RunnerChoice[]; runnerDefaults: RunnerDefaults; workerDefaults: WorkerSetup; autoCompact: AutoCompact }

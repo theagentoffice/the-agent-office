@@ -31,13 +31,13 @@ describe('onTop (ASK-121)', () => {
     const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
     assert.match(css, /^\.panel\.on-top \{ z-index: 2; \}/m);
     assert.match(css, /^#app:not\(\[data-view='classic'\]\) #messagesPanel\.on-top \{ z-index: auto; \}/m, 'Messages stays under the chat beside it in the room');
-    assert.match(css, /^#app\[data-view='classic'\] :is\(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel\) \{[^}]*z-index: 1;/m);
+    assert.match(css, /^#app\[data-view='classic'\] :is\(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel\) \{[^}]*z-index: 1;/m);
   });
 });
 
 describe('CLOSES (ASK-121)', () => {
   it('closes each stacked panel, so Esc can take the one on top', () => {
-    assert.deepEqual(Object.keys(CLOSES), ['ticketPanel', 'workersPanel', 'messagesPanel', 'ideasPanel', 'diffPanel', 'previewPanel', 'terminalPanel']);
+    assert.deepEqual(Object.keys(CLOSES), ['ticketPanel', 'workersPanel', 'goalsPanel', 'messagesPanel', 'ideasPanel', 'diffPanel', 'previewPanel', 'terminalPanel']);
     assert.deepEqual(CLOSES.workersPanel, { workersOpen: false });
     assert.deepEqual(CLOSES.diffPanel, { diffOpen: false });
     assert.deepEqual(CLOSES.previewPanel, { previewOpen: false });

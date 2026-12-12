@@ -32,6 +32,11 @@ import {
   type ApiReceipt,
   type ReportTicketCard,
   type FeedbackDraft,
+  type Goal,
+  type GoalState,
+  type GoalTask,
+  type GoalTaskSize,
+  type GoalTaskState,
   type Attachment,
   type MessageRole,
   type PermissionLevel,
@@ -128,6 +133,7 @@ interface AgentRow {
   helper_owns: string | null;
   approved_sha: string | null;
   review_stopped: number;
+  goal_id: number | null;
 }
 
 function toTicket(row: TicketRow): Ticket {
@@ -158,7 +164,7 @@ function toTicket(row: TicketRow): Ticket {
 function toMessage(r: unknown): Message {
   const row = r as {
     id: number; agent_id: string; conversation_id: number;
-    role: string; text: string; attachments: string | null; plain: string | null; receipt: string | null; ticket: string | null; feedback: string | null; created_at: string;
+    role: string; text: string; attachments: string | null; plain: string | null; receipt: string | null; ticket: string | null; feedback: string | null; goal_id: number | null; created_at: string;
   };
   return {
     id: row.id,
@@ -171,6 +177,7 @@ function toMessage(r: unknown): Message {
     ...(row.receipt ? { receipt: JSON.parse(row.receipt) as ApiReceipt } : {}),
     ...(row.ticket ? { ticket: JSON.parse(row.ticket) as ReportTicketCard } : {}),
     ...(row.feedback ? { feedback: JSON.parse(row.feedback) as FeedbackDraft } : {}),
+    ...(row.goal_id != null ? { goalId: row.goal_id } : {}),
     createdAt: row.created_at,
   };
 }
@@ -310,6 +317,45 @@ function toAgent(row: AgentRow): Agent {
     ...(row.helping_id ? { helpingId: row.helping_id, helperMode: row.helper_mode as HelperMode, helperOwns: row.helper_owns } : {}),
     ...(row.approved_sha ? { approvedSha: row.approved_sha } : {}),
     ...(row.review_stopped === 1 ? { reviewStopped: true } : {}),
+    ...(row.goal_id != null ? { goalId: row.goal_id } : {}),
+  };
+}
+
+interface GoalRow {
+  id: number;
+  title: string;
+  state: string;
+  warnings: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface GoalTaskRow {
+  goal_id: number;
+  n: number;
+  title: string;
+  repo: string;
+  brief: string;
+  after: string;
+  size: string | null;
+  state: string;
+  reason: string | null;
+  agent_id: string | null;
+  pr_url: string | null;
+}
+
+function toGoalTask(row: GoalTaskRow): GoalTask {
+  return {
+    n: row.n,
+    title: row.title,
+    repo: row.repo,
+    brief: row.brief,
+    after: numberList(row.after),
+    size: row.size as GoalTaskSize | null,
+    state: row.state as GoalTaskState,
+    reason: row.reason,
+    agentId: row.agent_id,
+    prUrl: row.pr_url,
   };
 }
 
@@ -493,12 +539,12 @@ export class Repositories {
                           repo_path, extra_repos, worktree_path, branch, base_branch, chat_id, pr_url,
                           runner_mode, adopted, discuss, kind, work_plan, work_setup, permission, model, effort, look, persona, persona_repo, instructions,
                           conversation_id, last_error, error_type, error_action, reviewer_id, reviewing_id, review_rounds,
-                          auto_start, pr_study, helping_id, helper_mode, helper_owns, created_at, ended_at)
+                          auto_start, pr_study, helping_id, helper_mode, helper_owns, goal_id, created_at, ended_at)
       VALUES (@id, @built_in_pam, @ticket_key, @ticket_summary, @name, @desk_index, @space_id, @status, @bubble,
               @repo_path, @extra_repos, @worktree_path, @branch, @base_branch, @chat_id, @pr_url,
               @runner_mode, @adopted, @discuss, @kind, @work_plan, @work_setup, @permission, @model, @effort, @look, @persona, @persona_repo, @instructions,
               @conversation_id, @last_error, @error_type, @error_action, @reviewer_id, @reviewing_id, @review_rounds,
-              @auto_start, @pr_study, @helping_id, @helper_mode, @helper_owns, @created_at, @ended_at)
+              @auto_start, @pr_study, @helping_id, @helper_mode, @helper_owns, @goal_id, @created_at, @ended_at)
     `).run({
       id: a.id,
       built_in_pam: a.builtInPam ? 1 : 0,
@@ -541,6 +587,7 @@ export class Repositories {
       helping_id: a.helpingId ?? null,
       helper_mode: a.helperMode ?? null,
       helper_owns: a.helperOwns ?? null,
+      goal_id: a.goalId ?? null,
       created_at: a.createdAt,
       ended_at: a.endedAt,
     });
@@ -897,6 +944,72 @@ export class Repositories {
     return (this.db.prepare("SELECT * FROM slack_jobs WHERE stage NOT IN ('merged', 'stopped') ORDER BY created_at").all() as SlackJobRow[]).map(toSlackJob);
   }
 
+  /* ---------- goals (issue #72) ---------- */
+
+  /** Saves a new goal with its tasks, and returns it with its id. */
+  insertGoal(goal: Omit<Goal, 'id' | 'createdAt' | 'updatedAt'>): Goal {
+    const now = new Date().toISOString();
+    const id = this.db.transaction(() => {
+      const info = this.db
+        .prepare('INSERT INTO goals (title, state, warnings, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
+        .run(goal.title, goal.state, JSON.stringify(goal.warnings), now, now);
+      const id = Number(info.lastInsertRowid);
+      this.writeGoalTasks(id, goal.tasks);
+      return id;
+    })();
+    return { ...goal, id, createdAt: now, updatedAt: now };
+  }
+
+  /** Writes a goal back whole, tasks and all: it is small, and every change to it goes through one place. */
+  saveGoal(goal: Goal): Goal {
+    const updatedAt = new Date().toISOString();
+    this.db.transaction(() => {
+      this.db.prepare('UPDATE goals SET title = ?, state = ?, warnings = ?, updated_at = ? WHERE id = ?').run(goal.title, goal.state, JSON.stringify(goal.warnings), updatedAt, goal.id);
+      this.db.prepare('DELETE FROM goal_tasks WHERE goal_id = ?').run(goal.id);
+      this.writeGoalTasks(goal.id, goal.tasks);
+    })();
+    return { ...goal, updatedAt };
+  }
+
+  private writeGoalTasks(goalId: number, tasks: GoalTask[]): void {
+    const insert = this.db.prepare(`
+      INSERT INTO goal_tasks (goal_id, n, title, repo, brief, after, size, state, reason, agent_id, pr_url)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const t of tasks) insert.run(goalId, t.n, t.title, t.repo, t.brief, JSON.stringify(t.after), t.size, t.state, t.reason, t.agentId, t.prUrl);
+  }
+
+  getGoal(id: number): Goal | null {
+    const row = this.db.prepare('SELECT * FROM goals WHERE id = ?').get(id) as GoalRow | undefined;
+    return row ? this.toGoal(row) : null;
+  }
+
+  /** Goals newest first, those in `states` only when given. */
+  listGoals(states?: readonly GoalState[], limit = 50): Goal[] {
+    const rows = (states
+      ? this.db.prepare(`SELECT * FROM goals WHERE state IN (${states.map(() => '?').join(', ')}) ORDER BY id DESC LIMIT ?`).all(...states, limit)
+      : this.db.prepare('SELECT * FROM goals ORDER BY id DESC LIMIT ?').all(limit)) as GoalRow[];
+    return rows.map((row) => this.toGoal(row));
+  }
+
+  /** Whether this office has ever had a goal, so Pam's goal tools and brief are hers. */
+  hasGoals(): boolean {
+    return !!this.db.prepare('SELECT 1 FROM goals LIMIT 1').get();
+  }
+
+  private toGoal(row: GoalRow): Goal {
+    const tasks = (this.db.prepare('SELECT * FROM goal_tasks WHERE goal_id = ? ORDER BY n').all(row.id) as GoalTaskRow[]).map(toGoalTask);
+    return {
+      id: row.id,
+      title: row.title,
+      state: row.state as GoalState,
+      tasks,
+      warnings: stringList(row.warnings),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
   /** Every message a worker has had, across its conversations, oldest first. */
   listAgentMessages(agentId: string): Message[] {
     return this.db.prepare('SELECT * FROM messages WHERE agent_id = ? ORDER BY id').all(agentId).map(toMessage);
@@ -1098,11 +1211,12 @@ export class Repositories {
     receipt: ApiReceipt | null = null,
     ticket: ReportTicketCard | null = null,
     feedback: FeedbackDraft | null = null,
+    goalId: number | null = null,
   ): Message {
     const createdAt = new Date().toISOString();
     const info = this.db
-      .prepare('INSERT INTO messages (agent_id, conversation_id, role, text, attachments, plain, receipt, ticket, feedback, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(agentId, conversationId, role, text, attachments.length ? JSON.stringify(attachments) : null, plain, receipt ? JSON.stringify(receipt) : null, ticket ? JSON.stringify(ticket) : null, feedback ? JSON.stringify(feedback) : null, createdAt);
+      .prepare('INSERT INTO messages (agent_id, conversation_id, role, text, attachments, plain, receipt, ticket, feedback, goal_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(agentId, conversationId, role, text, attachments.length ? JSON.stringify(attachments) : null, plain, receipt ? JSON.stringify(receipt) : null, ticket ? JSON.stringify(ticket) : null, feedback ? JSON.stringify(feedback) : null, goalId, createdAt);
     return {
       id: Number(info.lastInsertRowid),
       agentId,
@@ -1114,6 +1228,7 @@ export class Repositories {
       ...(receipt ? { receipt } : {}),
       ...(ticket ? { ticket } : {}),
       ...(feedback ? { feedback } : {}),
+      ...(goalId != null ? { goalId } : {}),
       createdAt,
     };
   }
@@ -1578,6 +1693,12 @@ function safeJson(text: string): unknown {
 function stringList(text: string | null): string[] {
   const parsed = text ? safeJson(text) : null;
   return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : [];
+}
+
+/** A JSON list of numbers, or an empty one for anything else. */
+function numberList(text: string): number[] {
+  const parsed = safeJson(text);
+  return Array.isArray(parsed) ? parsed.filter((n): n is number => typeof n === 'number') : [];
 }
 
 /** A JSON list of slash commands, or an empty one for anything else. */

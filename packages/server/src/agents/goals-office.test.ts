@@ -1,0 +1,356 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import { after, describe, it } from 'node:test';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { Config } from '../config.js';
+import type { RunnerMode } from '../protocol.js';
+import type { RunnerEvent } from './events.js';
+import type { MergeReadiness } from './pr-watcher.js';
+
+// Hires write notes and uploads into the state folder, which is read once on import, so these tests get their own.
+const home = mkdtempSync(join(tmpdir(), 'agent-office-goals-'));
+process.env.AGENT_OFFICE_HOME = home;
+delete process.env.AGENT_OFFICE_CONFIG;
+const { EventBus } = await import('../bus.js');
+const { DEFAULT_CONFIG } = await import('../config.js');
+const { openDb, Repositories } = await import('../db/index.js');
+const { AgentManager, PAM_BRIEF, PAM_ID, pamGoalsBrief } = await import('./manager.js');
+const { BaseRunner } = await import('./runner.js');
+const { forgetRepoCache } = await import('../git/repos.js');
+
+after(() => rmSync(home, { recursive: true, force: true }));
+
+class FakeRunner extends BaseRunner {
+  readonly mode: RunnerMode = 'acp';
+  readonly prompts: string[] = [];
+  disposed = false;
+  override async start(): Promise<void> {
+    this._started = true;
+  }
+  override async prompt(text: string): Promise<void> {
+    this._busy = true;
+    this.prompts.push(text);
+  }
+  override async cancel(): Promise<void> {}
+  override async dispose(): Promise<void> {
+    this.disposed = true;
+    this._started = false;
+  }
+  override async answerPermission(): Promise<void> {}
+  override async answerQuestion(): Promise<void> {}
+  /** What the agent says, then the turn ends. */
+  reply(text: string): void {
+    this.emit({ kind: 'text_delta', text } as RunnerEvent);
+    this._busy = false;
+    this.emit({ kind: 'turn_end', text: 'end_turn' } as RunnerEvent);
+  }
+}
+
+let repoCount = 0;
+/** A repo of its own for each office, so two offices' hires never share a branch name. */
+const gitRepo = (name: string, origin: string | null = null): string => {
+  const path = join(home, 'repos', `${name}-${++repoCount}`);
+  execFileSync('git', ['init', '-q', '-b', 'main', path]);
+  writeFileSync(join(path, 'APPROVAL_POLICY.md'), '# Approval policy\n');
+  execFileSync('git', ['-C', path, 'add', '.']);
+  execFileSync('git', ['-C', path, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'init']);
+  execFileSync('git', ['-C', path, 'update-ref', 'refs/remotes/origin/main', 'main']);
+  if (origin) execFileSync('git', ['-C', path, 'remote', 'add', 'origin', origin]);
+  return path;
+};
+
+const text = (r: CallToolResult) => (r.content as Array<{ text: string }>)[0]!.text;
+const settle = () => new Promise((r) => setTimeout(r, 20));
+/** Waits for a hire, which makes a worktree, to land. */
+async function until(done: () => boolean): Promise<void> {
+  for (let i = 0; i < 300 && !done(); i++) await settle();
+  assert.ok(done(), 'timed out');
+}
+
+function office(setUp: (cfg: Config) => void = () => undefined) {
+  const repos = new Repositories(openDb(':memory:'));
+  const cfg = structuredClone(DEFAULT_CONFIG);
+  const web = gitRepo('web', 'https://github.com/acme/web.git');
+  const api = gitRepo('api', 'https://github.com/acme/api.git');
+  cfg.worktrees.root = mkdtempSync(join(home, 'worktrees-'));
+  cfg.repos.roots = [];
+  cfg.repos.known = [web, api].map((path) => ({ path, baseBranch: 'main' }));
+  setUp(cfg);
+  forgetRepoCache();
+  const bus = new EventBus();
+  const manager = new AgentManager(cfg, repos, { all: () => [] } as never, bus, { onHire() {}, publish() {} } as never);
+  const runners: FakeRunner[] = [];
+  manager['makeRunner'] = () => {
+    const runner = new FakeRunner({ worktreePath: home });
+    runners.push(runner);
+    return runner;
+  };
+  manager.restoreFromDb();
+  manager.retitle = async () => 'title';
+  const pam = () => manager.officeTools(PAM_ID)!;
+  const pamSaid = () => repos.listMessages(manager['live'].get(PAM_ID)!.record.conversationId);
+  return { manager, repos, cfg, bus, runners, web, api, pam, pamSaid };
+}
+
+/** Pam's goal tools: the ones an office with no goal never sees. */
+const GOAL_TOOLS = ['propose_plan', 'update_plan', 'goal_status', 'start_ready_tasks', 'pause_goal', 'resume_goal', 'cancel_goal'];
+
+describe('Pam as office manager (issue #72)', () => {
+  it('keeps her brief and tool list as they were for an office that never asks about a goal', async () => {
+    const { manager, pam, runners, pamSaid } = office();
+    try {
+      const names = (await pam().listTools()).map((t) => t.name);
+      assert.deepEqual(names, ['hire_worker', 'list_repos', 'find_capability', 'open_screen', 'what_is_new', 'list_spaces', 'create_space', 'rename_space', 'delete_space', 'switch_space', 'get_setting', 'set_setting', 'draft_ticket_from_report', 'submit_feedback', 'message_worker', 'list_workers', 'remember', 'recall']);
+      await manager.sendMessage(PAM_ID, 'Hire someone to fix the login', undefined, undefined, [], true);
+      const brief = pamSaid().find((m) => m.role === 'brief')!.text;
+      assert.equal(brief, manager['briefFor'](manager['live'].get(PAM_ID)!.record, PAM_BRIEF));
+      assert.doesNotMatch(runners.map((r) => r.prompts.join('\n')).join('\n'), /office manager|propose_plan/);
+      assert.equal(manager.goals.list().length, 0);
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  it('makes her the office manager once the user asks about a goal: her brief and tools gain the goal part', async () => {
+    const { manager, pam, pamSaid, cfg } = office();
+    try {
+      await manager.sendMessage(PAM_ID, 'I have a goal bigger than one ticket', undefined, undefined, [], true);
+      const brief = pamSaid().find((m) => m.role === 'brief')!.text;
+      assert.ok(brief.startsWith(`${PAM_BRIEF}\n\n${pamGoalsBrief(cfg.goals.maxTasks)}`), brief.slice(0, 200));
+      const names = (await pam().listTools()).map((t) => t.name);
+      for (const tool of GOAL_TOOLS) assert.ok(names.includes(tool), tool);
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  it('starts her idle session again when the goal tools arrive after it listed its tools, and tells a chat under way once', async () => {
+    const { manager, pam, runners } = office();
+    try {
+      await manager.sendMessage(PAM_ID, 'Hello', undefined, undefined, [], true);
+      const first = runners.at(-1)!;
+      await pam().listTools();
+      manager['live'].get(PAM_ID)!.record.chatId = 'chat-1';
+      first.reply('Hi!');
+      await settle();
+      first.reply('Hi!');
+      await settle();
+      await manager.sendMessage(PAM_ID, 'Plan a goal: dark mode', undefined, undefined, [], true);
+      assert.ok(first.disposed, 'the session that listed no goal tools ended');
+      const fresh = runners.at(-1)!;
+      assert.notEqual(fresh, first);
+      assert.match(fresh.prompts.join('\n'), /your instructions gained this:\nYou are also the office manager/);
+      assert.match(fresh.prompts.join('\n'), /Plan a goal: dark mode/);
+      // Told once: the next message in the same chat goes without it.
+      await pam().listTools();
+      fresh.reply('Sure.');
+      await settle();
+      await manager.sendMessage(PAM_ID, 'Thanks', undefined, undefined, [], true);
+      assert.equal(runners.at(-1), fresh, 'no restart once the session has the tools');
+      assert.equal(fresh.prompts.at(-1), 'Thanks');
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  it('refuses a loop, a 7th task and a repo the office does not have, and shows a good plan as a card in her chat', async () => {
+    const { manager, pam, pamSaid, repos, web, api } = office();
+    repos.setMeta('pam_goals', '1');
+    try {
+      const propose = async (args: Record<string, unknown>) => pam().callTool('propose_plan', args);
+      // A repo by its name, as list_repos gives it, or by its path.
+      const t = (title: string, after: number[] = [], repo = basename(web)) => ({ title, repo, brief: `Do ${title}`, after });
+
+      const loop = await propose({ title: 'Loop', tasks: [t('A', [2]), t('B', [1])] });
+      assert.equal(loop.isError, true);
+      assert.match(text(loop), /Tasks #1 and #2 wait on each other in a loop/);
+      const big = await propose({ title: 'Big', tasks: [1, 2, 3, 4, 5, 6, 7].map((n) => t(`T${n}`)) });
+      assert.equal(big.isError, true);
+      assert.match(text(big), /at most 6 tasks, and this plan has 7/);
+      const unknown = await propose({ title: 'Elsewhere', tasks: [t('A', [], 'mobile')] });
+      assert.equal(unknown.isError, true);
+      assert.match(text(unknown), /Task #1's repo mobile is not one of the office's repos/);
+      assert.equal(manager.goals.list().length, 0, 'nothing refused was saved');
+
+      const good = await propose({ title: 'Dark mode', tasks: [t('Tokens', [], api), { ...t('Toggle', [1]), size: 'M' }] });
+      assert.equal(good.isError, undefined, text(good));
+      const [goal] = manager.goals.list();
+      assert.equal(goal!.state, 'proposed');
+      assert.match(text(good), new RegExp(`Goal ${goal!.id} is proposed`));
+      const card = pamSaid().find((m) => m.goalId === goal!.id);
+      assert.equal(card?.text, 'Plan for "Dark mode": 2 tasks.');
+      assert.deepEqual(goal!.tasks.map((task) => [task.repo, task.after, task.size]), [[api, [], null], [web, [1], 'M']]);
+      // No worker starts until the user approves it.
+      assert.equal(manager.listAgents().filter((a) => !a.builtInPam).length, 0);
+      assert.match(text(await pam().callTool('goal_status', {})), /Dark mode \(Waiting for approval, 0 of 2 finished\)/);
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  it('warns on the plan about repos whose PRs can never merge themselves: no GitHub, no policy, no checks, a required review', async () => {
+    const { manager, pam, repos, web, api, cfg } = office();
+    repos.setMeta('pam_goals', '1');
+    const local = gitRepo('local');
+    execFileSync('git', ['-C', api, 'rm', '-q', 'APPROVAL_POLICY.md']);
+    execFileSync('git', ['-C', api, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'no policy']);
+    execFileSync('git', ['-C', api, 'update-ref', 'refs/remotes/origin/main', 'main']);
+    cfg.repos.known.push({ path: local, baseBranch: 'main' });
+    forgetRepoCache();
+    const asked: string[] = [];
+    manager.attachGitHub({
+      api: {
+        fetch: async <T>(path: string): Promise<T | null> => {
+          asked.push(path);
+          if (path.startsWith('/repos/acme/web/')) {
+            if (path.includes('/protection')) return { required_pull_request_reviews: { required_approving_review_count: 1 } } as T;
+            if (path.includes('/rules/')) return [] as T;
+            return { total_count: 0 } as T;
+          }
+          if (path.includes('/protection')) return null;
+          return (path.includes('/rules/') ? [] : { total_count: 3 }) as T;
+        },
+        patch: async () => { throw new Error('read only'); },
+      },
+      accounts: async () => [],
+    });
+    try {
+      const t = (title: string, repo: string) => ({ title, repo, brief: `Do ${title}` });
+      const result = await pam().callTool('propose_plan', { title: 'Everywhere', tasks: [t('A', web), t('B', api), t('C', local)] });
+      const [goal] = manager.goals.list();
+      const name = (p: string) => p.split('/').at(-1);
+      assert.deepEqual(goal!.warnings, [
+        `${name(web)} has no CI checks, so its PRs need a person to merge them.`,
+        `${name(web)}'s main branch needs a person's approving review before anything merges.`,
+        `${name(api)} has no APPROVAL_POLICY.md on main, so every PR needs a person to merge it.`,
+        `${name(local)} isn't on GitHub, so its PRs need a person to merge them.`,
+      ]);
+      assert.match(text(result), /Its card warns: /);
+      assert.ok(asked.some((p) => p === '/repos/acme/web/branches/main/protection'));
+    } finally {
+      await manager.shutdown();
+    }
+  });
+});
+
+describe('auto-merge for a goal’s PRs (issue #72)', () => {
+  const PR = 'https://github.com/acme/web/pull/12';
+  const OTHER = 'https://github.com/acme/web/pull/13';
+
+  /**
+   * An office whose web repo has Auto-merge off, an approved goal with one task
+   * there, and its worker with a PR up on a commit a review approved; plus,
+   * with `outsider`, a worker on no goal with a PR in the same repo. The PR
+   * watcher is a stand-in that merges as `merge` says.
+   */
+  async function goalWithPr(opts: { merge?: { merged: boolean; message: string } } = {}) {
+    const o = office((cfg) => {
+      cfg.agents.review.enabled = false;
+    });
+    o.cfg.repos.automation = { [o.web]: { autoMerge: false, review: false } } as never;
+    o.repos.setMeta('pam_goals', '1');
+    // A goal's hire takes its checkout at once here, as the plan would at Start work.
+    const hire = o.manager.hire.bind(o.manager);
+    o.manager.hire = (req, hireOpts = {}) => hire(req, { ...hireOpts, worktree: true });
+    await o.pam().callTool('propose_plan', { title: 'Login', tasks: [{ title: 'Fix login', repo: o.web, brief: 'Fix the login button' }, { title: 'Docs', repo: o.web, brief: 'Document it', after: [1] }] });
+    const [proposed] = o.manager.goals.list();
+    o.manager.goalAction(proposed!.id, 'approve');
+    await until(() => o.manager.listAgents().some((a) => a.goalId === proposed!.id));
+    const worker = o.manager.listAgents().find((a) => a.goalId === proposed!.id)!;
+    const outsider = await hire({ task: 'Fix the footer', repo: o.web, kind: 'ask' }, { worktree: true });
+    const merges: string[] = [];
+    const ready = new Map<string, MergeReadiness>();
+    for (const [agent, pr] of [[worker, PR], [outsider, OTHER]] as const) {
+      writeFileSync(join(agent.worktreePath, `${agent.id}.md`), 'x\n');
+      execFileSync('git', ['-C', agent.worktreePath, 'add', '.']);
+      execFileSync('git', ['-C', agent.worktreePath, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'change']);
+      const sha = execFileSync('git', ['-C', agent.worktreePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+      const runner = o.runners.find((r) => r === o.manager['live'].get(agent.id)!.runner)!;
+      runner.reply(`Opened ${pr}`);
+      o.manager['live'].get(agent.id)!.record.approvedSha = sha;
+      ready.set(agent.id, { sha, checks: 'green', mergeable: true, base: 'main', changesRequested: false, openComments: 0 });
+    }
+    await settle();
+    o.manager['prWatcher'] = {
+      merge: async (prUrl: string) => (merges.push(prUrl), opts.merge ?? { merged: true, message: 'Squash-merged.' }),
+      upsertNote: async () => {},
+      checkNow: () => {},
+      unwatch: () => {},
+      stop() {},
+    } as never;
+    const judge = (agentId: string, pr: string, r: Partial<MergeReadiness> = {}) => o.manager['maybeMerge'](o.manager['live'].get(agentId)!, pr, { ...ready.get(agentId)!, ...r });
+    return { ...o, goal: proposed!, worker, outsider, merges, judge };
+  }
+
+  it('merges a goal PR that passes every guard rail with the repo switch off, starts the next task, and leaves a PR outside the goal alone', async () => {
+    const { manager, goal, worker, outsider, merges, judge, repos } = await goalWithPr();
+    try {
+      assert.equal(repos.getGoal(goal.id)!.tasks[0]!.state, 'pr_open');
+      await judge(outsider.id, OTHER);
+      assert.deepEqual(merges, [], 'not part of the goal');
+      await judge(worker.id, PR);
+      assert.deepEqual(merges, [PR]);
+      await until(() => repos.getGoal(goal.id)!.tasks[1]!.state === 'working');
+      const now = repos.getGoal(goal.id)!;
+      assert.deepEqual(now.tasks.map((t) => t.state), ['merged', 'working']);
+      assert.ok(manager.listAgents().some((a) => a.goalId === goal.id && a.id !== worker.id), '#2 has a worker');
+      assert.equal(repos.automation.listDecisions(worker.repoPath!).find((d) => d.subject === PR && !d.allowed), undefined);
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  it('keeps a goal PR that fails a guard rail open, puts its task at Needs you with the reason, and tells Pam once', async () => {
+    const { manager, goal, worker, merges, judge, repos, pamSaid } = await goalWithPr();
+    try {
+      await judge(worker.id, PR, { changesRequested: true });
+      await judge(worker.id, PR, { changesRequested: true, openComments: 1 });
+      manager.goals.flush();
+      assert.deepEqual(merges, []);
+      const [task] = repos.getGoal(goal.id)!.tasks;
+      assert.equal(task!.state, 'needs_you');
+      assert.equal(task!.reason, "Its PR didn't merge itself. Checks passed, but a person needs to merge: a person requested changes.");
+      const told = pamSaid().filter((m) => m.role === 'agent' && m.text.startsWith('**Goal: Login**'));
+      assert.equal(told.length, 1);
+      assert.match(told[0]!.text, /#1 Fix login: Its PR didn't merge itself\./);
+      // A paused goal's PR waits for a person like any other.
+      manager.goalAction(goal.id, 'pause');
+      await judge(worker.id, PR, { openComments: 0 });
+      assert.deepEqual(merges, []);
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  it('counts a PR the user merged by hand as merged, and the goal carries on', async () => {
+    const { manager, goal, worker, repos } = await goalWithPr();
+    try {
+      await manager['handlePrEvent']({ agentId: worker.id, prUrl: PR, merged: true } as never);
+      await until(() => repos.getGoal(goal.id)!.tasks[1]!.state === 'working');
+      assert.deepEqual(repos.getGoal(goal.id)!.tasks.map((t) => t.state), ['merged', 'working']);
+    } finally {
+      await manager.shutdown();
+    }
+  });
+
+  it('puts a goal task in the normal queue when every desk is taken', async () => {
+    const o = office((cfg) => {
+      cfg.agents.maxConcurrent = 1;
+    });
+    o.repos.setMeta('pam_goals', '1');
+    try {
+      await o.pam().callTool('propose_plan', { title: 'Two at once', tasks: [{ title: 'A', repo: o.web, brief: 'Do A' }, { title: 'B', repo: o.api, brief: 'Do B' }] });
+      const [goal] = o.manager.goals.list();
+      o.manager.goalAction(goal!.id, 'approve');
+      await until(() => o.repos.getGoal(goal!.id)!.tasks[1]!.state !== 'waiting');
+      assert.deepEqual(o.repos.getGoal(goal!.id)!.tasks.map((t) => t.state), ['working', 'queued']);
+      assert.equal(o.manager.queueView().length, 1);
+      assert.match(text(await o.pam().callTool('start_ready_tasks', { goal_id: goal!.id })), /No task is ready to start/);
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+});

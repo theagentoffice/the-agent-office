@@ -14,7 +14,7 @@ import type { Repositories } from '../db/index.js';
 import type { AgentManager } from '../agents/manager.js';
 import type { ButtonPress, IncomingMessage } from './channel.js';
 import { PhoneError, type MobileAdapter, type PushKind } from './mobile/mobile-adapter.js';
-import { hireWorker, matchTickets, messageWorker } from './operator.js';
+import { goalStatus, hireWorker, matchTickets, messageWorker } from './operator.js';
 import { shrinkImage, uploadFile, uploadsDir } from '../uploads.js';
 
 /** A worker as the phone lists it. */
@@ -138,7 +138,7 @@ const CHANGE_DEBOUNCE_MS = 400;
 
 type Office = Pick<
   AgentManager,
-  'listAgents' | 'queueView' | 'resolveWorker' | 'sendMessage' | 'answerPermission' | 'answerQuestion' | 'hire' | 'setPrWatch' | 'fire' | 'startWork' | 'declineWork' | 'markDone' | 'newConversation' | 'requestReview' | 'openPr' | 'stop' | 'resume' | 'limits' | 'listSpaces' | 'spaceFull' | 'createSpace' | 'viewedSpace' | 'updateSpace' | 'pamOpened'
+  'listAgents' | 'queueView' | 'resolveWorker' | 'sendMessage' | 'answerPermission' | 'answerQuestion' | 'hire' | 'setPrWatch' | 'fire' | 'startWork' | 'declineWork' | 'markDone' | 'newConversation' | 'requestReview' | 'openPr' | 'stop' | 'resume' | 'limits' | 'listSpaces' | 'spaceFull' | 'createSpace' | 'viewedSpace' | 'updateSpace' | 'pamOpened' | 'goalStatus'
 >;
 
 /** A board ticket as the phone lists it. */
@@ -337,6 +337,12 @@ export class RemoteBridge {
     phone.handle('worker.image', (params) => this.image(params));
     phone.handle('question.answer', (params) => this.answerQuestion(params));
     phone.handle('tickets.list', (params) => this.tickets(params));
+    // Where a goal stands (issue #72), as Pam's goal_status reads it; an older phone never asks.
+    phone.handle('goals.status', (params) => {
+      const status = goalStatus(this.agents, params.id);
+      if (!status.ok) throw new PhoneError(status.error);
+      return { text: status.text };
+    });
     phone.handle('hire.options', async () => ({
       repos: (await this.options.repos()).map((r) => ({ name: r.name, path: r.path, isDefault: r.isDefault })),
       personas: this.options.personas().map((p) => ({ id: p.id, name: p.name, description: p.description ?? null })),

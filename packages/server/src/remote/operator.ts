@@ -1,12 +1,13 @@
 /**
- * What a remote control may do in the office: read its board, hire, and
- * message workers in the user's voice. The phone remote control's bridge
- * (remote/bridge.ts) answers its requests with these.
+ * What a remote control may do in the office: read its board and its goals,
+ * hire, and message workers in the user's voice. The phone remote control's
+ * bridge (remote/bridge.ts) answers its requests with these.
  */
 
 import type { Agent, AttachmentUpload, HireRequest, Ticket, TrackingOrigin } from '../protocol.js';
 import { displayKey } from '../protocol.js';
 import { HireError, type AgentManager } from '../agents/manager.js';
+import { GoalError } from '../agents/goals.js';
 
 export interface TicketFilter {
   source?: string;
@@ -41,6 +42,20 @@ export async function hireWorker(
       return { ok: true, text: `${req.ticketKey ? displayKey(req.ticketKey) : 'The ask'} is queued, and starts when a desk frees up.`, worker: null };
     }
     return { ok: false, error: (err as Error).message };
+  }
+}
+
+/**
+ * goal_status, read only (issue #72): one goal by its id, or every goal
+ * still open and the latest finished, as Pam reads them.
+ */
+export function goalStatus(office: Pick<AgentManager, 'goalStatus'>, id?: unknown): { ok: true; text: string } | { ok: false; error: string } {
+  if (id !== undefined && id !== null && !(typeof id === 'number' && Number.isInteger(id))) return { ok: false, error: 'A goal id is a whole number.' };
+  try {
+    return { ok: true, text: office.goalStatus(id ?? undefined) };
+  } catch (err) {
+    if (err instanceof GoalError) return { ok: false, error: err.message };
+    throw err;
   }
 }
 

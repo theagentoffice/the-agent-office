@@ -6,7 +6,7 @@ import { CLASSIC_CHAT_SIZE, CLASSIC_SIDE_SIZE, CLASSIC_SIDE_SPLIT_SIZE, CLASSIC_
 
 describe('the Classic view page', () => {
   const css = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
-  const PANELS = ':is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel)';
+  const PANELS = ':is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel)';
 
   it('shows no room, no room controls and no speech bubbles', () => {
     assert.match(css, /^#app:is\(\[data-view='cards'\], \[data-view='classic'\]\) :is\(#stage, #bubbles, \.zoom, \.turn\) \{ display: none; \}/m);
@@ -31,11 +31,11 @@ describe('the Classic view page', () => {
   });
 
   it('takes the panels that open on the left up to the chat, so its grip moves the line between them', () => {
-    assert.match(css, /#app\[data-view='classic'\]:has\(:is\(#agentPanel, #classicEmpty\):not\(\[hidden\]\)\) :is\(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel\) \{\s*right: calc\(var\(--chat-space, 0px\) \+ 12px\); width: auto;/);
+    assert.match(css, /#app\[data-view='classic'\]:has\(:is\(#agentPanel, #classicEmpty\):not\(\[hidden\]\)\) :is\(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel\) \{\s*right: calc\(var\(--chat-space, 0px\) \+ 12px\); width: auto;/);
   });
 
   it('gives the panels on the left, with no chat, the width their grip shares, and that grip on this view alone', () => {
-    assert.match(css, /^#app\[data-view='classic'\] :is\(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel\) \{[^}]*width: var\(--classic-side, var\(--panel-width, 400px\)\);/m);
+    assert.match(css, /^#app\[data-view='classic'\] :is\(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel\) \{[^}]*width: var\(--classic-side, var\(--panel-width, 400px\)\);/m);
     assert.equal(CLASSIC_SIDE_SIZE.prop, '--classic-side', 'the property their grip sets');
     assert.match(css, /^#app:not\(\[data-view='classic'\]\) \.side-resize,$/m);
     assert.ok(css.includes("#app[data-view='classic']:has(:is(#agentPanel, #classicEmpty):not([hidden])) :is(.side-resize, #ideasResize) { display: none; }"), 'beside the chat, its grip moves the line instead');

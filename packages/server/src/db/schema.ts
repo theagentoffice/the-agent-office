@@ -734,6 +734,38 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE messages ADD COLUMN feedback TEXT;
   `,
+
+  // 58 — Goals (issue #72): work bigger than one ticket, planned by Pam as a
+  // few tasks that wait on each other, approved once, then run by the office.
+  // Each task's state is set from what its worker does, so the plan outlives
+  // Pam's chat and a restart. A worker on a task points at its goal, and Pam's
+  // plan card at the goal it draws.
+  `
+  CREATE TABLE IF NOT EXISTS goals (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    title       TEXT NOT NULL,
+    state       TEXT NOT NULL,
+    warnings    TEXT NOT NULL DEFAULT '[]',
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS goal_tasks (
+    goal_id   INTEGER NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
+    n         INTEGER NOT NULL,
+    title     TEXT NOT NULL,
+    repo      TEXT NOT NULL,
+    brief     TEXT NOT NULL,
+    after     TEXT NOT NULL DEFAULT '[]',
+    size      TEXT,
+    state     TEXT NOT NULL,
+    reason    TEXT,
+    agent_id  TEXT,
+    pr_url    TEXT,
+    PRIMARY KEY (goal_id, n)
+  );
+  ALTER TABLE agents ADD COLUMN goal_id INTEGER;
+  ALTER TABLE messages ADD COLUMN goal_id INTEGER;
+  `,
 ];
 
 export function migrate(db: Database): void {

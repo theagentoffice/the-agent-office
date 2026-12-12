@@ -467,7 +467,7 @@ body {
   --chat-room: calc(100% - 24px);
   background: var(--panel-2);
 }
-#app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+#app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel) {
   top: var(--side-top); bottom: var(--side-bottom);
   border-width: 1px; border-color: var(--line); border-radius: 12px; box-shadow: none;
 }
@@ -494,22 +494,22 @@ body {
  * which is the one they had beside the chat when it closed (ui/classic.ts), or else
  * each keeps its own. Hire, Workers and Messages have that grip on this view alone.
  */
-#app[data-view='classic'] :is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+#app[data-view='classic'] :is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel) {
   left: 12px; right: auto; z-index: 1; width: var(--classic-side, var(--panel-width, 400px));
 }
 #app:not([data-view='classic']) .side-resize,
 #app[data-view='classic']:has(:is(#agentPanel, #classicEmpty):not([hidden])) :is(.side-resize, #ideasResize) { display: none; }
 @media (min-width: 761px) {
   /* cards.ts keeps --chat-space at the chat's width and its 12px inset. */
-  #app[data-view='classic']:has(:is(#agentPanel, #classicEmpty):not([hidden])) :is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+  #app[data-view='classic']:has(:is(#agentPanel, #classicEmpty):not([hidden])) :is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel) {
     right: calc(var(--chat-space, 0px) + 12px); width: auto; max-width: 400px;
   }
-  #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])) { --chat-room: calc(100% - 236px); }
+  #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel):not([hidden])) { --chat-room: calc(100% - 236px); }
   /* Until dragged the chat leaves the panel its own width, so a panel can be dragged in to 200px but starts as wide as it was. */
-  #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel):not([hidden])) :is(#agentPanel, #classicEmpty) { width: var(--classic-width, calc(100% - var(--classic-side, 400px) - 36px)); }
+  #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel):not([hidden])) :is(#agentPanel, #classicEmpty) { width: var(--classic-width, calc(100% - var(--classic-side, 400px) - 36px)); }
   #app[data-view='classic']:has(#ideasPanel:not([hidden])) :is(#agentPanel, #classicEmpty) { width: var(--classic-width, 520px); }
   /* The panel on the left is 400px at most, so the middle pane is never narrower than what that leaves, and no gap opens between them. */
-  #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])):not(:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { min-width: calc(100% - 436px); }
+  #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel):not([hidden])):not(:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { min-width: calc(100% - 436px); }
   /*
    * A diff or a preview opens on the right, and the chat moves left of it, beside
    * the panel open on the left, which keeps the width it had (--side-width, from
@@ -521,7 +521,7 @@ body {
    * comes out of the chat, so the diff stays put (ui/panel-resize.ts).
    */
   #app[data-view='classic'] { --side-left: 12px; }
-  #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])) {
+  #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel):not([hidden])) {
     --side-left: calc(var(--classic-side-split, var(--side-width, var(--classic-side, 400px))) + 24px);
   }
   #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) {
@@ -531,7 +531,7 @@ body {
     /* Nothing while the room holds both at 400px, and else the chat's width, so the diff covers it. */
     --split-cover: max(0px, min(var(--split-chat) + 12px, (800px - var(--split-room)) * 1000));
   }
-  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) :is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+  #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) :is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel) {
     right: auto; width: var(--classic-side-split, var(--side-width, var(--classic-side, var(--panel-width, 400px))));
   }
   #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) :is(.side-resize, #ideasResize) { display: block; }
@@ -547,11 +547,11 @@ body {
 }
 /* Narrow, the chat fills the width rather than becoming a bottom sheet. */
 @media (max-width: 760px) {
-  #app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+  #app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel) {
     left: 8px !important; right: 8px !important;
   }
   /* The other panels over the chat, in its place until they close. */
-  #app[data-view='classic'] :is(#agentPanel, #classicEmpty, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) { height: auto; width: auto; max-width: none; }
+  #app[data-view='classic'] :is(#agentPanel, #classicEmpty, #ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel) { height: auto; width: auto; max-width: none; }
 }
 
 .phone-btn { position: absolute; left: 12px; bottom: 8px; width: 44px; padding: 0; }
@@ -711,7 +711,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 /* A panel pinned on the left has its grip on the right edge. */
 .panel-resize.right { left: auto; right: 0; }
 .panel-resize.right::before { left: auto; right: 3px; }
-#ticketPanel, #workersPanel, #ideasPanel, #homePanel { left: 12px; }
+#ticketPanel, #workersPanel, #goalsPanel, #ideasPanel, #homePanel { left: 12px; }
 #ideasPanel { isolation: isolate; }
 /* Centered like Settings, wide enough for Pick your view's three cards side by side. */
 #homePanel { right: 12px; margin-inline: auto; --panel-width: 880px; }
@@ -4671,7 +4671,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] #app[data-view='classic'] {
   --side-top: var(--hud-bottom, 40px); --side-bottom: 30px; --chat-room: 100%; background: var(--panel);
 }
-:root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+:root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #classicEmpty, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel) {
   border: 0; border-radius: 0; box-shadow: none;
 }
 :root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #classicEmpty) { right: 0; }
@@ -4682,20 +4682,20 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .home-fold-mark .text-icon { width: 14px; height: 14px; }
 :root[data-classic='ide'] .home-fold-words b { font: 600 13px var(--body); }
 :root[data-classic='ide'] .home-fold-words span { font-size: 12px; }
-:root[data-classic='ide'] #app[data-view='classic'] :is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+:root[data-classic='ide'] #app[data-view='classic'] :is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel) {
   left: 0; border-right: 1px solid var(--line);
 }
 @media (min-width: 761px) {
   /* Up against the chat: --chat-space counts a 12px inset the chat here has not. */
-  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#agentPanel, #classicEmpty):not([hidden])) :is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#agentPanel, #classicEmpty):not([hidden])) :is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel) {
     right: max(0px, var(--chat-space, 0px) - 12px);
   }
-  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])) {
+  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel):not([hidden])) {
     --chat-room: calc(100% - 200px);
   }
   /* The chat and a diff or a preview on its right with no gaps either, the diff ruled off on its left. */
   :root[data-classic='ide'] #app[data-view='classic'] { --side-left: 0px; }
-  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])) {
+  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel):not([hidden])) {
     --side-left: var(--classic-side-split, var(--side-width, var(--classic-side, 400px)));
   }
   :root[data-classic='ide'] #app[data-view='classic']:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden])) {
@@ -4759,7 +4759,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 
 /* Narrow, the panes still butt together: the chat edge to edge. */
 @media (max-width: 760px) {
-  :root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #messagesPanel, #ideasPanel) {
+  :root[data-classic='ide'] #app[data-view='classic'] :is(#agentPanel, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel, #ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel) {
     left: 0 !important; right: 0 !important;
   }
 }
@@ -4791,13 +4791,13 @@ html[data-titlebar='inset'] .spaces > * { -webkit-app-region: no-drag; }
 html[data-titlebar='inset'] #app[data-view='classic'] .hud { padding-left: 130px; }
 /* Clear of the toggle elsewhere too, now the space tabs start the row (12px in, 34px for the toggle, and 12px after it). */
 #app[data-view='classic'] .hud { padding-left: 58px; }
-#app[data-view='classic'] .hud :is(#openTickets, #openWorkers) { display: none; }
-#app[data-view='classic'] :is(#ticketPanel, #workersPanel) > .side-tabs {
+#app[data-view='classic'] .hud :is(#openTickets, #openWorkers, #openGoals) { display: none; }
+#app[data-view='classic'] :is(#ticketPanel, #workersPanel, #goalsPanel) > .side-tabs {
   display: flex; gap: 8px; padding: 10px 14px 0;
 }
-#app[data-view='classic'] :is(#ticketPanel, #workersPanel) > .side-tabs .tab { flex: 1; }
+#app[data-view='classic'] :is(#ticketPanel, #workersPanel, #goalsPanel) > .side-tabs .tab { flex: 1; }
 /* The tabs name the panel and the toggle hides it, so its own heading and close button go. */
-#app[data-view='classic'] :is(#ticketPanel, #workersPanel) .ph > .row { display: none; }
+#app[data-view='classic'] :is(#ticketPanel, #workersPanel, #goalsPanel) .ph > .row { display: none; }
 /* On a Mac the window buttons sit top left in every view, so the HUD makes room, and a strip above it moves the window. */
 html[data-titlebar='inset'] #app:not([data-view='classic']) .hud { padding-left: 84px; }
 html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar {
@@ -4805,19 +4805,19 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar {
 }
 html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { display: none; }
 /* Dragged in to 200px, the pane's search and sort wrap, and a worker's name and status stack. */
-#app[data-view='classic'] :is(#ticketPanel, #workersPanel) .search-line { flex-wrap: wrap; }
-#app[data-view='classic'] :is(#ticketPanel, #workersPanel) .search-line > :is(.search-box, .ticket-search) { min-width: 140px; }
+#app[data-view='classic'] :is(#ticketPanel, #workersPanel, #goalsPanel) .search-line { flex-wrap: wrap; }
+#app[data-view='classic'] :is(#ticketPanel, #workersPanel, #goalsPanel) .search-line > :is(.search-box, .ticket-search) { min-width: 140px; }
 #app[data-view='classic'] #workersPanel .worker-row .row { flex-wrap: wrap; }
 /* With no pane open on the left, nor a diff, the files or a preview on the right, the middle pane takes the whole width; the width dragged for it comes back with the pane. */
 @media (min-width: 761px) {
-  #app[data-view='classic']:not(:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { width: 100%; }
+  #app[data-view='classic']:not(:has(:is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel, #diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { width: 100%; }
 }
 /* No logo or name on the HUD in any view, so what is left sits on the right. */
 .hud .brand { display: none; }
 /* Wrapped short of room, the space tabs go under the rest, not over it. */
 .hud { justify-content: flex-end; flex-wrap: wrap-reverse; }
 @media (min-width: 761px) {
-  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #messagesPanel, #ideasPanel):not([hidden])):not(:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { min-width: calc(100% - 400px); }
+  :root[data-classic='ide'] #app[data-view='classic']:has(:is(#ticketPanel, #workersPanel, #goalsPanel, #messagesPanel, #ideasPanel):not([hidden])):not(:has(:is(#diffPanel, #previewPanel, #terminalPanel, #toolsPanel):not([hidden]))) :is(#agentPanel, #classicEmpty) { min-width: calc(100% - 400px); }
 }
 /* In the IDE style the HUD is the title bar's strip, so the part left of it, behind the window buttons and the toggle, is that strip too: the same colour, height and rule. */
 :root[data-classic='ide'] #app[data-view='classic'] .titlebar { height: 40px; background: var(--ide-title); border-bottom: 1px solid var(--line); box-sizing: border-box; }
@@ -4845,3 +4845,46 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { d
 #toolsToggle { position: absolute; top: calc((var(--titlebar, 38px) - 28px) / 2); right: 12px; }
 :root[data-classic='ide'] #toolsToggle { top: 6px; }
 #app[data-view='classic'] .hud:has(#toolsToggle:not([hidden])) { padding-right: 58px; }
+
+/* ---------- Goals (issue #72): the Goals tab, Pam's plan card and the goal tag ---------- */
+.goal-tag {
+  display: inline-block; align-self: flex-start; max-width: 100%; padding: 1px 7px; border-radius: 4px;
+  font: 600 11px/1.5 var(--mono); color: var(--muted); background: var(--panel-2); border: 1px solid var(--line);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.goal-tag[hidden] { display: none; }
+.bubble > .goal-tag { display: block; width: fit-content; margin: 3px 0 1px; font-size: 10px; }
+.bubble.compact > .goal-tag { display: none; }
+.goal-pill { font-size: 12px; padding: 1px 8px; flex: none; }
+.goal-list, .goal-tasks, .plan-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.goal-row { font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%; }
+.goal-row:hover { border-color: var(--muted); }
+.goal-row:focus-visible, .goals-back:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.goal-row .row, .goal-task .row, .goal-head .row, .plan-card > .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.goal-row .m { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+.goal-needs { padding: 0 6px; border-radius: 4px; font-weight: 700; color: var(--ink); background: var(--amber); }
+.goal-bar { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.goal-bar i { display: block; height: 100%; background: var(--green); }
+.goals-back { margin-bottom: 10px; }
+.goal-head { display: grid; gap: 6px; margin-bottom: 12px; }
+.goal-head h3 { margin: 0; font: 600 18px var(--display); overflow-wrap: anywhere; }
+.goal-head .m, .goal-task .m, .plan-tasks .m { color: var(--muted); font-size: 13px; }
+.goal-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.goal-task {
+  display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px;
+  background: var(--panel-2); border: 2px solid var(--line);
+}
+.goal-task.stuck { border-color: var(--amber); }
+.goal-task b { font: 600 15px var(--display); overflow-wrap: anywhere; }
+.goal-reason { margin: 2px 0; font-size: 13px; overflow-wrap: anywhere; }
+.goal-warnings { margin: 0 0 12px; padding: 8px 10px; border-radius: 8px; border: 2px solid var(--amber); font-size: 13px; }
+.goal-warnings ul { margin: 4px 0 0; padding-left: 18px; }
+.goals-empty { display: grid; gap: 8px; justify-items: start; }
+.goals-empty p { margin: 0; }
+.plan-card { display: grid; gap: 8px; }
+.plan-card .goal-warnings { margin: 0; }
+.plan-tasks { counter-reset: plan; gap: 6px; }
+.plan-tasks li { counter-increment: plan; display: grid; gap: 1px; padding-left: 24px; position: relative; }
+.plan-tasks li::before { content: counter(plan) '.'; position: absolute; left: 0; font-weight: 700; color: var(--muted); }
+.plan-task-state { font-style: italic; }
+.plan-card .report-ticket-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
