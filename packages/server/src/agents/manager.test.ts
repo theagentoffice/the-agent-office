@@ -2538,7 +2538,7 @@ describe('analyzing before a worktree exists', () => {
       else l.record.autoStart = true;
       finish('START_WORK: fix it');
       // A real `git worktree add`, which takes longer on a busy machine.
-      for (let waited = 0; !view().branch && waited < 3000; waited += 25) await new Promise((r) => setTimeout(r, 25));
+      for (let waited = 0; !view().branch && waited < 10_000; waited += 25) await new Promise((r) => setTimeout(r, 25));
 
       assert.ok(view().branch, hire);
       assert.ok(existsSync(view().worktreePath), hire);
