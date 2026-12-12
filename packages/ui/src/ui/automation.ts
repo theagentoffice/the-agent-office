@@ -20,6 +20,8 @@ export interface AutomationActions {
   runQa(path: string, button: HTMLButtonElement, mode?: QaMode): void;
   release(path: string, issueKey: string, button: HTMLButtonElement, fireAgentId?: string): void;
   worker(agentId: string): ClaimWorker | null;
+  /** Paths of the cards opened so far; the list keeps it across redraws so a save doesn't close a card. */
+  opened?: Set<string>;
 }
 
 export type QaMode = 'discovery' | 'gaps' | 'changes';
@@ -118,6 +120,7 @@ export function automationList(store: Store): { element: HTMLElement; reload: ()
       .finally(() => (refresh.disabled = false));
   };
   const actions: AutomationActions = {
+    opened: new Set<string>(),
     save: (path, patch, control) => {
       control.disabled = true;
       api
@@ -168,38 +171,57 @@ export function automationRows(repos: RepoAutomationView[], actions: AutomationA
 function repoRow(r: RepoAutomationView, actions: AutomationActions): HTMLElement {
   const s = r.settings;
   const row = el('div', 'automation-row');
-  const head = el('div', 'automation-head');
+  const body = el('div', 'automation-body');
+  const opened = actions.opened ?? new Set<string>();
+  const head = el('button', 'automation-head');
+  head.type = 'button';
+  const arrow = el('span', 'automation-arrow', '▸');
+  arrow.setAttribute('aria-hidden', 'true');
   const name = el('span', 'mono', r.name);
   name.title = r.path;
-  head.append(name, el('span', `pill ${s.stopped || s.paused ? 'pill-warn' : s.qa || s.autoDev || s.autoMerge ? 'pill-ok' : 'pill-off'}`, stateWord(s)));
+  head.append(arrow, name, el('span', `pill ${s.stopped || s.paused ? 'pill-warn' : s.qa || s.autoDev || s.autoMerge ? 'pill-ok' : 'pill-off'}`, stateWord(s)));
   if (r.github) head.appendChild(el('span', 'm', r.github));
-  row.appendChild(head);
+  const on = [s.qa && 'QA', s.autoDev && 'Auto-dev', s.review && 'Review', s.autoMerge && 'Auto-merge'].filter((w): w is string => !!w);
+  if (on.length) head.appendChild(el('span', 'm automation-summary', on.join(' · ')));
+  const show = (open: boolean) => {
+    body.hidden = !open;
+    head.setAttribute('aria-expanded', String(open));
+    row.className = open ? 'automation-row open' : 'automation-row';
+  };
+  show(opened.has(r.path));
+  head.addEventListener('click', () => {
+    const open = body.hidden;
+    if (open) opened.add(r.path);
+    else opened.delete(r.path);
+    show(open);
+  });
+  row.append(head, body);
 
-  if (r.blocked && (s.qa || s.autoDev)) row.appendChild(warning(r.blocked));
+  if (r.blocked && (s.qa || s.autoDev)) body.appendChild(warning(r.blocked));
 
   const qaClaims = r.claims.filter((c) => c.stage !== 'released' && isQaClaim(c));
   const devClaims = r.claims.filter((c) => c.stage !== 'released' && !isQaClaim(c));
-  row.appendChild(toggle('Automatic QA', s.qa, (on, input) => actions.save(r.path, { qa: on }, input)));
+  body.appendChild(toggle('Automatic QA', s.qa, (on, input) => actions.save(r.path, { qa: on }, input)));
   const qa = s.qa || s.autoDev ? qaGroup(r, actions) : null;
   const qaState = s.qa || qaClaims.length || r.runs.length || r.findings.length ? qaStatus(r, qaClaims, actions) : null;
   if (qa && qaState) qa.appendChild(qaState);
   const qaPart = qa ?? qaState;
-  if (qaPart) row.appendChild(qaPart);
+  if (qaPart) body.appendChild(qaPart);
   const devToggle = toggle('Auto-development', s.autoDev, (on, input) => actions.save(r.path, { autoDev: on }, input));
   devToggle.className += ' automation-divider';
-  row.appendChild(devToggle);
+  body.appendChild(devToggle);
   const dev = s.autoDev ? devGroup(r, actions) : null;
   const devState = devClaims.length ? workList('Work', devClaims, r.path, actions) : null;
   if (dev && devState) dev.appendChild(devState);
   const devPart = dev ?? devState;
-  if (devPart) row.appendChild(devPart);
+  if (devPart) body.appendChild(devPart);
   const reviewToggle = toggle('Review before the PR', s.review, (on, input) => actions.save(r.path, { review: on }, input));
   reviewToggle.className += ' automation-divider';
-  row.append(reviewToggle, reviewGroup(r, actions));
+  body.append(reviewToggle, reviewGroup(r, actions));
   const mergeToggle = toggle('Auto-merge PRs', s.autoMerge, (on, input) => actions.save(r.path, { autoMerge: on }, input));
   mergeToggle.className += ' automation-divider';
-  row.append(mergeToggle, el('p', 'm automation-note', MERGE_NOTE));
-  if (s.qa || s.autoDev || s.autoMerge) row.appendChild(el('p', 'm automation-note', OFF_NOTE));
+  body.append(mergeToggle, el('p', 'm automation-note', MERGE_NOTE));
+  if (s.qa || s.autoDev || s.autoMerge) body.appendChild(el('p', 'm automation-note', OFF_NOTE));
   return row;
 }
 

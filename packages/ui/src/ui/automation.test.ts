@@ -12,6 +12,7 @@ class FakeNode {
   value = '';
   checked = false;
   disabled = false;
+  hidden = false;
   attrs = new Map<string, string>();
   children: FakeNode[] = [];
   private handlers = new Map<string, Array<() => void>>();
@@ -70,6 +71,27 @@ function render(v: RepoAutomationView, workers: Record<string, ClaimWorker> = {}
 }
 
 describe('Settings → Repos automation', () => {
+  it('starts collapsed, with the switches that are on listed beside the name', () => {
+    const { row } = render(view({ qa: true, autoMerge: true }));
+    const [head, body] = row.children;
+    assert.equal(head!.attrs.get('aria-expanded'), 'false');
+    assert.equal(body!.hidden, true);
+    assert.match(head!.text(), /QA · Review · Auto-merge/);
+    assert.doesNotMatch(head!.text(), /Auto-dev/);
+  });
+
+  it('opens on a click, and a redraw keeps it open', () => {
+    const opened = new Set<string>();
+    const draw = () => automationRows([view()], { save() {}, runQa() {}, release() {}, worker: () => null, opened })[0] as unknown as FakeNode;
+    const first = draw();
+    first.children[0]!.fire('click');
+    assert.equal(first.children[0]!.attrs.get('aria-expanded'), 'true');
+    assert.equal(first.children[1]!.hidden, false);
+    assert.equal(draw().children[1]!.hidden, false);
+    first.children[0]!.fire('click');
+    assert.equal(draw().children[1]!.hidden, true);
+  });
+
   it('shows a repo with both switches off, and nothing else, by default', () => {
     const { row, input, button } = render(view());
     assert.equal(input('Automatic QA').checked, false);
@@ -144,9 +166,9 @@ describe('Settings → Repos automation', () => {
     fire.fire('click');
     fire.fire('click');
     assert.deepEqual(released, ['acme/app#5:fire d']);
-    const devToggle = row.children.find((n) => n.className.includes('perk-row') && n.text().includes('Auto-development'))!;
+    const devToggle = row.children[1]!.children.find((n) => n.className.includes('perk-row') && n.text().includes('Auto-development'))!;
     assert.match(devToggle.className, /\bautomation-divider\b/);
-    const qaToggle = row.children.find((n) => n.className.includes('perk-row') && n.text().includes('Automatic QA'))!;
+    const qaToggle = row.children[1]!.children.find((n) => n.className.includes('perk-row') && n.text().includes('Automatic QA'))!;
     assert.doesNotMatch(qaToggle.className, /automation-divider/);
   });
 
@@ -338,9 +360,9 @@ describe('Settings → Repos automation', () => {
     merge.checked = true;
     merge.fire('change');
     assert.deepEqual(saved, [{ autoMerge: true }]);
-    const mergeToggle = row.children.find((n) => n.className.includes('perk-row') && n.text().includes('Auto-merge PRs'))!;
+    const mergeToggle = row.children[1]!.children.find((n) => n.className.includes('perk-row') && n.text().includes('Auto-merge PRs'))!;
     assert.match(mergeToggle.className, /\bautomation-divider\b/);
-    const note = row.children[row.children.indexOf(mergeToggle) + 1]!;
+    const note = row.children[1]!.children[row.children[1]!.children.indexOf(mergeToggle) + 1]!;
     assert.match(note.text(), /^Squash, only when checks are green and nothing is open: no failed or pending check, no open review from a person or the auto-review, no conflicts, and the PR still on the base branch\. Every decision is logged with the others\.$/);
     // The merge switch alone counts as on: the pill says so, and the note on turning a switch off shows.
     const alone = render(view({ autoMerge: true }));

@@ -2541,7 +2541,12 @@ dialog.message-dialog[open] { display: flex; }
 /* Settings → Repos: Automatic QA and Auto-development (issue #418). */
 .automation, .automation-rows { display: flex; flex-direction: column; gap: 8px; }
 .automation-row { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 2px solid var(--line); border-radius: 10px; }
-.automation-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 13px; }
+.automation-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font: inherit; font-size: 13px; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.automation-arrow { color: var(--muted); transition: transform 0.15s; }
+.automation-row.open .automation-arrow { transform: rotate(90deg); }
+.automation-summary { margin-left: auto; }
+.automation-body { display: flex; flex-direction: column; gap: 6px; }
+.automation-body[hidden] { display: none; }
 .automation-row .perk-row { padding: 6px 10px; }
 .automation-row .perk-name { flex: 1; }
 .automation-row .perk-row.automation-divider { margin-top: 6px; padding-top: 12px; border-top: 2px solid var(--line); border-radius: 0; }
