@@ -45,7 +45,7 @@ export function mountSidePane(store: Store): void {
   const tabs: { id: SideTab; label: string; panel: string; button: string }[] = [
     { id: 'tickets', label: 'Hire', panel: 'ticketPanel', button: 'openTickets' },
     { id: 'workers', label: 'Workers', panel: 'workersPanel', button: 'openWorkers' },
-    { id: 'goals', label: 'Goals', panel: 'goalsPanel', button: 'openGoals' },
+    { id: 'goals', label: 'Missions', panel: 'goalsPanel', button: 'openGoals' },
   ];
   for (const own of tabs) {
     const strip = el('div', 'side-tabs');

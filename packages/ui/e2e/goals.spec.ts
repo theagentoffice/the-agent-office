@@ -117,7 +117,7 @@ const withGoalWorkers = (snapshot: { agents: Row[]; goals?: Row[] }) => {
 };
 
 // theagentoffice/the-agent-office#72: Pam plans a goal, the user approves it once, and the office runs it.
-test.describe('Goals', () => {
+test.describe('Missions (goals)', () => {
   test('create, approve, watch, unblock and finish a goal, in Classic view alone', async ({ page }) => {
     test.setTimeout(120_000);
     // Pam's coding agent would call this when the user asks for a goal; here the test calls her tool itself.
@@ -128,12 +128,12 @@ test.describe('Goals', () => {
         { title: 'Settings toggle', repo: 'sitekit', brief: 'Add a Dark mode switch to Settings', after: [1], size: 'M' },
         { title: 'Docs', repo: 'sitekit', brief: 'Document dark mode', after: [2], size: 'S' },
       ],
-    })).toMatch(/Goal \d+ is proposed/);
+    })).toMatch(/Mission \d+ is proposed/);
 
     await open(page, 'classic');
-    // The Goals tab sits beside Hire and Workers.
+    // The Missions tab sits beside Hire and Workers.
     await page.locator('#workersPanel .side-tabs').getByRole('tab', { name: 'Workers' }).waitFor();
-    await expect(page.locator('#workersPanel .side-tabs').getByRole('tab', { name: 'Goals' })).toBeVisible();
+    await expect(page.locator('#workersPanel .side-tabs').getByRole('tab', { name: 'Missions' })).toBeVisible();
     await page.locator('#workersPanel .worker-row', { hasText: 'Pam' }).click();
     const card = page.locator('.plan-card').last();
     await expect(card).toContainText('Plan: Dark mode');
@@ -142,8 +142,8 @@ test.describe('Goals', () => {
     await expect(card.getByRole('button', { name: 'Discard' })).toBeVisible();
     await expect(card).toContainText('size M');
 
-    // Until it is approved, the Goals tab offers no Retry or Skip: nothing of the plan moves on.
-    await page.locator('#workersPanel .side-tabs').getByRole('tab', { name: 'Goals' }).click();
+    // Until it is approved, the Missions tab offers no Retry or Skip: nothing of the plan moves on.
+    await page.locator('#workersPanel .side-tabs').getByRole('tab', { name: 'Missions' }).click();
     const goals = page.locator('#goalsPanel');
     await goals.locator('.goal-row', { hasText: 'Dark mode' }).click();
     await expect(goals.locator('.goal-task')).toHaveCount(3);
@@ -152,7 +152,7 @@ test.describe('Goals', () => {
     // Approve once: the office runs it from here.
     await card.getByRole('button', { name: 'Approve and start' }).click();
     await expect(card).toContainText('Running');
-    await card.getByRole('button', { name: 'Open in Goals' }).click();
+    await card.getByRole('button', { name: 'Open in Missions' }).click();
     await expect(goals).toBeVisible();
     // No coding agent is signed in here, so the hire fails, and the task says why.
     await expect(goals.locator('.goal-task').first()).toContainText('Failed', { timeout: 30_000 });
@@ -175,38 +175,38 @@ test.describe('Goals', () => {
     await expect(goals.locator('.goal-head')).toContainText('Done');
     await expect(card).toContainText('Done');
 
-    const back = goals.getByRole('button', { name: 'All goals' });
+    const back = goals.getByRole('button', { name: 'All missions' });
     await back.focus();
     await page.keyboard.press('Enter');
     await expect(goals.locator('.goal-row')).toContainText('3 of 3 finished');
     await expect(page.locator('[data-focus^="goal-row-"]')).toBeFocused();
     // Pam's chat had one note for the failures that came together, from the office.
-    await expect(page.locator('#agentBody')).toContainText('Goal: Dark mode');
+    await expect(page.locator('#agentBody')).toContainText('Mission: Dark mode');
   });
 
   test('tags each goal worker with its goal and task, and moves between the tabs with the arrow keys', async ({ page }) => {
     await open(page, 'classic', withGoalWorkers);
     const workers = page.locator('#workersPanel');
     if (await workers.isHidden()) await page.locator('#openWorkers').dispatchEvent('click');
-    await expect(workers.locator('.worker-row', { hasText: 'Ava' }).locator('.goal-tag')).toHaveText('Goal: Search page · #2');
-    await expect(workers.locator('.worker-row', { hasText: 'Ben' }).locator('.goal-tag')).toHaveText('Goal: Search page · #3');
+    await expect(workers.locator('.worker-row', { hasText: 'Ava' }).locator('.goal-tag')).toHaveText('Mission: Search page · #2');
+    await expect(workers.locator('.worker-row', { hasText: 'Ben' }).locator('.goal-tag')).toHaveText('Mission: Search page · #3');
     await expect(workers.locator('.worker-row', { hasText: 'Pam' }).locator('.goal-tag')).toHaveCount(0);
     await workers.locator('.worker-row', { hasText: 'Ava' }).click();
-    await expect(page.locator('#aGoal')).toHaveText('Goal: Search page · #2');
+    await expect(page.locator('#aGoal')).toHaveText('Mission: Search page · #2');
 
     // A tablist: only the shown tab is in the Tab order, and the arrows, Home and End move along it.
     const tab = (panel: string, name: string) => page.locator(`#${panel} .side-tabs`).getByRole('tab', { name });
     await expect(tab('workersPanel', 'Workers')).toHaveAttribute('tabindex', '0');
-    await expect(tab('workersPanel', 'Goals')).toHaveAttribute('tabindex', '-1');
+    await expect(tab('workersPanel', 'Missions')).toHaveAttribute('tabindex', '-1');
     await tab('workersPanel', 'Workers').focus();
     await page.keyboard.press('ArrowRight');
     await expect(page.locator('#goalsPanel')).toBeVisible();
-    await expect(tab('goalsPanel', 'Goals')).toBeFocused();
+    await expect(tab('goalsPanel', 'Missions')).toBeFocused();
     await page.keyboard.press('Home');
     await expect(page.locator('#ticketPanel')).toBeVisible();
     await expect(tab('ticketPanel', 'Hire')).toBeFocused();
     await page.keyboard.press('ArrowLeft');
-    await expect(tab('goalsPanel', 'Goals')).toBeFocused();
+    await expect(tab('goalsPanel', 'Missions')).toBeFocused();
 
     const goals = page.locator('#goalsPanel');
     await goals.locator('.goal-row', { hasText: 'Search page' }).click();
@@ -221,8 +221,8 @@ test.describe('Goals', () => {
     await open(page, 'office', withGoalWorkers);
     const home = page.locator('#closeHome:visible');
     if (await home.isVisible()) await home.click();
-    await expect(page.locator('.bubble .goal-tag', { hasText: 'Goal: Search page · #3' })).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('.bubble[aria-label*="Goal: Search page · #3"]')).toHaveCount(1);
-    await expect(page.locator('#openGoals')).toBeVisible();
+    await expect(page.locator('.bubble .goal-tag', { hasText: 'Mission: Search page · #3' })).toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.bubble[aria-label*="Mission: Search page · #3"]')).toHaveCount(1);
+    await expect(page.locator('#openGoals')).toHaveText('Missions');
   });
 });

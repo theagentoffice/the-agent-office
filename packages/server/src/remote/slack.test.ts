@@ -506,7 +506,7 @@ describe('asking anything', () => {
     });
     await svc.handle(request({ action: 'ask', question: 'how are the goals going?', messageTs: '1700000000.000009' }));
     const prompt = prompts.at(-1)!;
-    assert.match(prompt, /Goals:\nGoal 1: Dark mode \(Running, 1 of 2 finished\)/);
+    assert.match(prompt, /Missions:\nMission 1: Dark mode \(Running, 1 of 2 finished\)/);
     assert.doesNotMatch(prompt, /Key rotation|Vault keys|vault/);
   });
 

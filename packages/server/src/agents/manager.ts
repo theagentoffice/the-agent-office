@@ -758,12 +758,12 @@ export const HIRE_WORKER_PROPERTIES: Record<string, object> = {
 };
 
 /** A goal's id, for Pam's goal tools. */
-const GOAL_ID = { type: 'number', description: 'The goal\'s id, from propose_plan or goal_status' } as const;
+const GOAL_ID = { type: 'number', description: 'The mission\'s number, from propose_plan or goal_status' } as const;
 
 /** propose_plan's and update_plan's fields (issue #72). */
 function planProperties(maxTasks: number): Record<string, object> {
   return {
-    title: { type: 'string', description: 'What the goal achieves, in a few words, such as "Dark mode"' },
+    title: { type: 'string', description: 'What the mission achieves, in a few words, such as "Dark mode"' },
     tasks: {
       type: 'array',
       description: `The tasks, in order, at most ${maxTasks}. Each is one worker's work in one repo, ending in one PR.`,
@@ -788,7 +788,7 @@ function planProperties(maxTasks: number): Record<string, object> {
  * spends no tokens on them.
  */
 export function pamGoalsBrief(maxTasks: number): string {
-  return `As office manager, you run goals. When the user wants something bigger than one worker's task, plan it as a goal with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's PR in one repo from list_repos, with after naming the tasks whose PRs must merge first and a rough size (S, M or L). Keep the tasks few, and independent where you can. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks it waits on have merged, and merges each PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where goals stand with goal_status. The office notes blockers, failures and finished goals in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
+  return `As office manager, you run missions. Call them missions with the user, as the office does; your tools call them goals. When the user wants something bigger than one worker's task, plan it as a mission with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's PR in one repo from list_repos, with after naming the tasks whose PRs must merge first and a rough size (S, M or L). Keep the tasks few, and independent where you can. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks it waits on have merged, and merges each PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where missions stand with goal_status. The office notes blockers, failures and finished missions in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
 }
 
 /** The meta key set once the user has asked Pam about goals, so her goal tools stay hers. */
@@ -802,6 +802,7 @@ const PAM_GOALS_KEY = 'pam_goals';
 export const ASKS_FOR_GOAL = new RegExp(
   [
     'goals?',
+    'missions?',
     'multi-?(?:task|part|step|repo|ticket)',
     '(?:several|multiple|many|a few|two|three|four|five|six) (?:tasks|tickets|workers|PRs|parts|steps|repos)',
     '(?:more|bigger) than one (?:ticket|task|worker|PR)',
@@ -2198,7 +2199,7 @@ export class AgentManager {
     // A goal's hire is asked again as it goes, so a goal paused, cancelled or
     // changed meanwhile starts nobody (issue #72): here, before anything is made.
     const withdraw = () => {
-      if (opts.stillWanted && !opts.stillWanted()) throw new HireError('Its goal no longer wants this hire.', 'withdrawn');
+      if (opts.stillWanted && !opts.stillWanted()) throw new HireError('Its mission no longer wants this hire.', 'withdrawn');
     };
     withdraw();
 
@@ -4275,12 +4276,12 @@ export class AgentManager {
         const { maxTasks } = this.cfg.goals;
         tools.push({
           name: 'propose_plan',
-          description: `Propose a goal: work bigger than one task, as at most ${maxTasks} tasks, each one worker's PR in one repo, some waiting on others' PRs to merge first. The office shows the user the plan as a card with Approve and start, Edit and Discard, and warns about any repo whose PRs can never merge themselves. Nothing starts until they approve. A loop of tasks waiting on each other, too many tasks or an unknown repo is refused.`,
+          description: `Propose a mission: work bigger than one task, as at most ${maxTasks} tasks, each one worker's PR in one repo, some waiting on others' PRs to merge first. The office shows the user the plan as a card with Approve and start, Edit and Discard, and warns about any repo whose PRs can never merge themselves. Nothing starts until they approve. A loop of tasks waiting on each other, too many tasks or an unknown repo is refused.`,
           inputSchema: { type: 'object' as const, properties: planProperties(maxTasks), required: ['title', 'tasks'] },
         });
         tools.push({
           name: 'update_plan',
-          description: "Change a goal's plan, given whole again. Tasks that have started keep their number and stay as they are. An approved goal waits for the user to approve it again on its card.",
+          description: "Change a mission's plan, given whole again. Tasks that have started keep their number and stay as they are. An approved mission waits for the user to approve it again on its card.",
           inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID, ...planProperties(maxTasks) }, required: ['goal_id', 'title', 'tasks'] },
         });
         tools.push({
@@ -4290,22 +4291,22 @@ export class AgentManager {
         });
         tools.push({
           name: 'start_ready_tasks',
-          description: "Hire for every task of a running goal whose tasks it waits on have merged, through the normal hire path, its desk limit and queue. The office does this itself when a PR merges; use it after the user unblocks something.",
+          description: "Hire for every task of a running mission whose tasks it waits on have merged, through the normal hire path, its desk limit and queue. The office does this itself when a PR merges; use it after the user unblocks something.",
           inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID }, required: ['goal_id'] },
         });
         tools.push({
           name: 'pause_goal',
-          description: 'Hold a running goal: no task starts and no PR of it merges itself until it is resumed. Its workers keep working.',
+          description: 'Hold a running mission: no task starts and no PR of it merges itself until it is resumed. Its workers keep working.',
           inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID }, required: ['goal_id'] },
         });
         tools.push({
           name: 'resume_goal',
-          description: 'Carry a paused goal on, starting the tasks that are ready.',
+          description: 'Carry a paused mission on, starting the tasks that are ready.',
           inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID }, required: ['goal_id'] },
         });
         tools.push({
           name: 'cancel_goal',
-          description: 'Stop a goal for good. Its workers stay at their desks for the user to finish with.',
+          description: 'Stop a mission for good. Its workers stay at their desks for the user to finish with.',
           inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID }, required: ['goal_id'] },
         });
       }
@@ -4315,7 +4316,7 @@ export class AgentManager {
     if (!isPam && l.record.goalId != null) {
       tools.push({
         name: 'goal_status',
-        description: 'Your goal as it stands: every task with its brief, worker, PR and state. Read only.',
+        description: 'Your mission as it stands: every task with its brief, worker, PR and state. Read only.',
         inputSchema: { type: 'object' as const, properties: {} },
       });
     }
@@ -4961,7 +4962,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       case 'pause_goal':
       case 'resume_goal':
       case 'cancel_goal': {
-        if (!isPam) return err('Only Pam runs goals.');
+        if (!isPam) return err('Only Pam runs missions.');
         try {
           return ok(await this.goalTool(name, args));
         } catch (e) {
@@ -4972,7 +4973,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
 
       case 'goal_status': {
         const own = isPam ? undefined : l.record.goalId;
-        if (!isPam && own == null) return err('You are not on a goal.');
+        if (!isPam && own == null) return err('You are not on a mission.');
         const id = own ?? (args.goal_id === undefined ? undefined : Number(args.goal_id));
         try {
           return ok(this.goals.status(id));
@@ -9839,7 +9840,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     const pam = this.live.get(PAM_ID);
     if (!pam) return;
     this.say(PAM_ID, 'agent', text);
-    this.addPamNote(`[Office note: the office posted this in your chat about goals:\n${text}]`);
+    this.addPamNote(`[Office note: the office posted this in your chat about missions:\n${text}]`);
     this.leaveNote(pam);
   }
 
@@ -9875,7 +9876,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     const warnings: string[] = [];
     if (!this.cfg.agents.review.enabled) warnings.push('Reviews are off in Settings, so no PR is ever approved to merge itself.');
     // Its goal PRs are still watched to see them merge (goalMergeWatcher), so merged by hand they carry the goal on.
-    if (!this.cfg.prWatch.enabled) warnings.push('PR watching is turned off for this office, so it never merges a PR itself. Merge each one by hand: the office still sees it merge, and the goal carries on.');
+    if (!this.cfg.prWatch.enabled) warnings.push('PR watching is turned off for this office, so it never merges a PR itself. Merge each one by hand: the office still sees it merge, and the mission carries on.');
     const known = await listRepos(this.cfg);
     for (const path of paths) {
       const name = basename(path);
@@ -9925,26 +9926,26 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         const goal = this.goals.propose(plan, repos, warnings);
         this.showPlan(goal);
         const warned = warnings.length ? ` Its card warns: ${warnings.join(' ')}` : '';
-        return `Goal ${goal.id} is proposed. Its plan is in your chat as a card with Approve and start, Edit and Discard, and nothing starts until the user approves it.${warned}`;
+        return `Mission ${goal.id} is proposed. Its plan is in your chat as a card with Approve and start, Edit and Discard, and nothing starts until the user approves it.${warned}`;
       }
       case 'update_plan': {
         const { plan, repos, warnings } = await this.checkPlan(args);
         const goal = this.goals.update(id as number, plan, repos, warnings);
         this.showPlan(goal);
-        return `Goal ${goal.id}'s plan changed. Its card is in your chat again, waiting for the user to approve it.`;
+        return `Mission ${goal.id}'s plan changed. Its card is in your chat again, waiting for the user to approve it.`;
       }
       case 'start_ready_tasks': {
         const goal = this.goals.get(id);
-        if (goal.state !== 'running') throw new GoalError(`Goal ${goal.id} is not running, so nothing starts.`);
+        if (goal.state !== 'running') throw new GoalError(`Mission ${goal.id} is not running, so nothing starts.`);
         const said = await this.goals.startReady(goal.id);
         return said.length ? said.join('\n') : 'No task is ready to start: each one has started, or waits on a PR that has not merged.';
       }
       case 'pause_goal':
-        return `Goal ${this.goals.pause(id).id} is paused: no task starts and no PR of it merges itself until it is resumed.`;
+        return `Mission ${this.goals.pause(id).id} is paused: no task starts and no PR of it merges itself until it is resumed.`;
       case 'resume_goal':
-        return `Goal ${this.goals.resume(id).id} is running again.`;
+        return `Mission ${this.goals.resume(id).id} is running again.`;
       default:
-        return `Goal ${this.goals.cancel(id).id} is cancelled. Its workers stay at their desks.`;
+        return `Mission ${this.goals.cancel(id).id} is cancelled. Its workers stay at their desks.`;
     }
   }
 
@@ -9967,14 +9968,14 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   goalAction(id: unknown, action: GoalStep): Goal {
     const goal = this.goals[action](id);
     const did = { approve: 'approved', discard: 'discarded', pause: 'paused', resume: 'resumed', cancel: 'cancelled' }[action];
-    this.addPamNote(`[Office note: the user ${did} goal ${goal.id}, "${goal.title}".]`);
+    this.addPamNote(`[Office note: the user ${did} mission ${goal.id}, "${goal.title}".]`);
     return goal;
   }
 
   /** Retry or Skip on one of a goal's tasks, from the Goals tab. */
   async goalTaskAction(id: unknown, n: unknown, action: unknown): Promise<Goal> {
     const goal = await this.goals.taskAction(id, n, action as GoalTaskAction);
-    this.addPamNote(`[Office note: the user chose ${String(action)} on task #${String(n)} of goal ${goal.id}, "${goal.title}".]`);
+    this.addPamNote(`[Office note: the user chose ${String(action)} on task #${String(n)} of mission ${goal.id}, "${goal.title}".]`);
     return goal;
   }
 

@@ -1189,7 +1189,7 @@ export function officeFacts(board: { tickets: Ticket[]; workers: Agent[]; goals?
   const tickets = board.tickets
     .slice(0, 50)
     .map((t) => `- ${t.key} "${t.summary}": ${t.status ?? 'no status'}${t.assignees.length ? `, assigned to ${t.assignees.join(', ')}` : ''}${t.url ? `, ${t.url}` : ''}`);
-  const goals = board.goals?.length ? ['', 'Goals:', ...board.goals.map((g) => describeGoal(g, false))] : [];
+  const goals = board.goals?.length ? ['', 'Missions:', ...board.goals.map((g) => describeGoal(g, false))] : [];
   return ['Workers in the office:', ...(workers.length ? workers : ['- none']), '', 'Tickets on the board:', ...(tickets.length ? tickets : ['- none']), ...goals].join('\n');
 }
 

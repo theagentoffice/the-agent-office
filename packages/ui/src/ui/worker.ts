@@ -820,7 +820,7 @@ function render(store: Store, refs: Refs, asked: boolean): void {
   // only, and a previous worker's panel is closed or rehired from, not stepped on from.
   refs.foot.hidden = previous;
   $('aName').textContent = agent.name;
-  $('aTicket').textContent = agent.builtInPam ? 'Built-in office manager · delegates work and runs goals' : `${displayKey(agent.ticketKey)}: ${agent.ticketSummary}`;
+  $('aTicket').textContent = agent.builtInPam ? 'Built-in office manager · delegates work and runs missions' : `${displayKey(agent.ticketKey)}: ${agent.ticketSummary}`;
   // Its goal and task, on the nameplate (issue #72).
   const goal = goalTag(agent, state.goals);
   $('aGoal').hidden = !goal;

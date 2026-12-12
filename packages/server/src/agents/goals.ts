@@ -16,7 +16,10 @@ import {
   type GoalTaskSize,
 } from '../protocol.js';
 
-/** Refused by a goal action: a plan the office can't run, or a step that doesn't fit where the goal is. */
+/**
+ * Refused by a goal action: a plan the office can't run, or a step that
+ * doesn't fit where the goal is. Its words call a goal a mission, as people do.
+ */
 export class GoalError extends Error {
   constructor(message: string, readonly notFound = false) {
     super(message);
@@ -50,11 +53,11 @@ const BRIEF_MAX = 4000;
  */
 export function readPlan(args: Record<string, unknown>, maxTasks: number): Plan {
   const title = typeof args.title === 'string' ? args.title.replace(/\s+/g, ' ').trim() : '';
-  if (!title) throw new GoalError('Give the goal a title.');
-  if (title.length > TITLE_MAX) throw new GoalError(`Keep the goal's title to ${TITLE_MAX} characters.`);
+  if (!title) throw new GoalError('Give the mission a title.');
+  if (title.length > TITLE_MAX) throw new GoalError(`Keep the mission's title to ${TITLE_MAX} characters.`);
   const raw = args.tasks;
-  if (!Array.isArray(raw) || !raw.length) throw new GoalError('List the tasks the goal needs.');
-  if (raw.length > maxTasks) throw new GoalError(`A goal has at most ${maxTasks} tasks, and this plan has ${raw.length}. Split it into two goals, or fold tasks together.`);
+  if (!Array.isArray(raw) || !raw.length) throw new GoalError('List the tasks the mission needs.');
+  if (raw.length > maxTasks) throw new GoalError(`A mission has at most ${maxTasks} tasks, and this plan has ${raw.length}. Split it into two missions, or fold tasks together.`);
   const tasks = raw.map((t: unknown, i): PlannedTask => {
     const n = i + 1;
     const task = (t ?? {}) as Record<string, unknown>;
@@ -173,7 +176,7 @@ export class GoalRunner {
 
   get(id: unknown): Goal {
     const goal = typeof id === 'number' && Number.isInteger(id) ? this.store.getGoal(id) : null;
-    if (!goal || goal.state === 'discarded') throw new GoalError(`No goal ${String(id)} is in this office.`, true);
+    if (!goal || goal.state === 'discarded') throw new GoalError(`No mission ${String(id)} is in this office.`, true);
     return goal;
   }
 
@@ -196,7 +199,7 @@ export class GoalRunner {
    */
   update(id: number, plan: Plan, repos: string[], warnings: string[]): Goal {
     const goal = this.get(id);
-    if (goalClosed(goal)) throw new GoalError(`Goal ${id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}, so its plan can't change. Propose a new one.`);
+    if (goalClosed(goal)) throw new GoalError(`Mission ${id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}, so its plan can't change. Propose a new one.`);
     const next = plan.tasks.map((t, i): GoalTask => ({ ...t, n: i + 1, repo: repos[i]!, state: 'waiting', reason: null, agentId: null, prUrl: null }));
     for (const old of goal.tasks.filter((t) => t.state !== 'waiting')) {
       const now = next[old.n - 1];
@@ -211,11 +214,11 @@ export class GoalRunner {
   /** The user approved the plan: it runs, and its first tasks start. */
   approve(id: unknown): Goal {
     const goal = this.get(id);
-    if (goal.state !== 'proposed') throw new GoalError(`Goal ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}, not waiting for approval.`);
+    if (goal.state !== 'proposed') throw new GoalError(`Mission ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}, not waiting for approval.`);
     const { maxRunning } = this.limits();
     const others = this.store.listGoals(['running', 'paused']).filter((g) => g.id !== goal.id);
     if (others.length >= maxRunning) {
-      throw new GoalError(`An office runs at most ${maxRunning} goals at once, and ${andList(others.map((g) => `"${g.title}"`))} ${others.length === 1 ? 'is' : 'are'} still going. Finish or cancel one first.`);
+      throw new GoalError(`An office runs at most ${maxRunning} missions at once, and ${andList(others.map((g) => `"${g.title}"`))} ${others.length === 1 ? 'is' : 'are'} still going. Finish or cancel one first.`);
     }
     const running = this.save({ ...goal, state: 'running' });
     void this.startReady(running.id);
@@ -225,15 +228,15 @@ export class GoalRunner {
   /** The user threw a plan away before any of it started. */
   discard(id: unknown): Goal {
     const goal = this.get(id);
-    if (goal.state !== 'proposed') throw new GoalError(`Goal ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}, so it can't be discarded.`);
-    if (goal.tasks.some((t) => t.state !== 'waiting')) throw new GoalError(`Goal ${goal.id} has tasks under way. Cancel it instead.`);
+    if (goal.state !== 'proposed') throw new GoalError(`Mission ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}, so it can't be discarded.`);
+    if (goal.tasks.some((t) => t.state !== 'waiting')) throw new GoalError(`Mission ${goal.id} has tasks under way. Cancel it instead.`);
     return this.save({ ...goal, state: 'discarded' });
   }
 
   /** No new task starts and no PR of it merges itself, until it is resumed. Workers on it keep going. */
   pause(id: unknown): Goal {
     const goal = this.get(id);
-    if (goal.state !== 'running') throw new GoalError(`Goal ${goal.id} is not running.`);
+    if (goal.state !== 'running') throw new GoalError(`Mission ${goal.id} is not running.`);
     const paused = this.save({ ...goal, state: 'paused' });
     this.office.unqueue(goal.id);
     return paused;
@@ -241,7 +244,7 @@ export class GoalRunner {
 
   resume(id: unknown): Goal {
     const goal = this.get(id);
-    if (goal.state !== 'paused') throw new GoalError(`Goal ${goal.id} is not paused.`);
+    if (goal.state !== 'paused') throw new GoalError(`Mission ${goal.id} is not paused.`);
     const running = this.save({ ...goal, state: 'running' });
     void this.startReady(running.id);
     return running;
@@ -250,7 +253,7 @@ export class GoalRunner {
   /** Stops the goal for good. Its workers stay at their desks, for the user to finish with or let go. */
   cancel(id: unknown): Goal {
     const goal = this.get(id);
-    if (goalClosed(goal)) throw new GoalError(`Goal ${goal.id} is already ${GOAL_STATE_LABELS[goal.state].toLowerCase()}.`);
+    if (goalClosed(goal)) throw new GoalError(`Mission ${goal.id} is already ${GOAL_STATE_LABELS[goal.state].toLowerCase()}.`);
     const cancelled = this.save({ ...goal, state: 'cancelled' });
     this.office.unqueue(goal.id);
     return cancelled;
@@ -264,11 +267,11 @@ export class GoalRunner {
   async taskAction(id: unknown, n: unknown, action: unknown): Promise<Goal> {
     const goal = this.get(id);
     const task = goal.tasks.find((t) => t.n === n);
-    if (!task) throw new GoalError(`Goal ${goal.id} has no task ${String(n)}.`, true);
+    if (!task) throw new GoalError(`Mission ${goal.id} has no task ${String(n)}.`, true);
     if (action !== 'retry' && action !== 'skip') throw new GoalError('action must be retry or skip.');
-    if (goalClosed(goal)) throw new GoalError(`Goal ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}.`);
+    if (goalClosed(goal)) throw new GoalError(`Mission ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}.`);
     // Nothing of a plan the user hasn't approved moves on, a skip that would finish it included.
-    if (goal.state === 'proposed') throw new GoalError(`Goal ${goal.id} is waiting for approval. Approve and start it first.`);
+    if (goal.state === 'proposed') throw new GoalError(`Mission ${goal.id} is waiting for approval. Approve and start it first.`);
     if (action === 'skip') {
       if (taskFinished(task)) throw new GoalError(`Task #${task.n} is already ${GOAL_TASK_STATE_LABELS[task.state].toLowerCase()}.`);
       const skipped = this.setTask(goal.id, task.n, { state: 'skipped', reason: null });
@@ -330,7 +333,7 @@ export class GoalRunner {
           onDropped: (why) => this.dropped(id, task, why),
         });
         if (hired === 'withdrawn') {
-          said.push(`#${n} ${task.title} was not started: the goal was paused, cancelled or changed as its worker was being hired.`);
+          said.push(`#${n} ${task.title} was not started: the mission was paused, cancelled or changed as its worker was being hired.`);
         } else if (hired === 'queued') {
           if (this.wanted(id, task)) {
             this.setTask(id, n, { state: 'queued' });
@@ -538,7 +541,7 @@ export class GoalRunner {
     if (id !== undefined) return describeGoal(this.get(id), true);
     const open = this.store.listGoals(['proposed', 'running', 'paused']);
     const recent = this.store.listGoals(['done', 'cancelled'], 3);
-    if (!open.length && !recent.length) return 'No goals yet.';
+    if (!open.length && !recent.length) return 'No missions yet.';
     return [...open, ...recent].map((g) => describeGoal(g, false)).join('\n\n');
   }
 
@@ -565,9 +568,9 @@ export class GoalRunner {
     this.store.setMeta(NOTES_KEY, '[]');
     const goals = [...new Set(notes.map((n) => n.goal))];
     const text = goals
-      .map((g) => [`**Goal: ${g}**`, ...notes.filter((n) => n.goal === g).map((n) => `- ${n.line}`)].join('\n'))
+      .map((g) => [`**Mission: ${g}**`, ...notes.filter((n) => n.goal === g).map((n) => `- ${n.line}`)].join('\n'))
       .join('\n\n');
-    this.office.tellPam(`${text}\n\nThe Goals tab has the details.`);
+    this.office.tellPam(`${text}\n\nThe Missions tab has the details.`);
   }
 
   /**
@@ -616,7 +619,7 @@ function savedNotes(raw: string | null): Array<{ goal: string; line: string }> {
 /** A goal in words, for goal_status: its state and progress, then a line per task. With `briefs`, each task's brief too. */
 export function describeGoal(goal: Goal, briefs: boolean): string {
   const { finished, total } = goalProgress(goal);
-  const lines = [`Goal ${goal.id}: ${goal.title} (${GOAL_STATE_LABELS[goal.state]}, ${finished} of ${total} finished)`];
+  const lines = [`Mission ${goal.id}: ${goal.title} (${GOAL_STATE_LABELS[goal.state]}, ${finished} of ${total} finished)`];
   for (const w of goal.warnings) lines.push(`Warning: ${w}`);
   for (const t of goal.tasks) {
     const parts = [`${t.n}. ${t.title} [${basename(t.repo)}${t.size ? `, ${t.size}` : ''}]: ${GOAL_TASK_STATE_LABELS[t.state]}`];
@@ -639,13 +642,13 @@ export function taskBrief(goal: Goal, task: GoalTask): string {
     return `${t.n}. ${t.title} (${basename(t.repo)}): ${waits ?? GOAL_TASK_STATE_LABELS[t.state].toLowerCase()}`;
   });
   return [
-    `${task.title} (goal "${goal.title}", task #${task.n} of ${goal.tasks.length})`,
+    `${task.title} (mission "${goal.title}", task #${task.n} of ${goal.tasks.length})`,
     '',
     task.brief,
     '',
-    '## The goal around it',
+    '## The mission around it',
     '',
-    `Pam planned the goal "${goal.title}" as these tasks, and the user approved the plan:`,
+    `Pam planned the mission "${goal.title}" as these tasks, and the user approved the plan:`,
     ...others,
     '',
     'Do your task only; the others are other workers\'. To read their briefs and where they stand, call the office goal_status tool. Open one PR for your task, against the base branch. Once it merges, the tasks that wait on it start.',

@@ -56,7 +56,7 @@ export function canWrite(
   if (flow === 'dev' && action === 'start' && ctx.ready !== true) {
     return { ok: false, reason: `The issue no longer has the "${a.readyLabel}" label.` };
   }
-  return { ok: true, reason: byGoal ? `${name} is on for this goal's PRs.` : `${name} is on.` };
+  return { ok: true, reason: byGoal ? `${name} is on for this mission's PRs.` : `${name} is on.` };
 }
 
 /** `canWrite`, written to the audit log, for every decision the office acts on. */

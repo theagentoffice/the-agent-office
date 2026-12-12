@@ -102,7 +102,7 @@
           <button class="btn primary" id="openTickets" type="button">Hire</button>
           <button class="btn" id="openWorkers" type="button">Workers</button>
           <!-- Shown once the office has a goal (ui/goals.ts); Classic always has it as a tab of the left pane. -->
-          <button class="btn" id="openGoals" type="button" hidden>Goals</button>
+          <button class="btn" id="openGoals" type="button" hidden>Missions</button>
           <button class="btn messages-btn" id="openMessages" type="button" aria-label="Messages" title="Messages">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
             <span class="unread-dot" id="unreadDot" hidden></span>
@@ -194,13 +194,13 @@
         <div class="pb" id="workersList"></div>
       </section>
 
-      <!-- Goals Pam plans and the office runs (issue #72): the list, and one goal's tasks (ui/goals.ts). -->
-      <section class="panel" id="goalsPanel" hidden aria-label="Goals">
-        <div class="panel-resize right side-resize" id="goalsResize" role="separator" aria-orientation="vertical" aria-label="Resize goals" title="Drag to resize, double-click to reset" tabindex="0"></div>
+      <!-- Goals, called missions where people see them, that Pam plans and the office runs (issue #72): the list, and one goal's tasks (ui/goals.ts). -->
+      <section class="panel" id="goalsPanel" hidden aria-label="Missions">
+        <div class="panel-resize right side-resize" id="goalsResize" role="separator" aria-orientation="vertical" aria-label="Resize missions" title="Drag to resize, double-click to reset" tabindex="0"></div>
         <div class="ph">
           <div class="row">
-            <h2>Goals</h2>
-            <button class="close" id="closeGoals" type="button" aria-label="Close goals"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
+            <h2>Missions</h2>
+            <button class="close" id="closeGoals" type="button" aria-label="Close missions"><svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button>
           </div>
           <span class="sub" id="goalsSub"></span>
         </div>

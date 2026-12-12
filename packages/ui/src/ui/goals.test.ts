@@ -46,7 +46,7 @@ test('a task says its repo, size and what it still waits on', () => {
 
 test('a worker on a goal is tagged with its goal and task number, and nobody else is', () => {
   const g = goal('running', [task(1, 'working', { agentId: 'a-ada' }), task(2, 'waiting')], 7);
-  assert.equal(goalTag({ id: 'a-ada', goalId: 7 }, [g]), 'Goal: Dark mode · #1');
+  assert.equal(goalTag({ id: 'a-ada', goalId: 7 }, [g]), 'Mission: Dark mode · #1');
   assert.equal(goalTag({ id: 'a-bob', goalId: 7 }, [g]), null);
   assert.equal(goalTag({ id: 'a-ada' }, [g]), null);
 });

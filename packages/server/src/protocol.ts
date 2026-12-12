@@ -1537,12 +1537,12 @@ export function taskWaitsOn(goal: Pick<Goal, 'tasks'>, task: Pick<GoalTask, 'aft
   return `Waits on ${refs.length === 1 ? refs[0] : `${refs.slice(0, -1).join(', ')} and ${refs.at(-1)}`}`;
 }
 
-/** The tag on a goal worker's nameplate and Workers row: "Goal: Dark mode · #2". Null for any other worker. */
+/** The tag on a goal worker's nameplate and Workers row: "Mission: Dark mode · #2", as people call goals. Null for any other worker. */
 export function goalTag(agent: Pick<Agent, 'id' | 'goalId'>, goals: readonly Goal[]): string | null {
   if (agent.goalId == null) return null;
   const goal = goals.find((g) => g.id === agent.goalId);
   const task = goal?.tasks.find((t) => t.agentId === agent.id);
-  return goal && task ? `Goal: ${goal.title} · #${task.n}` : null;
+  return goal && task ? `Mission: ${goal.title} · #${task.n}` : null;
 }
 
 /**

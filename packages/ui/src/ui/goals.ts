@@ -62,7 +62,7 @@ export function goalSteps(goal: Goal): GoalStep[] {
   }
 }
 
-const STEP_LABELS = { approve: 'Approve and start', discard: 'Discard', pause: 'Pause', resume: 'Resume', cancel: 'Cancel goal' } as const;
+const STEP_LABELS = { approve: 'Approve and start', discard: 'Discard', pause: 'Pause', resume: 'Resume', cancel: 'Cancel mission' } as const;
 
 /** A task's line under its title: its repo and size, then what it waits on or why it is stuck. */
 export function taskMeta(goal: Goal, task: GoalTask): string {
@@ -199,7 +199,7 @@ export function mountGoalsPanel(store: Store): void {
     const focused = (document.activeElement as HTMLElement | null)?.dataset?.focus;
     clear(list);
     const running = state.goals.filter((g) => g.state === 'running').length;
-    $('goalsSub').textContent = state.goals.length ? `${state.goals.length} ${state.goals.length === 1 ? 'goal' : 'goals'}${running ? `, ${running} running` : ''}` : '';
+    $('goalsSub').textContent = state.goals.length ? `${state.goals.length} ${state.goals.length === 1 ? 'mission' : 'missions'}${running ? `, ${running} running` : ''}` : '';
     if (goal) drawGoal(goal, state.agents);
     else drawList(state.goals);
     if (focused) list.querySelector<HTMLElement>(`[data-focus="${focused}"]`)?.focus();
@@ -208,8 +208,8 @@ export function mountGoalsPanel(store: Store): void {
   const drawList = (goals: Goal[]): void => {
     if (!goals.length) {
       const empty = el('div', 'empty goals-empty');
-      empty.appendChild(el('p', null, 'No goals yet. Tell Pam about work bigger than one task, and she plans it as a few tasks for you to approve once. Then the office runs it.'));
-      const ask = el('button', 'btn small primary', 'Ask Pam for a goal');
+      empty.appendChild(el('p', null, 'No missions yet. Tell Pam about work bigger than one task, and she plans it as a few tasks for you to approve once. Then the office runs it.'));
+      const ask = el('button', 'btn small primary', 'Ask Pam for a mission');
       ask.type = 'button';
       ask.addEventListener('click', () => store.selectAgent(BUILT_IN_PAM_ID));
       empty.appendChild(ask);
@@ -242,7 +242,7 @@ export function mountGoalsPanel(store: Store): void {
   };
 
   const drawGoal = (goal: Goal, agents: Agent[]): void => {
-    const back = el('button', 'btn small goals-back', 'All goals');
+    const back = el('button', 'btn small goals-back', 'All missions');
     back.type = 'button';
     back.dataset.focus = 'goals-back';
     back.addEventListener('click', () => openGoal(null));
@@ -351,7 +351,7 @@ export function planCard(store: Store, m: Message & { goalId: number }): HTMLEle
       }
     } else {
       actions.appendChild(el('span', 'm', goalLine(goal)));
-      const see = el('button', 'btn small', 'Open in Goals');
+      const see = el('button', 'btn small', 'Open in Missions');
       see.type = 'button';
       see.dataset.focus = `goal-${goal.id}-see`;
       see.addEventListener('click', () => showGoal(goal.id));

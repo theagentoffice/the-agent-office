@@ -50,7 +50,7 @@ export async function hireWorker(
  * still open and the latest finished, as Pam reads them.
  */
 export function goalStatus(office: Pick<AgentManager, 'goalStatus'>, id?: unknown): { ok: true; text: string } | { ok: false; error: string } {
-  if (id !== undefined && id !== null && !(typeof id === 'number' && Number.isInteger(id))) return { ok: false, error: 'A goal id is a whole number.' };
+  if (id !== undefined && id !== null && !(typeof id === 'number' && Number.isInteger(id))) return { ok: false, error: "A mission's number is a whole number." };
   try {
     return { ok: true, text: office.goalStatus(id ?? undefined) };
   } catch (err) {

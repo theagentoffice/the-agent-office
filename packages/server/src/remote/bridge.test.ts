@@ -82,9 +82,9 @@ async function office() {
     listAgents: () => floor,
     // Where the goals stand, as goal_status says it (issue #72): goal 3 runs, and there is no goal 99.
     goalStatus: (id?: number) => {
-      if (id === undefined) return 'Goal 3: Dark mode (Running, 1 of 2 finished)';
-      if (id === 3) return 'Goal 3: Dark mode (Running, 1 of 2 finished)\n1. Tokens [web, S]: Merged';
-      throw new GoalError(`No goal ${id} is in this office.`, true);
+      if (id === undefined) return 'Mission 3: Dark mode (Running, 1 of 2 finished)';
+      if (id === 3) return 'Mission 3: Dark mode (Running, 1 of 2 finished)\n1. Tokens [web, S]: Merged';
+      throw new GoalError(`No mission ${id} is in this office.`, true);
     },
     listSpaces: () => spaces,
     spaceFull: (id: string) => full.has(id),
@@ -882,11 +882,11 @@ describe('goals (issue #72)', () => {
   it('says where the goals stand, or one goal, read only, and refuses a goal id that is not a whole number', async () => {
     const { phone } = await office();
     const ask = async (params: Record<string, unknown>) => phone.answer(await phone.request('goals.status', params));
-    assert.deepEqual((await ask({})).result, { text: 'Goal 3: Dark mode (Running, 1 of 2 finished)' });
-    assert.deepEqual((await ask({ id: null })).result, { text: 'Goal 3: Dark mode (Running, 1 of 2 finished)' });
-    assert.deepEqual((await ask({ id: 3 })).result, { text: 'Goal 3: Dark mode (Running, 1 of 2 finished)\n1. Tokens [web, S]: Merged' });
-    for (const id of ['3', 2.5, true, [3], { id: 3 }]) assert.equal((await ask({ id })).error, 'A goal id is a whole number.', JSON.stringify(id));
-    assert.equal((await ask({ id: 99 })).error, 'No goal 99 is in this office.');
+    assert.deepEqual((await ask({})).result, { text: 'Mission 3: Dark mode (Running, 1 of 2 finished)' });
+    assert.deepEqual((await ask({ id: null })).result, { text: 'Mission 3: Dark mode (Running, 1 of 2 finished)' });
+    assert.deepEqual((await ask({ id: 3 })).result, { text: 'Mission 3: Dark mode (Running, 1 of 2 finished)\n1. Tokens [web, S]: Merged' });
+    for (const id of ['3', 2.5, true, [3], { id: 3 }]) assert.equal((await ask({ id })).error, "A mission's number is a whole number.", JSON.stringify(id));
+    assert.equal((await ask({ id: 99 })).error, 'No mission 99 is in this office.');
   });
 });
 

@@ -111,7 +111,7 @@ describe('readPlan: what propose_plan refuses (issue #72)', () => {
     assert.throws(() => readPlan({ title: 'Big', tasks: [1, 2, 3, 4, 5, 6, 7].map((n) => task(`T${n}`)) }, 6), /at most 6 tasks, and this plan has 7/);
     assert.throws(() => readPlan({ title: 'Self', tasks: [task('A', [1])] }, 6), /#1 waits on itself/);
     assert.throws(() => readPlan({ title: 'Gone', tasks: [task('A', [4])] }, 6), /#1 waits on #4, which is not in the plan/);
-    assert.throws(() => readPlan({ title: '', tasks: [task('A')] }, 6), /Give the goal a title/);
+    assert.throws(() => readPlan({ title: '', tasks: [task('A')] }, 6), /Give the mission a title/);
     assert.throws(() => readPlan({ title: 'None', tasks: [] }, 6), /List the tasks/);
     assert.throws(() => readPlan({ title: 'No repo', tasks: [{ title: 'A', brief: 'x' }] }, 6), /#1 needs a repo/);
     assert.throws(() => readPlan({ title: 'Size', tasks: [{ ...task('A'), size: 'XL' }] }, 6), /#1 needs a rough size: S, M or L/);
@@ -155,7 +155,7 @@ describe('GoalRunner', () => {
     await tick();
     assert.equal(o.repos.getGoal(goal.id)!.state, 'done');
     assert.equal(o.told.length, 1);
-    assert.match(o.told[0]!, /\*\*Goal: Dark mode\*\*\n- Done: all 4 tasks are finished\./);
+    assert.match(o.told[0]!, /\*\*Mission: Dark mode\*\*\n- Done: all 4 tasks are finished\./);
     assert.ok(o.events.every((g) => g.id === goal.id), 'every change went out as goal.updated');
   });
 
@@ -237,7 +237,7 @@ describe('GoalRunner', () => {
     o.runner.onWorker(o.workers.get(`a-${goal.id}-1`)!);
     await tick();
     assert.equal(o.told.length, 1);
-    assert.equal(o.told[0], '**Goal: Billing**\n- #1 API: Worker 1 needs you: Which currency?\n- #2 Web: Worker 2 hit an error: The CLI crashed\n\nThe Goals tab has the details.');
+    assert.equal(o.told[0], '**Mission: Billing**\n- #1 API: Worker 1 needs you: Which currency?\n- #2 Web: Worker 2 hit an error: The CLI crashed\n\nThe Missions tab has the details.');
     assert.deepEqual(o.states(goal.id), ['#1 needs_you', '#2 failed']);
     // Answered, the task is back at work, and Pam hears nothing of it.
     o.set(`a-${goal.id}-1`, 'working');
@@ -273,7 +273,7 @@ describe('GoalRunner', () => {
     const [a, b, c] = ['A', 'B', 'C'].map((t) => o.propose(readPlan({ title: t, tasks: [task(t)] }, 6)));
     o.runner.approve(a!.id);
     o.runner.approve(b!.id);
-    assert.throws(() => o.runner.approve(c!.id), /at most 2 goals at once, and "B" and "A" are still going/);
+    assert.throws(() => o.runner.approve(c!.id), /at most 2 missions at once, and "B" and "A" are still going/);
     o.runner.cancel(a!.id);
     assert.equal(o.runner.approve(c!.id).state, 'running');
   });
@@ -500,7 +500,7 @@ describe('GoalRunner', () => {
     restarted.restore();
     restarted.flush();
     assert.equal(o.repos.getGoal(goal.id)!.state, 'done');
-    assert.match(told.join('\n'), /\*\*Goal: Last\*\*\n- Done: all 1 tasks are finished\./);
+    assert.match(told.join('\n'), /\*\*Mission: Last\*\*\n- Done: all 1 tasks are finished\./);
   });
 
   it('keeps what Pam had yet to be told through a restart, and tells her once the office is back', async () => {
@@ -516,7 +516,7 @@ describe('GoalRunner', () => {
     const after = new GoalRunner(o.repos, new EventBus(), { ...o.fake, tellPam: (text) => void told.push(text) }, () => ({ maxTasks: 6, maxRunning: 2 }), 0);
     after.restore();
     assert.equal(told.length, 1);
-    assert.match(told[0]!, /\*\*Goal: Crash\*\*\n- #1 A failed\. No worker could be hired: Default is full\./);
+    assert.match(told[0]!, /\*\*Mission: Crash\*\*\n- #1 A failed\. No worker could be hired: Default is full\./);
     // Told once: another restart says nothing again.
     new GoalRunner(o.repos, new EventBus(), { ...o.fake, tellPam: (text) => void told.push(text) }, () => ({ maxTasks: 6, maxRunning: 2 }), 0).restore();
     assert.equal(told.length, 1);
@@ -532,7 +532,7 @@ describe('GoalRunner', () => {
   it('refuses Skip and Retry on a plan nobody has approved, so it can never finish unapproved', async () => {
     const o = office();
     const goal = o.propose(readPlan({ title: 'Unapproved', tasks: [task('A')] }, 6));
-    await assert.rejects(o.runner.taskAction(goal.id, 1, 'skip'), /^GoalError: Goal \d+ is waiting for approval\. Approve and start it first\.$/);
+    await assert.rejects(o.runner.taskAction(goal.id, 1, 'skip'), /^GoalError: Mission \d+ is waiting for approval\. Approve and start it first\.$/);
     await assert.rejects(o.runner.taskAction(goal.id, 1, 'retry'), /waiting for approval/);
     assert.equal(o.repos.getGoal(goal.id)!.state, 'proposed');
     assert.deepEqual(o.states(goal.id), ['#1 waiting']);
@@ -588,21 +588,21 @@ describe('GoalRunner', () => {
     assert.deepEqual(o.told, [], 'nothing is said while the account is closed');
     new GoalRunner(o.repos, new EventBus(), o.fake, () => ({ maxTasks: 6, maxRunning: 2 }), 0).restore();
     assert.equal(o.told.length, 1);
-    assert.match(o.told[0]!, /\*\*Goal: Later\*\*\n- #1 A: Worker 1 hit an error: boom/);
+    assert.match(o.told[0]!, /\*\*Mission: Later\*\*\n- #1 A: Worker 1 hit an error: boom/);
   });
 
   it('describes a goal for goal_status, and briefs a task with the goal around it', async () => {
     const o = office();
     const goal = o.propose(readPlan({ title: 'Docs', tasks: [{ ...task('API'), size: 'S' }, task('Site', [1])] }, 6), ['web has no CI checks, so its PRs need a person to merge them.']);
     const status = o.runner.status(goal.id);
-    assert.match(status, /^Goal \d+: Docs \(Waiting for approval, 0 of 2 finished\)/);
+    assert.match(status, /^Mission \d+: Docs \(Waiting for approval, 0 of 2 finished\)/);
     assert.match(status, /Warning: web has no CI checks/);
     assert.match(status, /1\. API \[web, S\]: Waiting\n {3}Brief: Do API/);
     assert.match(status, /2\. Site \[web, M\]: Waiting Waits on #1\./);
-    assert.match(o.runner.status(), /Goal \d+: Docs/);
-    assert.throws(() => o.runner.status(999), /No goal 999/);
+    assert.match(o.runner.status(), /Mission \d+: Docs/);
+    assert.throws(() => o.runner.status(999), /No mission 999/);
     const brief = taskBrief(goal, goal.tasks[1]!);
-    assert.match(brief, /^Site \(goal "Docs", task #2 of 2\)\n\nDo Site/);
+    assert.match(brief, /^Site \(mission "Docs", task #2 of 2\)\n\nDo Site/);
     assert.match(brief, /1\. API \(web\): waiting\n2\. Site \(web\): this one/);
     assert.match(brief, /goal_status/);
   });
@@ -615,6 +615,6 @@ describe('GoalRunner', () => {
     assert.equal(o.runner.discard(goal.id).state, 'discarded');
     assert.throws(() => o.runner.get(goal.id), (e: GoalError) => e.notFound);
     assert.deepEqual(o.runner.list(), []);
-    assert.throws(() => o.runner.approve('1'), /No goal 1/);
+    assert.throws(() => o.runner.approve('1'), /No mission 1/);
   });
 });

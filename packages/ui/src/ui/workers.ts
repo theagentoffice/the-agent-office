@@ -293,7 +293,7 @@ export function mountWorkersPanel(store: Store): void {
       } else head.appendChild(pill);
       row.appendChild(head);
 
-      row.appendChild(el('span', 't', agent.builtInPam ? 'Built-in office manager · reception, delegation and goals' : helpingLine(agent, state.agents) ?? `${displayKey(agent.ticketKey)}: ${agent.ticketSummary}`));
+      row.appendChild(el('span', 't', agent.builtInPam ? 'Built-in office manager · reception, delegation and missions' : helpingLine(agent, state.agents) ?? `${displayKey(agent.ticketKey)}: ${agent.ticketSummary}`));
       const goal = goalTag(agent, state.goals);
       if (goal) row.appendChild(el('span', 'goal-tag', goal));
       const menu = agentMenu(agent, state.health);

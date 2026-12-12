@@ -109,7 +109,7 @@ describe('Pam as office manager (issue #72)', () => {
       await manager.sendMessage(PAM_ID, 'Hire someone to fix the login', undefined, undefined, [], true);
       const brief = pamSaid().find((m) => m.role === 'brief')!.text;
       assert.equal(brief, manager['briefFor'](manager['live'].get(PAM_ID)!.record, PAM_BRIEF));
-      assert.doesNotMatch(runners.map((r) => r.prompts.join('\n')).join('\n'), /you run goals|propose_plan/);
+      assert.doesNotMatch(runners.map((r) => r.prompts.join('\n')).join('\n'), /you run missions|propose_plan/);
       assert.equal(manager.goals.list().length, 0);
     } finally {
       await manager.shutdown();
@@ -160,7 +160,7 @@ describe('Pam as office manager (issue #72)', () => {
       assert.ok(first.disposed, 'the session that listed no goal tools ended');
       const fresh = runners.at(-1)!;
       assert.notEqual(fresh, first);
-      assert.match(fresh.prompts.join('\n'), /your instructions gained this:\nAs office manager, you run goals/);
+      assert.match(fresh.prompts.join('\n'), /your instructions gained this:\nAs office manager, you run missions/);
       assert.match(fresh.prompts.join('\n'), /Plan a goal: dark mode/);
       // Told once: the next message in the same chat goes without it.
       await pam().listTools();
@@ -197,7 +197,7 @@ describe('Pam as office manager (issue #72)', () => {
       assert.equal(good.isError, undefined, text(good));
       const [goal] = manager.goals.list();
       assert.equal(goal!.state, 'proposed');
-      assert.match(text(good), new RegExp(`Goal ${goal!.id} is proposed`));
+      assert.match(text(good), new RegExp(`Mission ${goal!.id} is proposed`));
       const card = pamSaid().find((m) => m.goalId === goal!.id);
       assert.equal(card?.text, 'Plan for "Dark mode": 2 tasks.');
       assert.deepEqual(goal!.tasks.map((task) => [task.repo, task.after, task.size]), [[api, [], 'S'], [web, [1], 'M']]);
@@ -222,7 +222,7 @@ describe('Pam as office manager (issue #72)', () => {
       o.manager.hire = (req, hireOpts = {}) => hire(req, { ...hireOpts, worktree: true });
       await o.pam().callTool('propose_plan', { title: 'By hand', tasks: [{ title: 'A', repo: o.web, brief: 'Do A', size: 'S' }, { title: 'B', repo: o.web, brief: 'Do B', after: [1], size: 'S' }] });
       const [goal] = o.manager.goals.list();
-      assert.ok(goal!.warnings.includes('PR watching is turned off for this office, so it never merges a PR itself. Merge each one by hand: the office still sees it merge, and the goal carries on.'), goal!.warnings.join('\n'));
+      assert.ok(goal!.warnings.includes('PR watching is turned off for this office, so it never merges a PR itself. Merge each one by hand: the office still sees it merge, and the mission carries on.'), goal!.warnings.join('\n'));
       o.manager.goalAction(goal!.id, 'approve');
       await until(() => o.manager.listAgents().some((a) => a.goalId === goal!.id));
       const worker = o.manager.listAgents().find((a) => a.goalId === goal!.id)!;
@@ -479,7 +479,7 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
       const [task] = repos.getGoal(goal.id)!.tasks;
       assert.equal(task!.state, 'needs_you');
       assert.equal(task!.reason, "Its PR didn't merge itself. Checks passed, but a person needs to merge: a person requested changes.");
-      const told = pamSaid().filter((m) => m.role === 'agent' && m.text.startsWith('**Goal: Login**'));
+      const told = pamSaid().filter((m) => m.role === 'agent' && m.text.startsWith('**Mission: Login**'));
       assert.equal(told.length, 1);
       assert.match(told[0]!.text, /#1 Fix login: Its PR didn't merge itself\./);
       // A paused goal's PR waits for a person like any other.
@@ -518,7 +518,7 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
   it('holds a goal PR whose check failed, or that conflicts, at Needs you with why, and tells Pam once for each', async () => {
     const { manager, goal, worker, merges, judge, repos, pamSaid } = await goalWithPr();
     try {
-      const told = () => pamSaid().filter((m) => m.role === 'agent' && m.text.startsWith('**Goal: Login**'));
+      const told = () => pamSaid().filter((m) => m.role === 'agent' && m.text.startsWith('**Mission: Login**'));
       await judge(worker.id, PR, { checks: 'failed' });
       await judge(worker.id, PR, { checks: 'failed' });
       manager.goals.flush();
