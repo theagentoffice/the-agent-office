@@ -11,7 +11,6 @@ import type {
   RepoChoice,
   ServerEvent,
   PickedSource,
-  SourceId,
   Snapshot,
   Onboarding,
   TicketTarget,

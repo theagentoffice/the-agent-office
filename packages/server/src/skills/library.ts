@@ -8,7 +8,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync, lstatSync, symlinkSync, unlinkSync, rmSync, copyFileSync, statSync, renameSync, realpathSync } from 'node:fs';
 import { join, basename, dirname, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { STATE_DIR, activeStateDir, expandPath } from '../config.js';
+import { STATE_DIR, activeStateDir } from '../config.js';
 import { skillMatrixKey } from '../protocol.js';
 import type {
   Skill,
@@ -163,7 +163,7 @@ export function serializeFrontmatter(fm: SkillFrontmatter, body: string): string
     } else if (typeof value === 'string') {
       if (value.includes('\n')) {
         lines.push(`${key}: |`, ...value.split('\n').map((line) => (line ? `  ${line}` : '')));
-      } else if (/[:#\[\]{}|>&*!?,]/.test(value)) {
+      } else if (/[:#[\]{}|>&*!?,]/.test(value)) {
         // Quote if contains special characters
         lines.push(`${key}: "${value.replace(/"/g, '\\"')}"`);
       } else {
@@ -183,7 +183,7 @@ export function readSkill(skillPath: string, scope: SkillScope, repo: string | n
 
   try {
     const content = readFileSync(skillMdPath, 'utf8');
-    const { frontmatter, body } = parseFrontmatter(content);
+    const { frontmatter } = parseFrontmatter(content);
     const stat = statSync(skillMdPath);
 
     // List other files in the skill folder

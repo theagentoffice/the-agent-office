@@ -29,7 +29,7 @@ Pull requests are welcome.
 
 1. **Open an issue first** for anything bigger than a small fix, so we can agree on the approach before you write it. Small fixes (typos, an obvious bug) can go straight to a pull request.
 2. **Keep it to one change.** A focused pull request gets reviewed sooner. Leave unrelated refactors and formatting out.
-3. **Add or update tests** for what you change, and run `npm test` (and `npm run typecheck` where a package has it). CI runs the same checks, and they must pass.
+3. **Add or update tests** for what you change, and run `npm test` (and `npm run typecheck` where a package has it). Run `npm run lint` too, here for every package or in one package for just that one; the rules are in `eslint.config.mjs`. CI runs the same checks, and they must pass.
 4. **Describe what changed and why,** and how you checked it. Screenshots help for anything visual.
 5. **Sign the CLA.** On your first pull request, the CLA Assistant bot asks you to sign the [Contributor License Agreement](CLA.md) with Six One Inc. It takes one click, and you keep your copyright. We can't merge until it's signed.
 

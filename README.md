@@ -64,7 +64,7 @@ npm run desktop    # the Electron app
 npm test
 ```
 
-Node 20 or later.
+Node 22.13 or later.
 
 ## Release
 

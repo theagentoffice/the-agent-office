@@ -2934,7 +2934,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     if (scope !== 'global' && scope !== 'repo') return reply.code(400).send({ error: 'scope must be global or repo.' });
 
     try {
-      const { updateSkill, getSkill } = await import('../skills/index.js');
+      const { updateSkill } = await import('../skills/index.js');
       const skill = updateSkill(req.params.id, scope, scope === 'repo' ? repo || null : null, { name, description, content });
       return { skill };
     } catch (err) {

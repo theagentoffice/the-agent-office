@@ -12,7 +12,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Skill, SkillFrontmatter } from '../types.js';
+import type { Skill } from '../types.js';
 import { parseFrontmatter } from '../library.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -44,7 +44,7 @@ export function loadBuiltinSkill(id: BuiltinSkillId): Skill | null {
 
   try {
     const content = readFileSync(skillMdPath, 'utf8');
-    const { frontmatter, body } = parseFrontmatter(content);
+    const { frontmatter } = parseFrontmatter(content);
 
     return {
       id,
