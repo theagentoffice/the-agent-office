@@ -29,7 +29,6 @@ import type {
   MessageRole,
   ModelMenu,
   PermissionRequest,
-  QueuedReviewer,
   QuestionAnswers,
   PrWatchStatus,
   QuestionRequest,
@@ -94,7 +93,6 @@ import {
   isTextQuestion,
   type StatusCheck,
   type LooksStuck,
-  type AtMention,
   type Finding,
   type InterWorkerMessage,
   type RequirementCheck,
@@ -144,11 +142,10 @@ import type { Game } from '../game/index.js';
 import type { TicketDetail, WorkSources } from '../sources/work-source.js';
 import type { WorkerToolProvider } from '../sources/mcp-proxy.js';
 import { alsoReading, findPullRequestUrl, READY_FOR_REVIEW, switchStep, WORK_FOR, whoYouWorkFor, workerMarkRule } from '../sources/work-source.js';
-import { factoryMcpConfig } from '../sources/factory/brief.js';
 import { andList, buildAskBrief } from './ask-brief.js';
 import { alwaysSkillsBrief, reviewGuideBrief, reviewSkill } from '../skills/brief.js';
 import { memoryBriefFor, pushBriefFor, recallMemories, extractFilePaths } from '../memory/brief.js';
-import type { MemoryActivity, MemoryKind, SlackChannel } from '../protocol.js';
+import type { MemoryActivity, SlackChannel } from '../protocol.js';
 import { linkGeneralSkillsInto, linkRepoSkillsIntoNotes, syncRepoSkillsToWorktree } from '../skills/sync.js';
 import { findRepoPersona, writeAgentCopiesToWorktree } from '../skills/agents.js';
 import { enabledMcpServers, mcpRunnerName, recordMcpError, scrubSecrets, type EnabledMcpServer } from '../skills/mcp.js';
@@ -181,7 +178,7 @@ import { findAdoptableWorktrees, type AdoptionCandidate } from './adopt.js';
 import { activityForTool, endsWithQuestion, extractJobResult, extractQuestion, extractQuestionWithChoices, extractSuggestions, extractModelPick, extractRepoPick, extractTicketDraft, extractWorkPlan, extractWorktreeHint, githubPullUrls, grantsFor, isCovered, makePermissionRequest, matchRepo, NO_WORKTREE_YET, truncate, truncateLabel, type RunnerEvent } from './events.js';
 import { decide } from '../automation/authority.js';
 import { assessRisk, parsePolicy, POLICY_FILE, type Risk } from '../automation/risk.js';
-import { lookFor, pickName } from './identity.js';
+import { pickName } from './identity.js';
 import { CLI_SHAPES, commandOf, describeCommand, killTree, runningCommands } from './process-tree.js';
 import { classifyRunnerError, explainRunnerError, runnerLabel, signInHint, splitRunnerError, type AgentRunner, type ClassifiedError, type HttpMcpServer, type PromptFile } from './runner.js';
 import { imageName, imageType, MAX_UPLOAD_BYTES, saveUploads, uploadsDir, writeUploads } from '../uploads.js';
@@ -4269,7 +4266,7 @@ export class AgentManager {
       tools.push({
         name: 'submit_feedback',
         description:
-          "Draft feedback for The Agent Office's public feedback repo, when the app can't do what the user asked or seems broken, and show it in your chat as a card they can edit, with an Open on GitHub button that posts it from their own account. Call it only after the user said yes. The office adds the app version, agent and macOS version. It is public: never put a repo name, ticket key, worker name, file path or code in it.",
+          "Draft feedback for The Agent Office's public repo, when the app can't do what the user asked or seems broken, and show it in your chat as a card they can edit, with an Open on GitHub button that posts it from their own account. Call it only after the user said yes. The office adds the app version, agent and macOS version. It is public: never put a repo name, ticket key, worker name, file path or code in it.",
         inputSchema: {
           type: 'object' as const,
           properties: {
@@ -5418,6 +5415,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         }
       }
 
+      // eslint-disable-next-line no-fallthrough -- every kind of draft above returns
       case 'submit_feedback': {
         if (!isPam) return err('Only Pam submits feedback.');
         const kind = args.kind === 'bug' || args.kind === 'feature' ? args.kind : null;
@@ -10293,7 +10291,7 @@ export function checkSetup(setup: WorkerSetup, efforts: ReadonlyArray<SetupChoic
   // Ids such as claude-sonnet-5 are allowed as well as the aliases, so a model
   // set by hand in config.json still works, and Cursor's, such as
   // claude-opus-5-5[context=300k,effort=medium].
-  if (model && !/^[a-z0-9][a-z0-9.\-\[\]=,]*$/i.test(model)) {
+  if (model && !/^[a-z0-9][a-z0-9.\-[\]=,]*$/i.test(model)) {
     throw new HireError(`"${model}" is not a model name.`);
   }
   return { permission: setup.permission, model, effort: model && NO_EFFORT_MODELS.has(model) ? null : effort };

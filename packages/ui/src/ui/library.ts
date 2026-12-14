@@ -2382,7 +2382,7 @@ async function reloadMatrix(): Promise<void> {
 async function reloadHealth(): Promise<void> {
   try {
     state.health = await api.skillsHealth();
-  } catch (err) {
+  } catch {
     // Health errors are not critical
   }
 }

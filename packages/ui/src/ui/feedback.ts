@@ -1,13 +1,13 @@
 /**
- * Utilities for the public feedback repo integration.
+ * Utilities for the public repo's issues, where feedback goes.
  */
 
 import type { FeedbackDraft } from '@shared';
 
-/** The feedback repo path (owner/repo format). */
-export const FEEDBACK_REPO = 'theagentoffice/feedback';
+/** The public repo whose issues take feedback (owner/repo format). */
+export const FEEDBACK_REPO = 'theagentoffice/the-agent-office';
 
-/** The full URL to the feedback repo. */
+/** The full URL to the public repo. */
 export const FEEDBACK_REPO_URL = `https://github.com/${FEEDBACK_REPO}`;
 
 /** Extracts macOS version from the user agent, e.g. "15.0" from "Mac OS X 15_0". */
@@ -75,6 +75,11 @@ export function buildFeedbackUrl(params: FeedbackUrlParams): string {
   if (params.body) url.searchParams.set('body', params.body);
   for (const [id, text] of Object.entries(params.fields ?? {})) if (text) url.searchParams.set(id, text);
   return url.toString();
+}
+
+/** The link for the Settings bug and feature buttons, with the details in the description since the repo has no forms. */
+export function feedbackSettingsUrl(params: Pick<FeedbackUrlParams, 'template' | 'version' | 'runner' | 'macos'>): string {
+  return buildFeedbackUrl({ ...params, body: feedbackDetails(params) });
 }
 
 /** The two required boxes of each form, by id and label, which Pam's card shows as `problem` and `wanted`. */

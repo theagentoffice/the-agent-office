@@ -264,9 +264,6 @@ export function mountHome(store: Store): void {
     const full = store.isSpaceFull();
     for (const ticket of shown) {
       const card = ticketCard(store, ticket, { deskFree, full, queued: false });
-      // Home's cards are wide, so their buttons keep their own size at the right, Discuss last.
-      const actions = card.querySelector('.hire-actions');
-      if (actions?.firstElementChild) actions.appendChild(actions.firstElementChild);
       pickUp.appendChild(card);
     }
     if (more) {

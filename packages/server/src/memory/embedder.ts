@@ -14,7 +14,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Dynamic import to avoid loading ONNX runtime until needed
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 let embedder: any = null;
 let loadPromise: Promise<void> | null = null;
 let lastUsed = 0;
@@ -85,11 +84,9 @@ export async function embed(text: string): Promise<Float32Array> {
   if (!embedder) throw new Error('Embedder not loaded');
 
   // The pipeline returns a Tensor; we need to extract the pooled embedding
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-call
   const output = await embedder(text, { pooling: 'mean', normalize: true });
 
   // output.data is the raw Float32Array
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
   const data = output.data as Float32Array;
 
   // For sentence embeddings, we get a single vector

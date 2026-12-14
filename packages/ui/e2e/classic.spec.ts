@@ -626,7 +626,6 @@ test.describe('Classic view', () => {
     await expect(workers).toBeVisible();
     await expect(page.locator('#workersResize')).toBeHidden();
     await dragGrip(page, -150);
-    const chat = await box(page, '#agentPanel');
     const beside = await box(page, '#workersPanel');
     expect(beside.width).toBeLessThan(260);
 

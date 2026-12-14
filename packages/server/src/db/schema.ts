@@ -729,7 +729,7 @@ const MIGRATIONS: string[] = [
   ALTER TABLE agents ADD COLUMN review_stopped INTEGER NOT NULL DEFAULT 0;
   `,
 
-  // 57 — Pam's draft of feedback for the public feedback repo (issue #822), as
+  // 57 — Pam's draft of feedback for the public repo (issue #822), as
   // JSON, drawn as a card in her chat that opens it on GitHub.
   `
   ALTER TABLE messages ADD COLUMN feedback TEXT;

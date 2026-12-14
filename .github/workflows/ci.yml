@@ -1,6 +1,6 @@
 name: CI
 
-# Typechecks and tests the packages a PR touches (every package on a push to main, or when a
+# Lints, typechecks and tests the packages a PR touches (every package on a push to main, or when a
 # shared file changes; see scripts/ci/changed-packages.mjs).
 # The `ci` job sums them up: it is the one check `main` requires.
 

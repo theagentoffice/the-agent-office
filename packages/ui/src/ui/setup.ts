@@ -16,7 +16,6 @@ import {
   type RunnerMode,
   type SetupChoice,
   type PermissionLevel,
-  type RunnerSetup,
   type WorkerLook,
   type WorkerSetup,
 } from '@shared';

@@ -1,7 +1,6 @@
 import { basename } from 'node:path';
 import { activeUsername, PR_FOOTER, reviewsBeforePr, WORKER_MARK, type Config } from '../config.js';
 import { NO_EFFORT_MODELS, PERMISSION_LEVELS, splitTicketId, type ModelMenu, type SourceId, type Ticket } from '../protocol.js';
-import type { McpClient } from './mcp-client.js';
 import type { WorkerToolProvider } from './mcp-proxy.js';
 
 /**

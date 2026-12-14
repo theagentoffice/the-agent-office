@@ -1419,7 +1419,7 @@ export interface Message {
   receipt?: ApiReceipt;
   /** Pam's draft of a ticket from an issue report (issue #687). */
   ticket?: ReportTicketCard;
-  /** Pam's draft of feedback for the public feedback repo (issue #822). */
+  /** Pam's draft of feedback for the public repo (issue #822). */
   feedback?: FeedbackDraft;
   /** Pam's plan for a goal (issue #72), drawn as a card from the goal itself as it stands. */
   goalId?: number;

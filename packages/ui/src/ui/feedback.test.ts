@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { buildFeedbackUrl, FEEDBACK_URL_MAX, feedbackDraftTooLong, feedbackDraftUrl, runnerDisplayName } from './feedback.js';
+import { buildFeedbackUrl, FEEDBACK_URL_MAX, feedbackDraftTooLong, feedbackDraftUrl, feedbackSettingsUrl, runnerDisplayName } from './feedback.js';
 
 describe('buildFeedbackUrl', () => {
   it('builds a bug report URL with all params', () => {
@@ -10,7 +10,7 @@ describe('buildFeedbackUrl', () => {
       runner: 'Claude Code',
       macos: '15.0',
     });
-    assert.equal(url, 'https://github.com/theagentoffice/feedback/issues/new?template=bug_report.yml&version=0.6.9&runner=Claude+Code&macos=15.0');
+    assert.equal(url, 'https://github.com/theagentoffice/the-agent-office/issues/new?template=bug_report.yml&version=0.6.9&runner=Claude+Code&macos=15.0');
   });
 
   it('builds a feature request URL with all params', () => {
@@ -20,7 +20,7 @@ describe('buildFeedbackUrl', () => {
       runner: 'Cursor',
       macos: '14.5',
     });
-    assert.equal(url, 'https://github.com/theagentoffice/feedback/issues/new?template=feature_request.yml&version=0.6.10&runner=Cursor&macos=14.5');
+    assert.equal(url, 'https://github.com/theagentoffice/the-agent-office/issues/new?template=feature_request.yml&version=0.6.10&runner=Cursor&macos=14.5');
   });
 
   it('omits empty params', () => {
@@ -30,12 +30,12 @@ describe('buildFeedbackUrl', () => {
       runner: '',
       macos: '',
     });
-    assert.equal(url, 'https://github.com/theagentoffice/feedback/issues/new?template=bug_report.yml');
+    assert.equal(url, 'https://github.com/theagentoffice/the-agent-office/issues/new?template=bug_report.yml');
   });
 
   it('omits undefined params', () => {
     const url = buildFeedbackUrl({ template: 'bug_report' });
-    assert.equal(url, 'https://github.com/theagentoffice/feedback/issues/new?template=bug_report.yml');
+    assert.equal(url, 'https://github.com/theagentoffice/the-agent-office/issues/new?template=bug_report.yml');
   });
 
   it('fills in a title, a description and form boxes by id', () => {
@@ -44,6 +44,18 @@ describe('buildFeedbackUrl', () => {
     assert.equal(url.searchParams.get('body'), 'It crashed.');
     assert.equal(url.searchParams.get('what-happened'), 'It crashed.');
     assert.equal(url.searchParams.has('expected'), false);
+  });
+});
+
+describe('feedbackSettingsUrl', () => {
+  it('puts the version, agent and macOS lines in the description', () => {
+    const url = new URL(feedbackSettingsUrl({ template: 'bug_report', version: '0.23.0', runner: 'Codex', macos: '15.4' }));
+    assert.equal(url.pathname, '/theagentoffice/the-agent-office/issues/new');
+    assert.equal(url.searchParams.get('body'), 'App version: 0.23.0\nAgent: Codex\nmacOS: 15.4');
+  });
+
+  it('leaves the description out when there are no details', () => {
+    assert.equal(new URL(feedbackSettingsUrl({ template: 'feature_request' })).searchParams.has('body'), false);
   });
 });
 

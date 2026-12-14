@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import type { RemoteChannel, RemoteMessage, RemoteButton, IncomingMessage, ButtonPress, RemoteChannelEvents } from './channel.js';
+import type { RemoteMessage, RemoteButton, IncomingMessage, ButtonPress } from './channel.js';
 
 describe('RemoteChannel interface', () => {
   it('defines the expected message structure', () => {

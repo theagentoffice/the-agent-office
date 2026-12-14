@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
     "test": "tsx --test \"src/**/*.test.ts\"",
     "test:e2e": "playwright test -c e2e/playwright.config.ts"
   },
