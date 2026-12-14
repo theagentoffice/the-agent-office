@@ -115,7 +115,7 @@ export function findReportLinks(text: string): ReportLink[] {
   const seen = new Set<string>();
   const links: ReportLink[] = [];
   for (const m of text.matchAll(LINK)) {
-    const [url, id, key] = m as unknown as [string, string, string];
+    const [, id, key] = m as unknown as [string, string, string];
     if (seen.has(id)) continue;
     seen.add(id);
     links.push({ id, key, url: reportLink(id, key) });

@@ -83,7 +83,7 @@ export function githubAccountsList(
   window.addEventListener('focus', () => {
     if (!waiting || !wrap.isConnected) return;
     waiting = false;
-    load(false);
+    void load(false);
   });
   const actions: RowActions = {
     connect: (r, button) => {

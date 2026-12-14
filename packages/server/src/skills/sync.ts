@@ -11,7 +11,6 @@ import { homedir } from 'node:os';
 import { skillMatrixKey } from '../protocol.js';
 import type {
   Skill,
-  SkillLinkStatus,
   SkillToolStatus,
   SyncMatrix,
   SyncSummary,

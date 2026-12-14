@@ -9,6 +9,7 @@
     "build": "tsc -p tsconfig.json && node scripts/copy-assets.mjs",
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
     "fetch-model": "node scripts/fetch-model.mjs",
     "test": "tsx --test --test-force-exit \"src/**/*.test.ts\"",
     "spike": "tsx src/agents/spike.ts",

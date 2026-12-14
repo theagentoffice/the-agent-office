@@ -7,7 +7,7 @@ import { api } from '../net/client.js';
 import { portrait } from '../scene/portrait.js';
 import type { Store } from '../state/store.js';
 import { localDate } from './day.js';
-import { $, clear, closeButton, el, iconText, setLinkedText, TEXT_ICONS } from './dom.js';
+import { clear, closeButton, el, iconText, setLinkedText, TEXT_ICONS } from './dom.js';
 import { offersStandupSlack, showStandupSlack } from './standup-slack.js';
 import { prerenderDay, yourDaySection } from './your-day.js';
 

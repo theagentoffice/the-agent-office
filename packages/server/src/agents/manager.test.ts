@@ -1548,7 +1548,7 @@ describe('telling a chat from before the update who the user is', () => {
     await manager.sendMessage(id, 'hi');
     assert.deepEqual(broken.prompts, []);
     await manager.resume(id);
-    assert.match(next.prompts[0]!, new RegExp(`^${rule('sebastian').replace(/\./g, '\\.')}\n\nYou were interrupted\.`));
+    assert.match(next.prompts[0]!, new RegExp(`^${rule('sebastian').replace(/\./g, '\\.')}\n\nYou were interrupted\\.`));
   });
 });
 

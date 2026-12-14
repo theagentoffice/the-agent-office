@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { BUILT_IN_PAM_ID, DEFAULT_LOOK, PAM_NOTE_BUBBLE, displayKey, lastSaid, parentOf, type Activity, type Agent, type AgentStatus, type Message } from '@shared';
+import { BUILT_IN_PAM_ID, PAM_NOTE_BUBBLE, displayKey, lastSaid, parentOf, type Activity, type Agent, type AgentStatus, type Message } from '@shared';
 import { hashString } from '../state/look.js';
 import { loadEnabledPerks, onPerksChange } from '../state/perks.js';
 import { onPetsChange, petsEnabled } from '../state/pets.js';

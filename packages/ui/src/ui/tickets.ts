@@ -19,7 +19,6 @@ import {
   type RepoPersona,
   type RunnerChoice,
   type SourceId,
-  type SourceStatus,
   type SpaceHire,
   type Ticket,
   type WorkerLook,

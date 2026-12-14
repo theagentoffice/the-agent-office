@@ -133,7 +133,7 @@ export class OnboardingService {
     for (const quest of QUESTS) {
       if (only && !only.includes(quest.id)) continue;
       if (finished.has(quest.id)) continue;
-      let done = false;
+      let done: boolean;
       try {
         done = await this.checks[quest.id]();
       } catch {

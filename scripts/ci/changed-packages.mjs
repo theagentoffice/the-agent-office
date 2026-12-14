@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 export const PACKAGES = ['server', 'ui', 'desktop', 'extension'];
 
 // Files every package depends on: changing one checks everything.
-const SHARED = ['package.json', 'package-lock.json', 'tsconfig.base.json', '.github/workflows/ci.yml'];
+const SHARED = ['package.json', 'package-lock.json', 'tsconfig.base.json', 'eslint.config.mjs', '.github/workflows/ci.yml'];
 
 export function selectPackages(files) {
   if (files.some((file) => SHARED.includes(file))) return [...PACKAGES];
