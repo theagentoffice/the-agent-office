@@ -830,8 +830,12 @@ function mcpToggles(server: McpServerInfo): HTMLElement {
 
 const MCP_HELP_HIDDEN_KEY = 'agent-office.mcp-help-hidden';
 
+/** What this page was told to do, so a hide still holds for the session when storage is blocked. */
+let mcpHelpHiddenNow: boolean | null = null;
+
 /** The "How to add an MCP server" box: shown until hidden, for every scope. */
 export function mcpHelpHidden(): boolean {
+  if (mcpHelpHiddenNow !== null) return mcpHelpHiddenNow;
   try {
     return localStorage.getItem(MCP_HELP_HIDDEN_KEY) === 'true';
   } catch {
@@ -840,10 +844,11 @@ export function mcpHelpHidden(): boolean {
 }
 
 function setMcpHelpHidden(hidden: boolean): void {
+  mcpHelpHiddenNow = hidden;
   try {
     localStorage.setItem(MCP_HELP_HIDDEN_KEY, String(hidden));
   } catch {
-    // Storage blocked: the choice lasts until the next reload.
+    // Storage blocked: the choice lasts until the page is reloaded.
   }
 }
 
@@ -858,16 +863,17 @@ export function mcpSetupSteps(repo: string | null): string[] {
   ];
 }
 
-function mcpHelp(repo: string | null): HTMLElement {
+/** The box, or the link that brings it back; `redraw` repaints the view after either is pressed. */
+export function mcpHelp(repo: string | null, redraw: () => void = rerender): HTMLElement {
   if (mcpHelpHidden()) {
     const show = el('button', 'library-mcp-help-link', 'How do I add a server?');
     show.type = 'button';
-    show.addEventListener('click', () => { setMcpHelpHidden(false); rerender(); });
+    show.addEventListener('click', () => { setMcpHelpHidden(false); redraw(); });
     return show;
   }
   const box = el('div', 'library-mcp-help');
   const hide = closeButton('library-mcp-help-close', 'Hide how to add a server');
-  hide.addEventListener('click', () => { setMcpHelpHidden(true); rerender(); });
+  hide.addEventListener('click', () => { setMcpHelpHidden(true); redraw(); });
   const steps = el('ol');
   for (const step of mcpSetupSteps(repo)) steps.appendChild(el('li', null, step));
   box.append(

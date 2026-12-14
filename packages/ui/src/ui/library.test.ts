@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SkillImportFound, SkillImportScan } from '@shared';
 import type { Store } from '../state/store.js';
-import { canImport, importLine, importNote, libraryShows, mcpHelpHidden, mcpSetupSteps, mountLibrary, newImportForm, openLibraryItem, openLibraryTab, scanImportInto, setImportUrl } from './library.js';
+import { canImport, importLine, importNote, libraryShows, mcpHelp, mcpHelpHidden, mcpSetupSteps, mountLibrary, newImportForm, openLibraryItem, openLibraryTab, scanImportInto, setImportUrl } from './library.js';
 
 describe('opening the Toolkit on a tab', () => {
   it('shows MCP servers, not the Agents tab it starts on', () => {
@@ -200,5 +200,62 @@ describe('the how-to-add-an-MCP-server box', () => {
   it('shows when storage is blocked', () => {
     (globalThis as { localStorage?: unknown }).localStorage = { getItem() { throw new Error('blocked'); } };
     assert.equal(mcpHelpHidden(), false);
+  });
+});
+
+/** Just enough of an element for the box: its classes, text, children and a click. */
+class FakeNode {
+  className = '';
+  textContent = '';
+  type = '';
+  innerHTML = '';
+  readonly children: FakeNode[] = [];
+  private readonly attributes = new Map<string, string>();
+  private readonly listeners = new Map<string, () => void>();
+  setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
+  getAttribute(name: string): string | undefined { return this.attributes.get(name); }
+  addEventListener(type: string, fn: () => void): void { this.listeners.set(type, fn); }
+  append(...nodes: FakeNode[]): void { this.children.push(...nodes); }
+  appendChild(node: FakeNode): FakeNode { this.children.push(node); return node; }
+  click(): void { this.listeners.get('click')?.(); }
+  text(): string { return [this.textContent, ...this.children.map((c) => c.text())].join(' '); }
+}
+
+describe('pressing the how-to-add-an-MCP-server box', () => {
+  const stored = new Map<string, string>();
+  const reach = (blocked: boolean) => {
+    (globalThis as { document?: unknown }).document = { createElement: () => new FakeNode() };
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => stored.get(k) ?? null,
+      setItem: (k: string, v: string) => { if (blocked) throw new Error('blocked'); stored.set(k, v); },
+    };
+  };
+  const node = (n: unknown) => n as FakeNode;
+  const hideButton = (box: FakeNode) => box.children.find((c) => c.getAttribute('aria-label') === 'Hide how to add a server')!;
+
+  it('hides with ×, leaves the link, and the link brings the box back', () => {
+    reach(false);
+    let redraws = 0;
+    const box = node(mcpHelp('acme/app', () => { redraws++; }));
+    assert.equal(box.className, 'library-mcp-help');
+    assert.match(box.text(), /How to add an MCP server/);
+    assert.match(box.text(), /\.codex\/config\.toml/);
+    hideButton(box).click();
+    assert.equal(redraws, 1);
+
+    const link = node(mcpHelp('acme/app', () => { redraws++; }));
+    assert.equal(link.className, 'library-mcp-help-link');
+    assert.equal(link.textContent, 'How do I add a server?');
+    link.click();
+    assert.equal(redraws, 2);
+    assert.equal(node(mcpHelp(null)).className, 'library-mcp-help');
+  });
+
+  it('still hides for the session when storage is blocked', () => {
+    reach(true);
+    hideButton(node(mcpHelp(null, () => {}))).click();
+    assert.equal(node(mcpHelp(null)).className, 'library-mcp-help-link');
+    node(mcpHelp(null)).click();
+    assert.equal(node(mcpHelp(null)).className, 'library-mcp-help');
   });
 });
