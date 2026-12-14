@@ -106,6 +106,31 @@ test.describe('Spaces as tabs', () => {
     await expect(editor(page, 'Reviews').getByRole('button', { name: 'Delete Reviews' })).toBeEnabled();
   });
 
+  // styles.css: on another tab the pencil floats over the count, so a badge there makes it move into the row instead.
+  test('the pencil on another tab does not cover its badge, and only that tab widens', async ({ page }) => {
+    await make(page, 'Reviews', 'Docs');
+    // A worker waiting on you is what makes the badge; the tab is given one here so the test needs no worker.
+    await page.evaluate(() => {
+      const badge = document.createElement('span');
+      badge.className = 'space-badge';
+      badge.textContent = '1';
+      document.querySelector<HTMLElement>('.space-tab-wrap:not(.on) .space-tab')!.appendChild(badge);
+    });
+    const badged = row(page).locator('.space-tab-wrap', { has: page.locator('.space-badge') });
+    const plain = row(page).locator('.space-tab-wrap:not(.on)', { hasNot: page.locator('.space-badge') });
+    const width = async (wrap: typeof badged) => (await wrap.boundingBox())!.width;
+    await page.mouse.move(5, 500);
+    const [badgedAt, plainAt] = [await width(badged), await width(plain)];
+    await badged.hover();
+    await expect(badged.locator('.space-tab-edit')).toBeVisible();
+    const [badge, pencil] = [(await badged.locator('.space-badge').boundingBox())!, (await badged.locator('.space-tab-edit').boundingBox())!];
+    expect(badge.x + badge.width).toBeLessThanOrEqual(pencil.x);
+    expect(await width(badged)).toBeGreaterThan(badgedAt);
+    await expect(badged.locator('.space-count')).toBeVisible();
+    await plain.hover();
+    expect(await width(plain)).toBe(plainAt);
+  });
+
   // protocol.ts / manager.ts: "Default is never deleted".
   test('Default can be edited but has no Delete', async ({ page }) => {
     await edit(page, 'Default');
