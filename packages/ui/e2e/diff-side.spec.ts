@@ -98,7 +98,8 @@ async function drag(page: Page, dx: number) {
 
 // ASK-310: the list of changed files and the Files tree beside a diff share one width, dragged from their right edge.
 test('resizes the file list beside a diff, keeps it, resets it on a double-click, and wraps a long path in its tip', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+  // Wide enough that half the diff panel, the most the list can take, is past the 360px dragged to below.
+  await page.setViewportSize({ width: 1600, height: 900 });
   await open(page, { 'agent-office.view': 'classic' });
   await changes(page);
   expect(await side(page)).toBe(260);
