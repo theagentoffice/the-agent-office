@@ -661,6 +661,27 @@ export function newestFirst<T extends Pick<Ticket, 'key'>>(tickets: T[]): T[] {
   return [...tickets].sort((a, b) => ticketNumber(b.key) - ticketNumber(a.key) || a.key.localeCompare(b.key));
 }
 
+/** The order of Hire's Tickets list, and Home's, picked under Sort. Each space keeps its own. */
+export type TicketSort = 'newest' | 'oldest' | 'title' | 'status';
+
+export const TICKET_SORTS: ReadonlyArray<{ value: TicketSort; label: string }> = [
+  { value: 'newest', label: 'Newest' },
+  { value: 'oldest', label: 'Oldest' },
+  { value: 'title', label: 'Title A–Z' },
+  { value: 'status', label: 'Status' },
+];
+
+const byText = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'base' });
+
+/** Tickets in the picked order; ties stay newest first, and tickets with no status go last. */
+export function sortTickets<T extends Pick<Ticket, 'key' | 'summary' | 'status'>>(tickets: T[], sort: TicketSort): T[] {
+  const newest = newestFirst(tickets);
+  if (sort === 'oldest') return newest.sort((a, b) => ticketNumber(a.key) - ticketNumber(b.key));
+  if (sort === 'title') return newest.sort((a, b) => byText(a.summary, b.summary));
+  if (sort === 'status') return newest.sort((a, b) => Number(!a.status) - Number(!b.status) || byText(a.status ?? '', b.status ?? ''));
+  return newest;
+}
+
 /** A ticket key as it can go in a folder or branch name: GitHub's owner/repo#12 becomes owner-repo-12. */
 export function pathKey(key: string): string {
   return key.replace(/[/#]/g, '-');
@@ -2152,6 +2173,8 @@ export interface SpaceHire {
   filterRepos?: string[];
   filterMine?: boolean;
   filterUnassigned?: boolean;
+  /** Missing for newest first. */
+  ticketSort?: TicketSort;
   /** Not its model or effort, which are each card's own and start from Settings (ASK-226). */
   runner?: string;
   /** The repo a written ask, or a ticket with no repo of its own, was last hired in, by path. */
@@ -2185,6 +2208,11 @@ export function spaceHirePatch(given: Record<string, unknown>): SpaceHirePatch {
   for (const key of ['filterMine', 'filterUnassigned'] as const) {
     const v = given[key];
     if (v === null || typeof v === 'boolean') patch[key] = v || null;
+  }
+  // One the office doesn't know goes back to newest first.
+  if ('ticketSort' in given) {
+    const sort = TICKET_SORTS.find((s) => s.value === given.ticketSort)?.value;
+    patch.ticketSort = sort && sort !== 'newest' ? sort : null;
   }
   if (given.runner === null || (typeof given.runner === 'string' && given.runner.length <= HIRE_PICK_MAX)) patch.runner = given.runner || null;
   if (given.repo === null || (typeof given.repo === 'string' && given.repo.length <= HIRE_PATH_MAX)) patch.repo = given.repo || null;

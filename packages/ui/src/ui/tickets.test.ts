@@ -103,7 +103,7 @@ describe('what the space’s Filter lets through, for Hire and Home', () => {
   ];
   const state = {
     health, tickets, agents: [{ ticketKey: 'acme/web#9' }] as Agent[],
-    filterSource: null, filterMine: false, filterUnassigned: false, filterRepos: [], filterStatuses: [],
+    filterSource: null, filterMine: false, filterUnassigned: false, filterRepos: [], filterStatuses: [], ticketSort: 'newest',
   } satisfies Parameters<typeof filterBoard>[0];
   const keys = (s: Parameters<typeof filterBoard>[0]) => filterBoard(s, s.tickets).inStatus.map((t) => t.key);
 
@@ -116,6 +116,11 @@ describe('what the space’s Filter lets through, for Hire and Home', () => {
     assert.deepEqual(keys({ ...state, filterUnassigned: true }), ['acme/api#7', 'acme/web#3']);
     assert.deepEqual(keys({ ...state, filterRepos: ['acme/web'] }), ['acme/web#12', 'acme/web#3']);
     assert.deepEqual(keys({ ...state, filterStatuses: ['in progress'] }), ['acme/api#7']);
+  });
+
+  it('lists them in the space’s Sort order, after the Filter', () => {
+    assert.deepEqual(keys({ ...state, ticketSort: 'oldest' }), ['acme/web#3', 'acme/api#7', 'acme/web#12']);
+    assert.deepEqual(keys({ ...state, ticketSort: 'status' }), ['acme/api#7', 'acme/web#12', 'acme/web#3']);
   });
 
   it('says why nothing fits, in Hire’s words', () => {
@@ -199,6 +204,11 @@ describe('when the ticket cards are drawn again', () => {
 
   it('is not when a busy worker only goes on being busy', () => {
     assert.equal(same(cardInputs(state('working')), cardInputs(state('needs_you'))), true);
+  });
+
+  it('is when the Sort changes', () => {
+    const sorted = { ...state('idle'), ticketSort: 'title' } as Parameters<typeof cardInputs>[0];
+    assert.equal(same(cardInputs(state('idle')), cardInputs(sorted)), false);
   });
 });
 

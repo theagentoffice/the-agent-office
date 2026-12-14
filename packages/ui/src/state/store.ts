@@ -28,6 +28,7 @@ import type {
   ProgressSnapshot,
   WorkerSetup,
   WorkersSort,
+  TicketSort,
   DesignerLogEntry,
   OfficeGeneration,
   OfficeSummary,
@@ -39,7 +40,7 @@ import type {
   SpaceHirePatch,
   PreviewState,
 } from '@shared';
-import { AUTO_COMPACT_DEFAULT, CLAUDE_MODEL_MENU, MAIN_SPACE_ID, OFFICE_ID, PAM_NOTE_BUBBLE, RUNNER_CHOICES, USER_ROOM_PREFIX, XP_FIRST_LEVEL, NO_SOURCE, SOURCES, boardSource, connectedSources, mergeSpaceHire, parentOf, sourceStatus } from '@shared';
+import { AUTO_COMPACT_DEFAULT, CLAUDE_MODEL_MENU, MAIN_SPACE_ID, OFFICE_ID, PAM_NOTE_BUBBLE, RUNNER_CHOICES, USER_ROOM_PREFIX, XP_FIRST_LEVEL, NO_SOURCE, SOURCES, TICKET_SORTS, boardSource, connectedSources, mergeSpaceHire, parentOf, sourceStatus } from '@shared';
 import { api } from '../net/client.js';
 
 export interface UiState {
@@ -108,6 +109,8 @@ export interface UiState {
   filterRepos: string[];
   filterMine: boolean;
   filterUnassigned: boolean;
+  /** The order picked under Sort in the hire panel. */
+  ticketSort: TicketSort;
   ticketSearch: string;
   trackerFound: TrackerFound;
   ticketPanelOpen: boolean;
@@ -379,9 +382,9 @@ export function saveClassicStyle(style: ClassicStyle, storage?: Pick<Storage, 's
   } catch {}
 }
 
-type Filters = Pick<UiState, 'filterSource' | 'filterStatuses' | 'filterRepos' | 'filterMine' | 'filterUnassigned'>;
+type Filters = Pick<UiState, 'filterSource' | 'filterStatuses' | 'filterRepos' | 'filterMine' | 'filterUnassigned' | 'ticketSort'>;
 
-const NO_FILTERS: Filters = { filterSource: null, filterStatuses: [], filterRepos: [], filterMine: false, filterUnassigned: false };
+const NO_FILTERS: Filters = { filterSource: null, filterStatuses: [], filterRepos: [], filterMine: false, filterUnassigned: false, ticketSort: 'newest' };
 
 export { boardSource, connectedSources, sourceStatus };
 
@@ -440,6 +443,7 @@ export function filtersOf(hire: SpaceHire | undefined): Filters {
     filterRepos: strings(hire?.filterRepos),
     filterMine: hire?.filterMine === true,
     filterUnassigned: hire?.filterUnassigned === true,
+    ticketSort: TICKET_SORTS.find((s) => s.value === hire?.ticketSort)?.value ?? 'newest',
   };
 }
 
@@ -451,6 +455,7 @@ export function filtersPatch(filters: Filters): SpaceHirePatch {
     filterRepos: filters.filterRepos.length ? filters.filterRepos : null,
     filterMine: filters.filterMine || null,
     filterUnassigned: filters.filterUnassigned || null,
+    ticketSort: filters.ticketSort === 'newest' ? null : filters.ticketSort,
   };
 }
 
@@ -765,7 +770,7 @@ export class Store {
     const reload = partial.ticketPanelOpen === true || (partial.currentSpaceId !== undefined && partial.currentSpaceId !== spaceId);
     if (reload) {
       this.state = { ...this.state, ...filtersOf(this.currentSpace()?.hire) };
-    } else if ('filterSource' in partial || 'filterStatuses' in partial || 'filterRepos' in partial || 'filterMine' in partial || 'filterUnassigned' in partial) {
+    } else if ('filterSource' in partial || 'filterStatuses' in partial || 'filterRepos' in partial || 'filterMine' in partial || 'filterUnassigned' in partial || 'ticketSort' in partial) {
       this.saveFilters();
     }
     const moved = !reload && this.sourceMoved(source, wasLoaded);

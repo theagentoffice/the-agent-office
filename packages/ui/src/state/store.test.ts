@@ -9,7 +9,7 @@ function memory(): Pick<Storage, 'getItem' | 'setItem'> {
 }
 
 describe('ticket filters', () => {
-  const NONE = { filterSource: null, filterStatuses: [], filterRepos: [], filterMine: false, filterUnassigned: false };
+  const NONE = { filterSource: null, filterStatuses: [], filterRepos: [], filterMine: false, filterUnassigned: false, ticketSort: 'newest' as const };
   const KEY = 'agent-office.ticket-filters';
   const storage = (saved?: string) => {
     const items = new Map<string, string>(saved === undefined ? [] : [[KEY, saved]]);
@@ -17,7 +17,7 @@ describe('ticket filters', () => {
   };
 
   it('are a space’s saved ones, and the defaults for a space with none', () => {
-    assert.deepEqual(filtersOf({ filterSource: '8090', filterStatuses: ['done'], filterMine: true, runner: 'codex' }), { filterSource: '8090', filterStatuses: ['done'], filterRepos: [], filterMine: true, filterUnassigned: false });
+    assert.deepEqual(filtersOf({ filterSource: '8090', filterStatuses: ['done'], filterMine: true, runner: 'codex' }), { filterSource: '8090', filterStatuses: ['done'], filterRepos: [], filterMine: true, filterUnassigned: false, ticketSort: 'newest' });
     assert.deepEqual(filtersOf(undefined), NONE);
   });
 
@@ -30,14 +30,20 @@ describe('ticket filters', () => {
     assert.equal(filtersOf({ filterSource: 'trello' as never }).filterSource, null);
   });
 
+  it('keep a saved sort, save it, and read one the office does not know as newest first', () => {
+    assert.equal(filtersOf({ ticketSort: 'status' }).ticketSort, 'status');
+    assert.equal(filtersOf({ ticketSort: 'random' as never }).ticketSort, 'newest');
+    assert.equal(filtersPatch({ ...NONE, ticketSort: 'title' }).ticketSort, 'title');
+  });
+
   it('save the ones at their default as cleared', () => {
-    assert.deepEqual(filtersPatch(NONE), { filterSource: null, filterStatuses: null, filterRepos: null, filterMine: null, filterUnassigned: null });
-    assert.deepEqual(filtersPatch({ ...NONE, filterSource: 'github', filterMine: true }), { filterSource: 'github', filterStatuses: null, filterRepos: null, filterMine: true, filterUnassigned: null });
+    assert.deepEqual(filtersPatch(NONE), { filterSource: null, filterStatuses: null, filterRepos: null, filterMine: null, filterUnassigned: null, ticketSort: null });
+    assert.deepEqual(filtersPatch({ ...NONE, filterSource: 'github', filterMine: true }), { filterSource: 'github', filterStatuses: null, filterRepos: null, filterMine: true, filterUnassigned: null, ticketSort: null });
   });
 
   it('kept for the whole office are taken once, and removed as they are', () => {
     const kept = storage(JSON.stringify({ filterSource: 'github', filterStatuses: ['open'], filterMine: true, filterUnassigned: false }));
-    assert.deepEqual(takeOldFilters(kept), { filterSource: 'github', filterStatuses: ['open'], filterRepos: [], filterMine: true, filterUnassigned: false });
+    assert.deepEqual(takeOldFilters(kept), { filterSource: 'github', filterStatuses: ['open'], filterRepos: [], filterMine: true, filterUnassigned: false, ticketSort: 'newest' });
     assert.equal(kept.items.size, 0);
     assert.equal(takeOldFilters(kept), null);
   });
@@ -126,7 +132,7 @@ describe('each space’s hire settings', () => {
     const store = opened();
     store.switchSpace('s-billing');
     store.patch({ filterStatuses: ['to do', 'done'] });
-    assert.deepEqual(saved, [{ id: 's-billing', hire: { filterSource: 'jira', filterStatuses: ['to do', 'done'], filterRepos: null, filterMine: null, filterUnassigned: null } }]);
+    assert.deepEqual(saved, [{ id: 's-billing', hire: { filterSource: 'jira', filterStatuses: ['to do', 'done'], filterRepos: null, filterMine: null, filterUnassigned: null, ticketSort: null } }]);
     assert.deepEqual(store.spaceHire(), { filterSource: 'jira', filterStatuses: ['to do', 'done'], runner: 'codex' });
     store.switchSpace('main');
     assert.deepEqual(store.state.filterStatuses, []);
@@ -134,11 +140,22 @@ describe('each space’s hire settings', () => {
     assert.deepEqual(store.state.filterStatuses, ['to do', 'done']);
   });
 
+  it('saves a sort to the space on screen, and brings each space’s own back', () => {
+    const saved = office();
+    const store = opened();
+    store.patch({ ticketSort: 'oldest' });
+    assert.deepEqual(saved.map((x) => (x.hire as { ticketSort: unknown }).ticketSort), ['oldest']);
+    store.switchSpace('s-billing');
+    assert.equal(store.state.ticketSort, 'newest');
+    store.switchSpace('main');
+    assert.equal(store.state.ticketSort, 'oldest');
+  });
+
   it('saves the GitHub repos ticked to the space on screen, and brings each space’s own back', () => {
     const saved = office();
     const store = opened();
     store.patch({ filterRepos: ['acme/web'] });
-    assert.deepEqual(saved, [{ id: 'main', hire: { filterSource: 'github', filterStatuses: null, filterRepos: ['acme/web'], filterMine: true, filterUnassigned: null } }]);
+    assert.deepEqual(saved, [{ id: 'main', hire: { filterSource: 'github', filterStatuses: null, filterRepos: ['acme/web'], filterMine: true, filterUnassigned: null, ticketSort: null } }]);
     store.switchSpace('s-new');
     assert.deepEqual(store.state.filterRepos, []);
     store.patch({ filterSource: 'github', filterRepos: ['acme/api'] });
@@ -198,7 +215,7 @@ describe('each space’s hire settings', () => {
     });
     const store = opened(spaces().map((s) => (s.id === 'main' ? { ...s, hire: { runner: 'codex' } } : s)));
     assert.deepEqual(filters(store), { filterSource: 'jira', filterStatuses: ['open'], filterMine: false, filterUnassigned: false });
-    assert.deepEqual(saved, [{ id: 'main', hire: { filterSource: 'jira', filterStatuses: ['open'], filterRepos: null, filterMine: null, filterUnassigned: null } }]);
+    assert.deepEqual(saved, [{ id: 'main', hire: { filterSource: 'jira', filterStatuses: ['open'], filterRepos: null, filterMine: null, filterUnassigned: null, ticketSort: null } }]);
     assert.equal(items.has('agent-office.ticket-filters'), false);
   });
 

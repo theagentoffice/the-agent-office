@@ -4,12 +4,13 @@ import {
   displayKey,
   fitsAssignment,
   isRepoPersonaId,
-  newestFirst,
   nearestModel,
   projectOf,
   RUNNER_CHOICES,
   runnerLabel,
+  sortTickets,
   splitTicketId,
+  TICKET_SORTS,
   type Agent,
   type Health,
   type HireRequest,
@@ -103,16 +104,17 @@ export function mountTicketPanel(store: Store): void {
     openTickets.title = full ? SPACE_FULL : withKey('Hire', currentKey('hire'));
   });
   $('closeTickets').addEventListener('click', () => store.patch({ ticketPanelOpen: false }));
-  const filter = $<HTMLDetailsElement>('ticketFilter');
-  document.addEventListener('pointerdown', (e) => {
-    if (filter.open && !filter.contains(e.target as Node)) filter.open = false;
-  });
-  filter.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !filter.open) return;
-    e.stopPropagation();
-    filter.open = false;
-    filter.querySelector('summary')?.focus();
-  });
+  for (const menu of [$<HTMLDetailsElement>('ticketFilter'), $<HTMLDetailsElement>('ticketSort')]) {
+    document.addEventListener('pointerdown', (e) => {
+      if (menu.open && !menu.contains(e.target as Node)) menu.open = false;
+    });
+    menu.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !menu.open) return;
+      e.stopPropagation();
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  }
   const ticketSearch = $<HTMLInputElement>('ticketSearch');
   ticketSearch.addEventListener('input', () => store.patch({ ticketSearch: ticketSearch.value }));
   searchClear(ticketSearch);
@@ -165,6 +167,7 @@ export function cardInputs(s: Store['state']): unknown[] {
   return [
     s.filterMine,
     s.filterUnassigned,
+    s.ticketSort,
     s.filterSource,
     s.filterStatuses,
     s.filterRepos,
@@ -196,6 +199,7 @@ function render(store: Store, panel: HTMLElement, list: HTMLElement, ask: AskCar
   panel.hidden = !state.ticketPanelOpen;
   if (panel.hidden) {
     $<HTMLDetailsElement>('ticketFilter').open = false;
+    $<HTMLDetailsElement>('ticketSort').open = false;
     return;
   }
 
@@ -205,6 +209,7 @@ function render(store: Store, panel: HTMLElement, list: HTMLElement, ask: AskCar
   const filtered = filterBoard(state, withFound(state.tickets, state.trackerFound.tickets));
   const { picked, noSource, shown, inSource, inAssignment, inStatus } = filtered;
   renderSourceFilter(store, connected, picked, inSource);
+  renderSort(store);
 
   // Rebuilt around the ask card and the Tickets heading rather than through
   // them: taking either out of the page, even to put it straight back, drops
@@ -237,7 +242,7 @@ function render(store: Store, panel: HTMLElement, list: HTMLElement, ask: AskCar
   renderOpen(store, list, { open, inStatus, hiddenMatches, filtered, queued, deskFree, full });
 }
 
-type BoardState = Pick<UiState, 'health' | 'filterSource' | 'filterMine' | 'filterUnassigned' | 'filterRepos' | 'filterStatuses' | 'agents' | 'tickets'>;
+type BoardState = Pick<UiState, 'health' | 'filterSource' | 'filterMine' | 'filterUnassigned' | 'filterRepos' | 'filterStatuses' | 'ticketSort' | 'agents' | 'tickets'>;
 
 /** The board narrowed by the space's Filter, a step at a time, before Hire's search. */
 export interface FilteredBoard {
@@ -245,7 +250,7 @@ export interface FilteredBoard {
   noSource: boolean;
   source: SourceId | null;
   shown: SourceId[];
-  /** Nobody is working on these, newest first, from the picked source. */
+  /** Nobody is working on these, in the space's Sort order, from the picked source. */
   inSource: Ticket[];
   inAssignment: Ticket[];
   /** What fits every box ticked under Filter. */
@@ -261,7 +266,7 @@ export function filterBoard(state: BoardState, tickets: Ticket[]): FilteredBoard
   const source = noSource ? null : picked;
   const shown = source ? [source] : [];
   const working = new Set(state.agents.map((a) => a.ticketKey));
-  const inSource = newestFirst(tickets).filter((t) => !working.has(t.key) && shown.includes(t.source));
+  const inSource = sortTickets(tickets, state.ticketSort).filter((t) => !working.has(t.key) && shown.includes(t.source));
   const inAssignment = inSource.filter((t) =>
     fitsAssignment(t, { mine: state.filterMine, unassigned: state.filterUnassigned }),
   );
@@ -1058,6 +1063,30 @@ function withCode(node: HTMLElement, text: string): HTMLElement {
     if (part) node.appendChild(el(i % 2 ? 'code' : 'span', null, part));
   });
   return node;
+}
+
+function renderSort(store: Store): void {
+  const pop = $<HTMLElement>('sortPop');
+  const sort = store.state.ticketSort;
+  const focused = pop.contains(document.activeElement) ? (document.activeElement as HTMLInputElement).value : undefined;
+  clear(pop);
+  for (const { value, label } of TICKET_SORTS) {
+    const row = el('label', 'check');
+    const input = el('input');
+    input.type = 'radio';
+    input.name = 'ticket-sort';
+    input.value = value;
+    input.checked = value === sort;
+    input.addEventListener('change', () => store.patch({ ticketSort: value }));
+    row.appendChild(input);
+    row.appendChild(el('span', null, label));
+    pop.appendChild(row);
+  }
+  if (focused) pop.querySelector<HTMLInputElement>(`input[value="${focused}"]`)?.focus();
+  // The button names the order only when it isn't the default.
+  const name = $<HTMLElement>('sortName');
+  name.hidden = sort === 'newest';
+  name.textContent = TICKET_SORTS.find((s) => s.value === sort)?.label ?? '';
 }
 
 function renderSourceFilter(store: Store, connected: SourceId[], picked: PickedSource | null, tickets: Ticket[]): void {

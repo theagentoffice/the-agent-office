@@ -301,6 +301,15 @@ describe('looking after spaces', () => {
     assert.throws(() => manager.updateSpace(billing, { hire: 'codex' }), /hire settings/);
   });
 
+  it('saves a ticket sort, and puts one it does not know back to newest first', () => {
+    const { manager, billing } = office();
+    manager.updateSpace(billing, { hire: { ticketSort: 'title' } });
+    assert.deepEqual(manager.listSpaces().find((s) => s.id === billing)?.hire, { ticketSort: 'title' });
+    assert.equal(manager.updateSpace(billing, { hire: { ticketSort: 'shuffle' } }).hire, undefined);
+    manager.updateSpace(billing, { hire: { ticketSort: 'status' } });
+    assert.equal(manager.updateSpace(billing, { hire: { ticketSort: 'newest' } }).hire, undefined);
+  });
+
   it('saves a choice of no source, and clears it back to the default', () => {
     const { manager, billing } = office();
     manager.updateSpace(billing, { hire: { filterSource: 'none' } });

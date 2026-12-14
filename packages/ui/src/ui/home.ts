@@ -226,7 +226,7 @@ export function mountHome(store: Store): void {
   const offScreen = (state: UiState): boolean => panel.hidden && (state.view !== 'classic' || !!state.selectedAgentId);
 
   /**
-   * The newest tickets the space's Filter in Hire lets through. Kept apart from
+   * The first tickets the space's Filter in Hire lets through, in its Sort order. Kept apart from
    * the rest of Home and redrawn only when they change, so a busy worker does
    * not close a repo dropdown open on one of them.
    */

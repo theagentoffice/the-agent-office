@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { RUNNER_CHOICES, SIGN_IN, newestFirst, sortWorkers, type Agent, type WorkersSort } from './protocol.js';
+import { RUNNER_CHOICES, SIGN_IN, newestFirst, sortTickets, sortWorkers, type Agent, type TicketSort, type WorkersSort } from './protocol.js';
 import { signInHint } from './agents/runner.js';
 
 describe('newest ticket first', () => {
@@ -12,6 +12,35 @@ describe('newest ticket first', () => {
 
   it('reads the number at the end of a GitHub key, and orders equal numbers by key', () => {
     assert.deepEqual(newestFirst(keyed(['github:acme/app#9', 'github:acme/app#12', 'jira:B-5', 'jira:A-5'])).map((t) => t.key), ['github:acme/app#12', 'github:acme/app#9', 'jira:A-5', 'jira:B-5']);
+  });
+});
+
+describe('the Tickets order', () => {
+  const ticket = (key: string, summary: string, status: string | null) => ({ key, summary, status });
+  const board = [
+    ticket('jira:A-3', 'bravo', 'To Do'),
+    ticket('jira:A-10', 'Alpha', null),
+    ticket('jira:A-1', 'alpha', 'done'),
+    ticket('jira:A-7', 'Charlie', 'To Do'),
+  ];
+  const order = (sort: TicketSort) => sortTickets(board, sort).map((t) => t.key);
+
+  it('lists newest first, or oldest first', () => {
+    assert.deepEqual(order('newest'), ['jira:A-10', 'jira:A-7', 'jira:A-3', 'jira:A-1']);
+    assert.deepEqual(order('oldest'), ['jira:A-1', 'jira:A-3', 'jira:A-7', 'jira:A-10']);
+  });
+
+  it('lists by title ignoring case, newest first among the same title', () => {
+    assert.deepEqual(order('title'), ['jira:A-10', 'jira:A-1', 'jira:A-3', 'jira:A-7']);
+  });
+
+  it('lists by status, newest first within each, and tickets with no status last', () => {
+    assert.deepEqual(order('status'), ['jira:A-1', 'jira:A-7', 'jira:A-3', 'jira:A-10']);
+  });
+
+  it('leaves the list it was given alone', () => {
+    sortTickets(board, 'title');
+    assert.equal(board[0]?.key, 'jira:A-3');
   });
 });
 
