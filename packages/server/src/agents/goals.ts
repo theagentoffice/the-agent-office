@@ -52,7 +52,8 @@ const BRIEF_MAX = 4000;
  * Reads propose_plan's or update_plan's arguments as a plan, refusing one the
  * office can't run: no title, no tasks or more than `maxTasks`, a task with no
  * title, repo or brief, or one waiting on a task that isn't in the plan, on
- * itself, or round in a loop, where none of them could ever start.
+ * itself, or round in a loop, where none of them could ever start. A repo's
+ * tasks run in number order, so one waiting on a later one there is a loop.
  */
 export function readPlan(args: Record<string, unknown>, maxTasks: number): Plan {
   const title = typeof args.title === 'string' ? args.title.replace(/\s+/g, ' ').trim() : '';
@@ -84,19 +85,30 @@ export function readPlan(args: Record<string, unknown>, maxTasks: number): Plan 
     if (!(GOAL_TASK_SIZES as readonly string[]).includes(size)) throw new GoalError(`Task #${n} needs a rough size: S, M or L.`);
     return { title: taskTitle, repo, brief, after: [...new Set(after as number[])].sort((a, b) => a - b), size: size as GoalTaskSize };
   });
-  const loop = findLoop(tasks);
-  if (loop) throw new GoalError(`Tasks ${andList(loop.map((n) => `#${n}`))} wait on each other in a loop, so none of them could start.`);
+  refuseLoop(tasks);
   return { title, tasks };
 }
 
-/** The tasks in a loop of waiting, by number, or null when every task can start in some order. */
-export function findLoop(tasks: ReadonlyArray<Pick<PlannedTask, 'after'>>): number[] | null {
+/** Refuses tasks that wait on each other in a loop, with their repos as given: Pam's words, or the office's repos they were found as. */
+export function refuseLoop(tasks: ReadonlyArray<Pick<PlannedTask, 'after' | 'repo'>>): void {
+  const loop = findLoop(tasks);
+  if (loop) throw new GoalError(`Tasks ${andList(loop.map((n) => `#${n}`))} wait on each other in a loop, so none of them could start. Tasks in one repo run in number order, so a task can't wait on a later-numbered one in its own repo.`);
+}
+
+/**
+ * The tasks in a loop of waiting, by number, or null when every task can start
+ * in some order. A task waits on those it names, and on those numbered before
+ * it in its repo.
+ */
+export function findLoop(tasks: ReadonlyArray<Pick<PlannedTask, 'after' | 'repo'>>): number[] | null {
   const left = new Set(tasks.map((_, i) => i + 1));
   let moved = true;
   while (moved) {
     moved = false;
     for (const n of left) {
-      if (tasks[n - 1]!.after.every((d) => !left.has(d))) {
+      const task = tasks[n - 1]!;
+      const before = tasks.slice(0, n - 1).some((t, i) => t.repo === task.repo && left.has(i + 1));
+      if (!before && task.after.every((d) => !left.has(d))) {
         left.delete(n);
         moved = true;
       }
@@ -215,7 +227,7 @@ export class GoalRunner {
     // A repo's tasks run in order, each on the one before, so nothing new can come before one that has started.
     for (const started of next.filter((t) => t.state !== 'waiting')) {
       const early = tasksBefore({ tasks: next }, started).find((t) => t.state === 'waiting');
-      if (early) throw new GoalError(`Task #${early.n} would run before #${started.n} in ${basename(started.repo)}, which has started. Number it after #${started.n}, or have it wait on #${started.n}.`);
+      if (early) throw new GoalError(`Task #${early.n} would run before #${started.n} in ${basename(started.repo)}, which has started. Number it after #${started.n}.`);
     }
     const changed = this.save({ ...goal, title: plan.title, warnings, tasks: next, state: 'proposed' });
     this.office.unqueue(goal.id);

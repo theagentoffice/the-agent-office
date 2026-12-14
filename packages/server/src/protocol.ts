@@ -1524,37 +1524,22 @@ export function taskFinished(task: Pick<GoalTask, 'state'>): boolean {
 }
 
 /**
- * The order a goal's tasks run in: each after the tasks it waits on, and
- * otherwise by number. Tasks in one repo run one after another in this order,
- * each on top of the branch of the one before (issue #72).
+ * The tasks that run before `task` in its repo, by number. Tasks in one repo
+ * run one after another in number order, each on top of the branch of the one
+ * before (issue #72); a plan that would have one wait on a later one there is
+ * refused as a loop.
  */
-export function taskOrder(tasks: readonly Pick<GoalTask, 'n' | 'after'>[]): number[] {
-  const left = new Map(tasks.map((t) => [t.n, t]));
-  const order: number[] = [];
-  while (left.size) {
-    const next = [...left.values()].filter((t) => t.after.every((d) => !left.has(d))).sort((a, b) => a.n - b.n)[0];
-    // Only a loop, which a plan is refused for, leaves nothing free: the rest go by number.
-    if (!next) return [...order, ...[...left.keys()].sort((a, b) => a - b)];
-    order.push(next.n);
-    left.delete(next.n);
-  }
-  return order;
-}
-
-/** The tasks that run before `task` in its repo, in order. */
-export function tasksBefore<T extends Pick<GoalTask, 'n' | 'repo' | 'after'>>(goal: { tasks: readonly T[] }, task: Pick<GoalTask, 'n' | 'repo'>): T[] {
-  const order = taskOrder(goal.tasks);
-  return order.slice(0, order.indexOf(task.n)).map((n) => goal.tasks.find((t) => t.n === n)!).filter((t) => t.repo === task.repo);
+export function tasksBefore<T extends Pick<GoalTask, 'n' | 'repo'>>(goal: { tasks: readonly T[] }, task: Pick<GoalTask, 'n' | 'repo'>): T[] {
+  return goal.tasks.filter((t) => t.repo === task.repo && t.n < task.n).sort((a, b) => a.n - b.n);
 }
 
 /** Whether a task is the last in its repo: the one whose PR carries the goal's work there. */
-export function lastInRepo(goal: { tasks: readonly Pick<GoalTask, 'n' | 'repo' | 'after'>[] }, task: Pick<GoalTask, 'n' | 'repo'>): boolean {
-  const order = taskOrder(goal.tasks);
-  return !order.slice(order.indexOf(task.n) + 1).some((n) => goal.tasks.find((t) => t.n === n)!.repo === task.repo);
+export function lastInRepo(goal: { tasks: readonly Pick<GoalTask, 'n' | 'repo'>[] }, task: Pick<GoalTask, 'n' | 'repo'>): boolean {
+  return !goal.tasks.some((t) => t.repo === task.repo && t.n > task.n);
 }
 
 /** Every task that must be finished before `task` starts, by number: those it names, and those before it in its repo. */
-export function taskDeps(goal: { tasks: readonly Pick<GoalTask, 'n' | 'repo' | 'after'>[] }, task: Pick<GoalTask, 'n' | 'repo' | 'after'>): number[] {
+export function taskDeps(goal: { tasks: readonly Pick<GoalTask, 'n' | 'repo'>[] }, task: Pick<GoalTask, 'n' | 'repo' | 'after'>): number[] {
   return [...new Set([...task.after, ...tasksBefore(goal, task).map((t) => t.n)])].sort((a, b) => a - b);
 }
 

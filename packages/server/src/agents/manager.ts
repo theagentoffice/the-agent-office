@@ -198,7 +198,7 @@ import type { ReplayBrowser } from '../bug-report-replay.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { BUG_REPORT_TOOLS, callBugReportTool, fixPassed, reproduced } from './bug-report-tools.js';
 import { PrWatcher, describeProblem, parsePrUrl, reviewLessonNote, type GitHubApi, type MergeReadiness, type PrEvent, type PrClosedEvent, type PrPollReport, type PrProblem } from './pr-watcher.js';
-import { GoalError, GoalRunner, readPlan, taskBrief, type Plan } from './goals.js';
+import { GoalError, GoalRunner, readPlan, refuseLoop, taskBrief, type Plan } from './goals.js';
 
 /** Sixteen seats, matching the four pods of four desks in the scene. Each space has its own. */
 const DESK_COUNT = 16;
@@ -9872,6 +9872,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       if ('error' in found) throw new GoalError(`Task #${i + 1}'s repo ${task.repo} is not one of the office's repos. ${found.error}`);
       repos.push(found.path);
     }
+    // Two names can be one repo, as its name and its path: its number order counts for both.
+    refuseLoop(plan.tasks.map((t, i) => ({ after: t.after, repo: repos[i]! })));
     return { plan, repos, warnings: await this.mergeReadiness([...new Set(repos)]) };
   }
 

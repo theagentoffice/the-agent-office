@@ -187,6 +187,10 @@ describe('Pam as office manager (issue #72)', () => {
       const loop = await propose({ title: 'Loop', tasks: [t('A', [2]), t('B', [1])] });
       assert.equal(loop.isError, true);
       assert.match(text(loop), /Tasks #1 and #2 wait on each other in a loop/);
+      // #1 waits on #2, which runs after it in web: named once by its name and once by its path, it is one repo.
+      const back = await propose({ title: 'Back', tasks: [t('A', [2]), t('B', [], web)] });
+      assert.equal(back.isError, true);
+      assert.match(text(back), /Tasks #1 and #2 wait on each other in a loop, so none of them could start\. Tasks in one repo run in number order/);
       const big = await propose({ title: 'Big', tasks: [1, 2, 3, 4, 5, 6, 7].map((n) => t(`T${n}`)) });
       assert.equal(big.isError, true);
       assert.match(text(big), /at most 6 tasks, and this plan has 7/);
