@@ -4303,6 +4303,10 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 .space-tab-wrap:not(.on) .space-tab { padding-right: 10px; }
 .space-tab-wrap:not(.on) .space-tab-edit { position: absolute; right: 4px; top: 50%; margin: 0; transform: translateY(-50%); }
 .space-tab-wrap:not(.on):is(:hover, :focus-within) .space-count { visibility: hidden; }
+/* With a badge to clear, the pencil goes back in the row after it and the tab widens, as the tab on screen does. */
+.space-tab-wrap:not(.on):has(.space-badge):is(:hover, :focus-within) .space-count { visibility: visible; }
+.space-tab-wrap:not(.on):has(.space-badge):is(:hover, :focus-within) .space-tab { padding-right: 4px; }
+.space-tab-wrap:not(.on):has(.space-badge):is(:hover, :focus-within) .space-tab-edit { position: static; margin-right: 6px; transform: none; }
 .space-tab-wrap.drop { outline: 3px dashed var(--amber); outline-offset: -3px; }
 .space-tab-wrap.dragging { opacity: 0.5; }
 .space-tab-wrap.drop-before { box-shadow: inset 4px 0 0 var(--amber); }
