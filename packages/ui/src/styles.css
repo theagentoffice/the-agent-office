@@ -3076,6 +3076,13 @@ dialog.message-dialog[open] { display: flex; }
 .library-intro { margin-bottom: 12px; }
 .library-intro p { margin: 0; line-height: 1.5; }
 .library-empty { padding: 24px; text-align: center; }
+.library-mcp-help { position: relative; margin-bottom: 12px; padding: 10px 40px 10px 12px; border-radius: 8px; background: var(--panel-2); }
+.library-mcp-help ol { margin: 6px 0; padding-left: 20px; line-height: 1.5; }
+.library-mcp-help p { margin: 0; }
+.library-mcp-help-close { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+.library-mcp-help-close:hover { color: var(--ink); background: var(--panel); }
+.library-mcp-help-link { margin-bottom: 12px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
+.library-mcp-help-link:hover { color: var(--ink); }
 .library-actions { display: flex; gap: 8px; margin-top: 12px; justify-content: center; }
 .library-matrix {
   width: 100%; border-collapse: collapse;

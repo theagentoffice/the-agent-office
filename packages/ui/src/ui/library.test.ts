@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SkillImportFound, SkillImportScan } from '@shared';
 import type { Store } from '../state/store.js';
-import { canImport, importLine, importNote, libraryShows, mountLibrary, newImportForm, openLibraryItem, openLibraryTab, scanImportInto, setImportUrl } from './library.js';
+import { canImport, importLine, importNote, libraryShows, mcpHelpHidden, mcpSetupSteps, mountLibrary, newImportForm, openLibraryItem, openLibraryTab, scanImportInto, setImportUrl } from './library.js';
 
 describe('opening the Toolkit on a tab', () => {
   it('shows MCP servers, not the Agents tab it starts on', () => {
@@ -171,5 +171,34 @@ describe('importing skills from GitHub', () => {
     assert.equal(form.error, 'Could not clone acme/missing-a.');
     assert.equal(setImportUrl(form, 'acme/repo-b'), true);
     assert.equal(form.error, null);
+  });
+});
+
+describe('the how-to-add-an-MCP-server box', () => {
+  const stored = new Map<string, string>();
+  const keep = (g: { localStorage?: unknown }) => {
+    g.localStorage = { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v) };
+  };
+
+  it('shows by default, and words the first step for General or for a repo', () => {
+    keep(globalThis);
+    assert.equal(mcpHelpHidden(), false);
+    assert.match(mcpSetupSteps(null)[0]!, /tool's own settings/);
+    const inRepo = mcpSetupSteps('acme/app');
+    assert.equal(inRepo.length, 3);
+    assert.match(inRepo[0]!, /acme\/app's own settings: \.mcp\.json, \.cursor\/mcp\.json, \.codex\/config\.toml or \.github\/mcp\.json/);
+  });
+
+  it('stays hidden once hidden, for every view', () => {
+    keep(globalThis);
+    stored.set('agent-office.mcp-help-hidden', 'true');
+    assert.equal(mcpHelpHidden(), true);
+    stored.set('agent-office.mcp-help-hidden', 'false');
+    assert.equal(mcpHelpHidden(), false);
+  });
+
+  it('shows when storage is blocked', () => {
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem() { throw new Error('blocked'); } };
+    assert.equal(mcpHelpHidden(), false);
   });
 });
