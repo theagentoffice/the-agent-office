@@ -551,7 +551,7 @@ describe('GoalRunner', () => {
     // Told once: another restart says nothing again.
     new GoalRunner(o.repos, new EventBus(), { ...o.fake, tellPam: (text) => void told.push(text) }, () => ({ maxTasks: 6, maxRunning: 2 }), 0).restore();
     assert.equal(told.length, 1);
-    before.stop();
+    await before.stop();
   });
 
   it('lists every goal the office has, past any small cap, so an old plan card still finds its goal', () => {

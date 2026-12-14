@@ -16,7 +16,6 @@ import {
   type Agent,
   type Goal,
   type GoalTask,
-  type GoalTaskAction,
   type GoalTaskSize,
 } from '../protocol.js';
 
