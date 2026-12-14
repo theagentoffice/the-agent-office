@@ -15,6 +15,7 @@ import { mountTerminalPanel } from './ui/terminal.js';
 import { mountSettings } from './ui/settings.js';
 import { mountIdeasPanel } from './ui/ideas.js';
 import { mountWorkersPanel } from './ui/workers.js';
+import { mountGoalsPanel } from './ui/goals.js';
 import { mountSound } from './ui/sound.js';
 import { mountRanks } from './ui/ranks.js';
 import { checkForUpdateBeforeSignIn, mountUpdate } from './ui/update.js';
@@ -130,6 +131,7 @@ mountSettings(store);
 mountShortcuts();
 mountSpaces(store);
 mountWorkersPanel(store);
+mountGoalsPanel(store);
 mountIdeasPanel(store);
 mountSound(store);
 mountRanks(store);
@@ -207,6 +209,7 @@ window.addEventListener('keydown', (e) => {
   }
   else if (store.state.selectedAgentId) store.patch({ selectedAgentId: null, lastError: null });
   else if (store.state.workersOpen) store.patch({ workersOpen: false });
+  else if (store.state.goalsOpen) store.patch({ goalsOpen: false });
   else if (store.state.ideasOpen) store.patch({ ideasOpen: false });
   else if (store.state.ticketPanelOpen) store.patch({ ticketPanelOpen: false });
   else if (store.state.homeOpen) store.patch({ homeOpen: false });

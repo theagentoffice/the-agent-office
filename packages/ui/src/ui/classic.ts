@@ -29,7 +29,7 @@ export function mountSideWidth(store: Store): void {
   if (!('ResizeObserver' in window)) return;
   const app = $<HTMLElement>('app');
   const chat = $<HTMLElement>('agentPanel');
-  const panels = ['ticketPanel', 'workersPanel', 'messagesPanel', 'ideasPanel'].map((id) => $<HTMLElement>(id));
+  const panels = ['ticketPanel', 'workersPanel', 'goalsPanel', 'messagesPanel', 'ideasPanel'].map((id) => $<HTMLElement>(id));
   // Narrower, the panels go over the chat in its place instead.
   const wide = window.matchMedia(`(min-width: ${CLASSIC_BESIDE_MIN}px)`);
   const beside = () => store.state.view === 'classic' && wide.matches && panels.find((p) => !p.hidden);

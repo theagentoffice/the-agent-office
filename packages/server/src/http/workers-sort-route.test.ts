@@ -32,7 +32,7 @@ describe('the Workers sort setting', () => {
       bus,
       game: { state: () => ({}) } as never,
       // Just enough of the office for a snapshot.
-      agents: { listAgents: () => [], listSpaces: () => [], listPrevious: () => [], limits: {}, queueView: () => [], reviewQueueView: () => [], modelMenu: CLAUDE_MODEL_MENU } as never,
+      agents: { listAgents: () => [], listSpaces: () => [], listPrevious: () => [], limits: {}, queueView: () => [], reviewQueueView: () => [], goals: { list: () => [] }, modelMenu: CLAUDE_MODEL_MENU } as never,
       pollers: [],
       factory: {} as never,
       factoryPoller: {} as never,

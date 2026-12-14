@@ -23,6 +23,7 @@ import {
   type SetupChoice,
   type WaitingMessage,
   type WorkerSetup,
+  goalTag,
 } from '@shared';
 import { commandNote, commandsRunning, elapsed, helperHeading, helperNote, lastUpdate, liveClock, QUIET_HEADING, QUIET_NOTE, runLine, stuckLine } from './live.js';
 import { recoveryControls } from './recovery.js';
@@ -31,6 +32,7 @@ import { secretBox } from './secrets.js';
 import { receiptCard } from './receipt.js';
 import { ticketCard } from './report-ticket.js';
 import { feedbackCard } from './feedback-card.js';
+import { planCard } from './goals.js';
 import { pageRuns } from './page-steps.js';
 import { repoName } from './memory.js';
 import { api, toUpload } from '../net/client.js';
@@ -818,7 +820,11 @@ function render(store: Store, refs: Refs, asked: boolean): void {
   // only, and a previous worker's panel is closed or rehired from, not stepped on from.
   refs.foot.hidden = previous;
   $('aName').textContent = agent.name;
-  $('aTicket').textContent = agent.builtInPam ? 'Built-in secretary · delegates work' : `${displayKey(agent.ticketKey)}: ${agent.ticketSummary}`;
+  $('aTicket').textContent = agent.builtInPam ? 'Built-in office manager · delegates work and runs missions' : `${displayKey(agent.ticketKey)}: ${agent.ticketSummary}`;
+  // Its goal and task, on the nameplate (issue #72).
+  const goal = goalTag(agent, state.goals);
+  $('aGoal').hidden = !goal;
+  $('aGoal').textContent = goal ?? '';
   renderSetup(store, agent, previous);
   const place = $('aPlace');
   clear(place);
@@ -1328,6 +1334,10 @@ function renderChat(store: Store, body: HTMLElement, agent: Agent, previous = fa
     }
     if (m.feedback) {
       body.appendChild(feedbackCard(m as Message & { feedback: NonNullable<Message['feedback']> }));
+      return;
+    }
+    if (m.goalId != null) {
+      body.appendChild(planCard(store, m as Message & { goalId: number }));
       return;
     }
     if (m.attachments?.length) {
@@ -2001,7 +2011,7 @@ function errorActionButton(store: Store, agent: Agent): HTMLElement | null {
   btn.title = config.title;
   btn.addEventListener('click', () => {
     // Open the Workers panel where the model/runner can be changed
-    store.patch({ workersOpen: true });
+    store.patch({ workersOpen: true, goalsOpen: false });
   });
   return btn;
 }

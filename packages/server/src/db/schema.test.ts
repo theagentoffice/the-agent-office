@@ -10,8 +10,8 @@ import { migrate } from './schema.js';
  * version works.
  */
 function dropLaterTables(db: ReturnType<typeof openDb>): void {
-  for (const table of ['memory_uses', 'worker_toolkit_usage', 'office_events', 'memories_fts', 'memories', 'slack_jobs']) db.exec(`DROP TABLE ${table}`);
-  for (const [table, column] of [['ideas', 'repos'], ['ideas', 'attachments'], ['ideas', 'ticket_closed_at'], ['ideas', 'worker_id'], ['agents', 'extra_repos'], ['agents', 'needs_brief'], ['agents', 'commands'], ['agents', 'discuss'], ['agents', 'pr_watch'], ['conversations', 'context'], ['automation_runs', 'passing'], ['agents', 'space_id'], ['spaces', 'hire'], ['agents', 'work_setup'], ['agents', 'auto_start'], ['agents', 'pr_study'], ['messages', 'receipt'], ['messages', 'ticket'], ['agents', 'helping_id'], ['agents', 'helper_mode'], ['agents', 'helper_owns'], ['agents', 'approved_sha'], ['agents', 'pr_owned'], ['agents', 'review_stopped'], ['messages', 'feedback']] as const) {
+  for (const table of ['memory_uses', 'worker_toolkit_usage', 'office_events', 'memories_fts', 'memories', 'slack_jobs', 'goal_tasks', 'goals']) db.exec(`DROP TABLE ${table}`);
+  for (const [table, column] of [['ideas', 'repos'], ['ideas', 'attachments'], ['ideas', 'ticket_closed_at'], ['ideas', 'worker_id'], ['agents', 'extra_repos'], ['agents', 'needs_brief'], ['agents', 'commands'], ['agents', 'discuss'], ['agents', 'pr_watch'], ['conversations', 'context'], ['automation_runs', 'passing'], ['agents', 'space_id'], ['spaces', 'hire'], ['agents', 'work_setup'], ['agents', 'auto_start'], ['agents', 'pr_study'], ['messages', 'receipt'], ['messages', 'ticket'], ['agents', 'helping_id'], ['agents', 'helper_mode'], ['agents', 'helper_owns'], ['agents', 'approved_sha'], ['agents', 'pr_owned'], ['agents', 'review_stopped'], ['messages', 'feedback'], ['agents', 'goal_id'], ['messages', 'goal_id']] as const) {
     const columns = db.prepare(`PRAGMA table_info('${table}')`).all() as Array<{ name: string }>;
     if (columns.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
   }
@@ -56,9 +56,18 @@ function dropReviewStopped(db: ReturnType<typeof openDb>): void {
   dropFeedbackCards(db);
 }
 
-/** Undoes migration 57 (Pam's feedback drafts, issue #822). */
+/** Undoes migrations 57 (Pam's feedback drafts, issue #822) and 58. */
 function dropFeedbackCards(db: ReturnType<typeof openDb>): void {
   db.exec('ALTER TABLE messages DROP COLUMN feedback');
+  dropGoals(db);
+}
+
+/** Undoes migration 58 (goals, issue #72). */
+function dropGoals(db: ReturnType<typeof openDb>): void {
+  db.exec('DROP TABLE goal_tasks');
+  db.exec('DROP TABLE goals');
+  db.exec('ALTER TABLE agents DROP COLUMN goal_id');
+  db.exec('ALTER TABLE messages DROP COLUMN goal_id');
 }
 
 describe('migration 10: briefs stored as the user’s', () => {
@@ -281,7 +290,7 @@ describe('migration 30: closed tickets', () => {
     db.pragma('user_version = 29');
     migrate(db);
     assert.equal(new Repositories(db).getIdea(id)?.ticketClosedAt, null);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -306,7 +315,7 @@ describe('migration 31: the worker on an idea', () => {
     const after = new Repositories(db);
     assert.equal(after.getIdea(id)?.workerId, null);
     assert.equal(after.updateIdea(id, { workerId: 'a-ada' })?.workerId, 'a-ada');
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -333,7 +342,7 @@ describe('migration 32: a switched worker still to be briefed', () => {
     assert.equal(after.getAgent('a-ada')?.needsBrief, false);
     after.updateAgent('a-ada', { needsBrief: true });
     assert.equal(after.getAgent('a-ada')?.needsBrief, true);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -356,7 +365,7 @@ describe("migration 33: a worker's saved slash commands", () => {
     db.pragma('user_version = 32');
     migrate(db);
     assert.deepEqual(new Repositories(db).getAgent('a-ada')?.commands, []);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -383,7 +392,7 @@ describe('migration 34: a worker hired to discuss first', () => {
     assert.equal(after.getAgent('a-ada')?.discuss, true);
     after.updateAgent('a-ada', { discuss: false });
     assert.equal(after.getAgent('a-ada')?.discuss, false);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -430,7 +439,7 @@ describe('migration 35: PR watches and review threads that outlive a restart', (
     repos.deleteReviewThreads('a-ada');
     assert.equal(repos.reviewThreadReviewer('a-ada', 'https://github.com/acme/app/pull/1#discussion_r1'), null);
     assert.equal(repos.reviewThreadReviewer('a-bo', 'https://github.com/acme/app/pull/2#discussion_r2'), 'ada');
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -456,7 +465,7 @@ describe("migration 36: watching a worker's PR", () => {
     assert.equal(after.getAgent('a-ada')?.prWatch?.on, true);
     after.updateAgent('a-ada', { prWatchOn: false });
     assert.equal(after.getAgent('a-ada')?.prWatch?.on, false);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -479,7 +488,7 @@ describe("migration 39: a chat's context usage", () => {
     assert.deepEqual(after.conversationContext(id), { used: 45213, size: 200000 });
     after.setConversationContext(id, null);
     assert.equal(after.conversationContext(id), null);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -494,7 +503,7 @@ describe('migration 44: Telegram removed', () => {
     db.pragma('user_version = 43');
     migrate(db);
     assert.equal(db.prepare(`SELECT name FROM sqlite_master WHERE name = 'telegram_messages'`).get(), undefined);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -512,7 +521,7 @@ describe('migration 45: spaces', () => {
     assert.deepEqual(repos.listSpaces(), [{ id: 'main', name: 'Default', style: null, sort: 0 }]);
     assert.equal(repos.getAgent('a-ada')?.spaceId, 'main');
     assert.equal(repos.getAgent('a-ada')?.deskIndex, 3);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 
   it('keeps a worker’s space and each space’s name, style and order', () => {
@@ -550,7 +559,7 @@ describe('migration 45: spaces', () => {
     db.pragma('user_version = 45');
     migrate(db);
     assert.equal(new Repositories(db).getSpace('main')?.hire, undefined);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -568,7 +577,7 @@ describe('migration 47: the model and effort a plan recommends', () => {
     assert.deepEqual(repos.getAgent('a-ada')?.workSetup, { model: 'sonnet', effort: 'high' });
     repos.updateAgent('a-ada', { workPlan: null, workSetup: null });
     assert.equal(repos.getAgent('a-ada')?.workSetup, null);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -590,7 +599,7 @@ describe('migration 48: the Slack thread an idea came from', () => {
     repos.markSlackPosted(idea.id, 'pr');
     assert.equal(repos.getIdea(idea.id)!.slackUrl, 'https://acme.slack.com/archives/C1/p1000100');
     assert.deepEqual(repos.slackThread(idea.id), { ideaId: idea.id, team: 'T1', channel: 'C1', threadTs: '1.000100', url: 'https://acme.slack.com/archives/C1/p1000100', posted: ['pr'] });
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -618,7 +627,7 @@ describe('migration 49: Slack jobs', () => {
     job.stage = 'merged';
     repos.saveSlackJob(job);
     assert.deepEqual(repos.listOpenSlackJobs(), []);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -640,7 +649,7 @@ describe('migration 52: helpers', () => {
     assert.deepEqual(repos.helperBranches('a-ava'), []);
     repos.updateAgent('h-ben', { status: 'done', endedAt: '2026-11-21T01:00:00Z' });
     assert.deepEqual(repos.helperBranches('a-ava'), ['ask-1-ben']);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -657,7 +666,7 @@ describe('migration 53: the approved commit', () => {
     assert.equal(repos.getAgent('a-ava')?.approvedSha, 'abc123');
     repos.updateAgent('a-ava', { approvedSha: null });
     assert.equal(repos.getAgent('a-ava')?.approvedSha, undefined);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -675,7 +684,7 @@ describe('migration 54: ticket drafts from issue reports', () => {
     assert.deepEqual(repos.getMessage('pam', card.id)!.ticket, { link: 'https://theagentoffice.app/r/x#k', draft, filed: null });
     repos.setMessageTicket('pam', card.id, { ...card.ticket!, filed: { tracker: 'jira', key: 'QA-7', url: 'https://jira.example/QA-7' } });
     assert.equal(repos.getMessage('pam', card.id)!.ticket!.filed?.key, 'QA-7');
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -692,7 +701,7 @@ describe('migration 56: a review that stopped before the PR', () => {
     assert.equal(repos.getAgent('a-ava')?.reviewStopped, true);
     repos.updateAgent('a-ava', { reviewStopped: false });
     assert.equal(repos.getAgent('a-ava')?.reviewStopped, undefined);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });
 
@@ -708,6 +717,38 @@ describe('migration 57: feedback drafts', () => {
     const draft = { kind: 'feature' as const, title: 'Dark mode', problem: 'Too bright.', wanted: 'A dark look.', version: '0.16.1', runner: 'Claude Code', macos: '15.4' };
     const card = repos.addMessage('pam', 1, 'agent', 'A draft', [], null, null, null, draft);
     assert.deepEqual(repos.getMessage('pam', card.id)!.feedback, draft);
-    assert.equal(db.pragma('user_version', { simple: true }), 57);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
+  });
+});
+
+describe('migration 58: goals', () => {
+  it('leaves existing workers and messages off any goal, and reads back a goal, its tasks and who works them', () => {
+    const db = openDb(':memory:');
+    dropGoals(db);
+    db.prepare("INSERT INTO agents (id, ticket_key, name, desk_index, status, repo_path, worktree_path, branch, created_at) VALUES ('a-ava', 'ASK-1', 'Ava', 3, 'idle', '/code/web', '/wt/ask-1', 'ask-1', '2026-12-12T00:00:00Z')").run();
+    db.prepare("INSERT INTO messages (agent_id, conversation_id, role, text, created_at) VALUES ('pam', 1, 'agent', 'Hello', '2026-12-12T00:00:00Z')").run();
+    db.pragma('user_version = 57');
+    migrate(db);
+    const repos = new Repositories(db);
+    assert.equal(repos.getAgent('a-ava')?.goalId, undefined);
+    assert.equal(repos.listMessages(1)[0]!.goalId, undefined);
+    assert.equal(repos.hasGoals(), false);
+
+    const task = { title: 'API', repo: '/code/api', brief: 'Add the endpoint', after: [], size: 'S' as const, state: 'waiting' as const, reason: null, agentId: null, prUrl: null };
+    const goal = repos.insertGoal({ title: 'Dark mode', state: 'proposed', warnings: ['api has no CI checks'], tasks: [{ ...task, n: 1 }, { ...task, n: 2, title: 'Web', repo: '/code/web', after: [1], size: null }] });
+    assert.equal(repos.hasGoals(), true);
+    const card = repos.addMessage('pam', 1, 'agent', 'A plan', [], null, null, null, null, goal.id);
+    assert.equal(repos.getMessage('pam', card.id)!.goalId, goal.id);
+
+    goal.state = 'running';
+    goal.tasks[0] = { ...goal.tasks[0]!, state: 'pr_open', agentId: 'a-ava', prUrl: 'https://github.com/acme/api/pull/1' };
+    repos.saveGoal(goal);
+    const back = repos.getGoal(goal.id)!;
+    assert.equal(back.state, 'running');
+    assert.deepEqual(back.warnings, ['api has no CI checks']);
+    assert.deepEqual(back.tasks.map((t) => [t.n, t.state, t.after, t.size, t.agentId]), [[1, 'pr_open', [], 'S', 'a-ava'], [2, 'waiting', [1], null, null]]);
+    assert.deepEqual(repos.listGoals(['running']).map((g) => g.id), [goal.id]);
+    assert.deepEqual(repos.listGoals(['done']), []);
+    assert.equal(db.pragma('user_version', { simple: true }), 58);
   });
 });

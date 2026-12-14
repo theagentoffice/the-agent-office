@@ -57,7 +57,7 @@ export function mountToolsPane(store: Store): void {
   const toggle = $<HTMLButtonElement>('toolsToggle');
   const chat = $<HTMLElement>('agentPanel');
   const app = $<HTMLElement>('app');
-  const left = ['ticketPanel', 'workersPanel', 'messagesPanel', 'ideasPanel'].map((id) => $<HTMLElement>(id));
+  const left = ['ticketPanel', 'workersPanel', 'goalsPanel', 'messagesPanel', 'ideasPanel'].map((id) => $<HTMLElement>(id));
   toggle.innerHTML = iconSvg(BUTTON_ICONS.sidebarRight);
   const wide = window.matchMedia('(min-width: 761px)');
   const desktop = !!(globalThis as { desktop?: { preview?: unknown } }).desktop?.preview;

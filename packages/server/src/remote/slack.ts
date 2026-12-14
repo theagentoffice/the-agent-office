@@ -29,8 +29,9 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { authDir, expandPath, saveConfigFields, type Config } from '../config.js';
-import { NO_SLACK, type Agent, type Attachment, type SlackScope, type Idea, type Message, type RepoChoice, type SlackChannel, type SlackPostDraft, type SlackSettings, type SlackStandupDraft, type SlackStandupPost, type SlackStandupResult, type StandupDoneItem, type StandupInProgressItem, type Ticket } from '../protocol.js';
+import { NO_SLACK, type Agent, type Attachment, type Goal, type SlackScope, type Idea, type Message, type RepoChoice, type SlackChannel, type SlackPostDraft, type SlackSettings, type SlackStandupDraft, type SlackStandupPost, type SlackStandupResult, type StandupDoneItem, type StandupInProgressItem, type Ticket } from '../protocol.js';
 import { parseTicketDraft } from '../agents/events.js';
+import { describeGoal } from '../agents/goals.js';
 import type { IdeaService } from '../ideas.js';
 import { publicSlackText } from '../share/public-slack-text.js';
 import { stripSecrets } from '../share/strip-secrets.js';
@@ -101,8 +102,8 @@ export interface SlackOffice {
   ideas: Pick<IdeaService, 'addFromSlack' | 'createTicket' | 'list'>;
   /** Where the last ticket was made, which a ticket from Slack goes to as well. */
   target: () => { project: string | null; issueType: string | null };
-  /** The board and the workers, read only. */
-  board: () => { tickets: Ticket[]; workers: Agent[] };
+  /** The board, the workers and the goals (issue #72), read only. */
+  board: () => { tickets: Ticket[]; workers: Agent[]; goals?: Goal[] };
   repoFor: (project: string) => Promise<string | null>;
   /** The office's repos, for a job's repo pick (issue #574). */
   repos?: () => Promise<RepoChoice[]>;
@@ -598,11 +599,13 @@ export class SlackService {
     this.deps.note(`Answered a question in Slack${where}: “${question.slice(0, 80)}”`);
   }
 
-  private boardFor(team: string, board: { tickets: Ticket[]; workers: Agent[] }): { tickets: Ticket[]; workers: Agent[] } {
+  private boardFor(team: string, board: { tickets: Ticket[]; workers: Agent[]; goals?: Goal[] }): { tickets: Ticket[]; workers: Agent[]; goals: Goal[] } {
     const links = this.loadAll();
     return {
       tickets: board.tickets.filter((t) => this.covers(team, t.repo, links)),
       workers: board.workers.filter((w) => this.covers(team, w.repoPath, links)),
+      // A goal only where the team sees every repo it works in.
+      goals: (board.goals ?? []).filter((g) => g.tasks.every((t) => this.covers(team, t.repo, links))),
     };
   }
 
@@ -1174,8 +1177,8 @@ export function splitTicketAnswer(answer: string): { summary: string; draft: str
   };
 }
 
-/** The board and the workers as the model reads them: names, tickets, statuses and PR links, never chat. */
-export function officeFacts(board: { tickets: Ticket[]; workers: Agent[] }): string {
+/** The board, the workers and any goals as the model reads them: names, tickets, statuses and PR links, never chat. */
+export function officeFacts(board: { tickets: Ticket[]; workers: Agent[]; goals?: Goal[] }): string {
   const workers = board.workers
     .filter((w) => !w.builtInPam)
     .slice(0, 30)
@@ -1186,7 +1189,8 @@ export function officeFacts(board: { tickets: Ticket[]; workers: Agent[] }): str
   const tickets = board.tickets
     .slice(0, 50)
     .map((t) => `- ${t.key} "${t.summary}": ${t.status ?? 'no status'}${t.assignees.length ? `, assigned to ${t.assignees.join(', ')}` : ''}${t.url ? `, ${t.url}` : ''}`);
-  return ['Workers in the office:', ...(workers.length ? workers : ['- none']), '', 'Tickets on the board:', ...(tickets.length ? tickets : ['- none'])].join('\n');
+  const goals = board.goals?.length ? ['', 'Missions:', ...board.goals.map((g) => describeGoal(g, false))] : [];
+  return ['Workers in the office:', ...(workers.length ? workers : ['- none']), '', 'Tickets on the board:', ...(tickets.length ? tickets : ['- none']), ...goals].join('\n');
 }
 
 function slackProblem(error: string): string {

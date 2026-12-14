@@ -9,6 +9,8 @@ import { PR_FOOTER, WORKER_MARK, hasWorkerMark } from '../config.js';
 export interface PrWatchConfig {
   enabled: boolean;
   pollSeconds: number;
+  /** Read only each PR itself, to see it merge or close: no checks, comments or reviews, and nothing reported (issue #72). */
+  mergeOnly?: boolean;
   triggers: {
     failedChecks: boolean;
     conflicts: boolean;
@@ -534,6 +536,8 @@ export class PrWatcher {
       this.forget(state.prUrl);
       return { kind: 'dropped', reason: 'closed' };
     }
+    // Still open, which is all a merge-only watch asks: nothing more is read, and there is nothing to report.
+    if (this.config.mergeOnly) return null;
 
     // Everything new on the PR goes in one event, so the worker hears once.
     const problems: PrProblem[] = [];

@@ -64,8 +64,8 @@ let ticketSourceTab: 'tracker' | 'factory' = 'tracker';
 export function mountSettings(store: Store): void {
   const panel = $<HTMLElement>('settingsPanel');
   const body = $<HTMLElement>('settingsBody');
-  // Hire and Workers stay open beneath Settings, so keep Tab, clicks and screen readers out of them meanwhile.
-  const beneath = [$<HTMLElement>('ticketPanel'), $<HTMLElement>('workersPanel')];
+  // Hire, Workers and Goals stay open beneath Settings, so keep Tab, clicks and screen readers out of them meanwhile.
+  const beneath = [$<HTMLElement>('ticketPanel'), $<HTMLElement>('workersPanel'), $<HTMLElement>('goalsPanel')];
   let wasOpen = false;
   // The error is part of it, so a source that stops answering shows that here too.
   const trackerKey = (h: Store['state']['health']) => JSON.stringify([h.tracker.id, h.tracker.status, h.tracker.error]);

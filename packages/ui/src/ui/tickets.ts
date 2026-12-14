@@ -91,7 +91,7 @@ export function mountTicketPanel(store: Store): void {
 
   const openTickets = $<HTMLButtonElement>('openTickets');
   openTickets.addEventListener('click', () =>
-    store.patch({ ticketPanelOpen: !store.state.ticketPanelOpen, settingsOpen: false, workersOpen: false, ideasOpen: false, messagesOpen: false, memoryOpen: false }),
+    store.patch({ ticketPanelOpen: !store.state.ticketPanelOpen, settingsOpen: false, workersOpen: false, goalsOpen: false, ideasOpen: false, messagesOpen: false, memoryOpen: false }),
   );
   // Nobody can be hired into a full space, so Hire says so rather than opening.
   let shownFull: boolean | null = null;

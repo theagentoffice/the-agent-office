@@ -378,6 +378,7 @@ export function mountMessages(store: Store, api: MessagesApi): void {
       messagesOpen: !store.state.messagesOpen,
       ticketPanelOpen: false,
       workersOpen: false,
+      goalsOpen: false,
       ideasOpen: false,
       settingsOpen: false,
       memoryOpen: false,

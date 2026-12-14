@@ -274,6 +274,11 @@ export interface Config {
       reviewComments: boolean;
     };
   };
+  /** Goals Pam plans and runs (issue #72): at most this many tasks in one, and this many running at once. */
+  goals: {
+    maxTasks: number;
+    maxRunning: number;
+  };
   /** Voice input, off until the user turns it on. The speech model is shared by every account, under STATE_DIR/models. */
   voice: {
     enabled: boolean;
@@ -610,6 +615,10 @@ export const DEFAULT_CONFIG: Config = {
       reviewComments: true,
     },
   },
+  goals: {
+    maxTasks: 6,
+    maxRunning: 2,
+  },
   voice: {
     enabled: false,
     rewrite: false,
@@ -685,6 +694,10 @@ export function loadConfig(): Config {
   if (!WORKERS_SORTS.some((s) => s.value === cfg.workersSort)) cfg = { ...cfg, workersSort: 'oldest' };
   // A hand-edited start that is not a time leaves the Mac free to sleep.
   if (cfg.steppingAway !== null && (typeof cfg.steppingAway !== 'string' || Number.isNaN(Date.parse(cfg.steppingAway)))) cfg = { ...cfg, steppingAway: null };
+  // A hand-edited goal limit that is not a whole number from 1 to 20 is the default's (issue #72).
+  const limit = (v: unknown, fallback: number): number => (Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 20 ? (v as number) : fallback);
+  const goals = isPlainObject(cfg.goals) ? cfg.goals : DEFAULT_CONFIG.goals;
+  cfg = { ...cfg, goals: { maxTasks: limit(goals.maxTasks, DEFAULT_CONFIG.goals.maxTasks), maxRunning: limit(goals.maxRunning, DEFAULT_CONFIG.goals.maxRunning) } };
 
   if (cfg.agents.maxConcurrent < 1) {
     throw new Error('agents.maxConcurrent must be at least 1');

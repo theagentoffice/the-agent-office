@@ -1064,6 +1064,12 @@ export interface Agent {
   autoStart?: boolean;
   /** Hired to learn lessons from this many of its repo's last merged PRs (issue #602), with read_past_reviews. */
   prStudy?: number;
+  /**
+   * The goal it works a task of (issue #72). Its plans start without a click and
+   * Watch PR turns on for its PR, as the user approved the goal's plan, and its PR
+   * merges itself under every guard rail while the goal runs.
+   */
+  goalId?: number;
   kind: AgentKind;
   workPlan: string | null;
   workSetup?: WorkSetup | null;
@@ -1415,7 +1421,175 @@ export interface Message {
   ticket?: ReportTicketCard;
   /** Pam's draft of feedback for the public repo (issue #822). */
   feedback?: FeedbackDraft;
+  /** Pam's plan for a goal (issue #72), drawn as a card from the goal itself as it stands. */
+  goalId?: number;
   createdAt: string;
+}
+
+/* ---------- goals (issue #72) ---------- */
+
+/**
+ * A goal's plan: proposed until the user approves it (and again once it
+ * changes), then running, paused or done, or cancelled or discarded.
+ */
+export type GoalState = 'proposed' | 'running' | 'paused' | 'done' | 'cancelled' | 'discarded';
+/**
+ * Where a task stands, set by the office from what happened, never by Pam:
+ * waiting on its tasks or a start, queued at the door, working, needing the
+ * user, done with its work on its branch, its PR open, merged, failed, or
+ * skipped by the user. Only the last task in each repo has a PR, which
+ * carries the work of the tasks before it there; the others end done.
+ */
+export type GoalTaskState = 'waiting' | 'queued' | 'working' | 'needs_you' | 'done' | 'pr_open' | 'merged' | 'failed' | 'skipped';
+export const GOAL_TASK_SIZES = ['S', 'M', 'L'] as const;
+export type GoalTaskSize = (typeof GOAL_TASK_SIZES)[number];
+
+export interface GoalTask {
+  /** Its number in the plan, from 1. */
+  n: number;
+  title: string;
+  /** The repo it works in, as a path on this Mac. */
+  repo: string;
+  /** What the worker is told to do. */
+  brief: string;
+  /** The tasks in other repos that must be finished before it starts, by number. Those before it in its own repo always are. */
+  after: number[];
+  /** A rough size, for the plan card. */
+  size: GoalTaskSize | null;
+  state: GoalTaskState;
+  /** Why it needs the user or failed, in plain words. */
+  reason: string | null;
+  /** The worker on it, once hired. */
+  agentId: string | null;
+  prUrl: string | null;
+}
+
+export interface Goal {
+  id: number;
+  title: string;
+  state: GoalState;
+  tasks: GoalTask[];
+  /** Repos whose PRs can never merge themselves, found when the plan was proposed. */
+  warnings: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** What the user does to one task from the Goals tab: hire again, or move on without it. */
+export type GoalTaskAction = 'retry' | 'skip';
+
+/** What the user does to a whole goal, from Pam's plan card or the Goals tab. */
+export type GoalStep = 'approve' | 'discard' | 'pause' | 'resume' | 'cancel';
+export const GOAL_STEPS: readonly GoalStep[] = ['approve', 'discard', 'pause', 'resume', 'cancel'];
+
+/**
+ * What the app sends to act on a goal (issue #72), to POST /api/goals/message:
+ * goal.approve, goal.discard, goal.pause, goal.resume or goal.cancel for the
+ * whole goal, or goal.task.action to Retry or Skip one of its tasks. The office
+ * answers with the goal as it now is, and goal.updated tells every window.
+ */
+export type GoalClientMessage =
+  | { type: `goal.${GoalStep}`; goalId: number }
+  | { type: 'goal.task.action'; goalId: number; n: number; action: GoalTaskAction };
+
+/** A goal no longer moving on, kept for the Goals tab. */
+export function goalClosed(goal: Pick<Goal, 'state'>): boolean {
+  return goal.state === 'done' || goal.state === 'cancelled' || goal.state === 'discarded';
+}
+
+/** A task that counts as finished for the tasks waiting on it: done, its PR merged, or skipped. */
+export function taskFinished(task: Pick<GoalTask, 'state'>): boolean {
+  return task.state === 'done' || task.state === 'merged' || task.state === 'skipped';
+}
+
+/**
+ * The order a goal's tasks run in: each after the tasks it waits on, and
+ * otherwise by number. Tasks in one repo run one after another in this order,
+ * each on top of the branch of the one before (issue #72).
+ */
+export function taskOrder(tasks: readonly Pick<GoalTask, 'n' | 'after'>[]): number[] {
+  const left = new Map(tasks.map((t) => [t.n, t]));
+  const order: number[] = [];
+  while (left.size) {
+    const next = [...left.values()].filter((t) => t.after.every((d) => !left.has(d))).sort((a, b) => a.n - b.n)[0];
+    // Only a loop, which a plan is refused for, leaves nothing free: the rest go by number.
+    if (!next) return [...order, ...[...left.keys()].sort((a, b) => a - b)];
+    order.push(next.n);
+    left.delete(next.n);
+  }
+  return order;
+}
+
+/** The tasks that run before `task` in its repo, in order. */
+export function tasksBefore<T extends Pick<GoalTask, 'n' | 'repo' | 'after'>>(goal: { tasks: readonly T[] }, task: Pick<GoalTask, 'n' | 'repo'>): T[] {
+  const order = taskOrder(goal.tasks);
+  return order.slice(0, order.indexOf(task.n)).map((n) => goal.tasks.find((t) => t.n === n)!).filter((t) => t.repo === task.repo);
+}
+
+/** Whether a task is the last in its repo: the one whose PR carries the goal's work there. */
+export function lastInRepo(goal: { tasks: readonly Pick<GoalTask, 'n' | 'repo' | 'after'>[] }, task: Pick<GoalTask, 'n' | 'repo'>): boolean {
+  const order = taskOrder(goal.tasks);
+  return !order.slice(order.indexOf(task.n) + 1).some((n) => goal.tasks.find((t) => t.n === n)!.repo === task.repo);
+}
+
+/** Every task that must be finished before `task` starts, by number: those it names, and those before it in its repo. */
+export function taskDeps(goal: { tasks: readonly Pick<GoalTask, 'n' | 'repo' | 'after'>[] }, task: Pick<GoalTask, 'n' | 'repo' | 'after'>): number[] {
+  return [...new Set([...task.after, ...tasksBefore(goal, task).map((t) => t.n)])].sort((a, b) => a - b);
+}
+
+/**
+ * Whether the user may skip a task: not finished, and not the last in its
+ * repo while a task before it there has work for its PR to carry.
+ */
+export function taskSkippable(goal: Pick<Goal, 'tasks'>, task: GoalTask): boolean {
+  if (taskFinished(task)) return false;
+  return !lastInRepo(goal, task) || tasksBefore(goal, task).every((t) => t.state === 'skipped');
+}
+
+/** How far a goal has got, and how many of its tasks wait on the user. */
+export function goalProgress(goal: Pick<Goal, 'tasks'>): { finished: number; total: number; needsYou: number } {
+  return {
+    finished: goal.tasks.filter(taskFinished).length,
+    total: goal.tasks.length,
+    needsYou: goal.tasks.filter((t) => t.state === 'needs_you' || t.state === 'failed').length,
+  };
+}
+
+export const GOAL_STATE_LABELS: Record<GoalState, string> = {
+  proposed: 'Waiting for approval',
+  running: 'Running',
+  paused: 'Paused',
+  done: 'Done',
+  cancelled: 'Cancelled',
+  discarded: 'Discarded',
+};
+
+export const GOAL_TASK_STATE_LABELS: Record<GoalTaskState, string> = {
+  waiting: 'Waiting',
+  queued: 'Queued for a desk',
+  working: 'Working',
+  needs_you: 'Needs you',
+  done: 'Done',
+  pr_open: 'PR open',
+  merged: 'Merged',
+  failed: 'Failed',
+  skipped: 'Skipped',
+};
+
+/** What a waiting task waits on: "Waits on #1 and #2", or null when nothing holds it. */
+export function taskWaitsOn(goal: Pick<Goal, 'tasks'>, task: Pick<GoalTask, 'n' | 'repo' | 'after'>): string | null {
+  const open = taskDeps(goal, task).filter((n) => !goal.tasks.some((t) => t.n === n && taskFinished(t)));
+  if (!open.length) return null;
+  const refs = open.map((n) => `#${n}`);
+  return `Waits on ${refs.length === 1 ? refs[0] : `${refs.slice(0, -1).join(', ')} and ${refs.at(-1)}`}`;
+}
+
+/** The tag on a goal worker's nameplate and Workers row: "Mission: Dark mode · #2", as people call goals. Null for any other worker. */
+export function goalTag(agent: Pick<Agent, 'id' | 'goalId'>, goals: readonly Goal[]): string | null {
+  if (agent.goalId == null) return null;
+  const goal = goals.find((g) => g.id === agent.goalId);
+  const task = goal?.tasks.find((t) => t.agentId === agent.id);
+  return goal && task ? `Mission: ${goal.title} · #${task.n}` : null;
 }
 
 /**
@@ -2227,6 +2401,8 @@ export interface Snapshot {
   queue: Array<{ ticketKey: string; summary: string }>;
   /** Reviewers waiting for a slot, in queue order. */
   reviewQueue: QueuedReviewer[];
+  /** Goals (issue #72), newest first: running and proposed ones, and the latest finished. Missing from an older server. */
+  goals?: Goal[];
   /** What a new hire starts as, so the hire cards can show it. */
   workerDefaults: WorkerSetup;
   personas: Persona[];
@@ -2450,6 +2626,8 @@ export type ServerEvent =
   | { type: 'onboarding'; seq: number; onboarding: Onboarding }
   | { type: 'tracking'; seq: number; fact: TrackingFact; progress: ProgressSnapshot }
   | { type: 'queue.update'; seq: number; queue: Array<{ ticketKey: string; summary: string }> }
+  /** A goal was proposed, changed, approved or moved on (issue #72): the whole goal, replacing what the browser holds. */
+  | { type: 'goal.updated'; seq: number; goal: Goal }
   | { type: 'health'; seq: number; health: Health }
   /** A coding agent was turned on or off, or the default for new hires changed. */
   | { type: 'runners'; seq: number; runner: RunnerChoice; enabledRunners: RunnerChoice[]; runnerDefaults: RunnerDefaults; workerDefaults: WorkerSetup; autoCompact: AutoCompact }

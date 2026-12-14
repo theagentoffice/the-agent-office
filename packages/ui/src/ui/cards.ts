@@ -170,7 +170,7 @@ export function mountViews(store: Store): void {
       empty.appendChild(el('span', '', 'Pick a ticket, or ask for anything, and a worker takes a desk.'));
       const hire = el('button', 'btn primary', 'Hire');
       hire.type = 'button';
-      hire.addEventListener('click', () => store.patch({ ticketPanelOpen: true, settingsOpen: false, workersOpen: false, ideasOpen: false, memoryOpen: false }));
+      hire.addEventListener('click', () => store.patch({ ticketPanelOpen: true, settingsOpen: false, workersOpen: false, goalsOpen: false, ideasOpen: false, memoryOpen: false }));
       empty.appendChild(hire);
       grid.appendChild(empty);
       return;

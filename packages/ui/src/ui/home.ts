@@ -50,7 +50,7 @@ const VIEW_SKETCHES: Record<View, string> = {
 };
 
 /** The other panels, closed as one opens, as each of them closes the rest. */
-const OTHERS_CLOSED = { ticketPanelOpen: false, workersOpen: false, ideasOpen: false, messagesOpen: false, settingsOpen: false, memoryOpen: false } as const;
+const OTHERS_CLOSED = { ticketPanelOpen: false, workersOpen: false, goalsOpen: false, ideasOpen: false, messagesOpen: false, settingsOpen: false, memoryOpen: false } as const;
 
 /**
  * Home: quick ways into the office, and a checklist of what there is to try
@@ -105,8 +105,8 @@ export function mountHome(store: Store): void {
     // In Classic, Home is what shows while no chat is open.
     if (store.state.view === 'classic') {
       store.selectAgent(null);
-      // Hire and Workers are the left pane, which Home sits beside rather than closes.
-      store.patch({ ...OTHERS_CLOSED, ticketPanelOpen: store.state.ticketPanelOpen, workersOpen: store.state.workersOpen });
+      // Hire, Workers and Goals are the left pane, which Home sits beside rather than closes.
+      store.patch({ ...OTHERS_CLOSED, ticketPanelOpen: store.state.ticketPanelOpen, workersOpen: store.state.workersOpen, goalsOpen: store.state.goalsOpen });
     } else {
       store.patch({ ...OTHERS_CLOSED, homeOpen: panel.hidden });
     }
@@ -446,7 +446,7 @@ export function mountHome(store: Store): void {
     if (home.parentElement !== host) host.appendChild(home);
     classicSpot.hidden = !classic || !!state.selectedAgentId;
     // Under any other panel, as each one opening closes the rest; back when it closes.
-    panel.hidden = classic || !state.homeOpen || state.ticketPanelOpen || state.workersOpen || state.ideasOpen || state.settingsOpen || state.messagesOpen;
+    panel.hidden = classic || !state.homeOpen || state.ticketPanelOpen || state.workersOpen || state.goalsOpen || state.ideasOpen || state.settingsOpen || state.messagesOpen;
     draw(state);
     drawPickUp(state);
   });

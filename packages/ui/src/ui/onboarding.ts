@@ -709,7 +709,7 @@ export function mountOnboarding(store: Store): void {
   const draw = (): void => {
     const state = store.state;
     const { onboarding, health, runner } = state;
-    const panelOpen = state.settingsOpen || state.ticketPanelOpen || state.workersOpen || state.ideasOpen || state.memoryOpen;
+    const panelOpen = state.settingsOpen || state.ticketPanelOpen || state.workersOpen || state.goalsOpen || state.ideasOpen || state.memoryOpen;
     const hired = hiredId ? state.agents.find((a) => a.id === hiredId) : undefined;
     const showing = state.loaded && !panelOpen && !onboarding.tourDismissed && (hiredId !== null || firstDayShown(onboarding));
     const steps = stepStates({

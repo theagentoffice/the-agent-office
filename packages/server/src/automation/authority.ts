@@ -35,6 +35,8 @@ const FLOWS: Record<AutomationFlow, { name: string; on: (a: RepoAutomation) => b
  *   Ready taken off later doesn't stop work already running.
  * - Auto-merge is an outside write like a push: Pause and Stop both refuse it,
  *   and the guard rails on the PR itself are the caller's to check first.
+ * - A goal the user approved (issue #72) counts as Auto-merge on for that
+ *   goal's own PRs, `ctx.goal`, with the switch off. Pause and Stop still hold.
  *
  * Global auto mode has no part in it: no flow ever inherits `autoApprove`.
  */
@@ -43,17 +45,18 @@ export function canWrite(
   repoPath: string,
   flow: AutomationFlow,
   action: AutomationAction,
-  ctx: { ready?: boolean } = {},
+  ctx: { ready?: boolean; goal?: boolean } = {},
 ): Decision {
   const a = repoAutomation(cfg, repoPath);
   const { name, on } = FLOWS[flow];
+  const byGoal = flow === 'merge' && ctx.goal === true && !on(a);
   if (a.stopped) return { ok: false, reason: 'Stopped for this repo.' };
-  if (!on(a)) return { ok: false, reason: `${name} is off for this repo.` };
+  if (!on(a) && !byGoal) return { ok: false, reason: `${name} is off for this repo.` };
   if (a.paused && action !== 'commit') return { ok: false, reason: 'New work is paused for this repo.' };
   if (flow === 'dev' && action === 'start' && ctx.ready !== true) {
     return { ok: false, reason: `The issue no longer has the "${a.readyLabel}" label.` };
   }
-  return { ok: true, reason: `${name} is on.` };
+  return { ok: true, reason: byGoal ? `${name} is on for this mission's PRs.` : `${name} is on.` };
 }
 
 /** `canWrite`, written to the audit log, for every decision the office acts on. */
@@ -64,7 +67,7 @@ export function decide(
   flow: AutomationFlow,
   action: AutomationAction,
   subject: string,
-  ctx: { ready?: boolean } = {},
+  ctx: { ready?: boolean; goal?: boolean } = {},
 ): Decision {
   const d = canWrite(cfg, repoPath, flow, action, ctx);
   store.recordDecision({ repo: repoPath, flow, action, subject, allowed: d.ok, reason: d.reason });

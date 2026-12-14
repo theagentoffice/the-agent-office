@@ -49,6 +49,8 @@ import type {
   RepoAgentsSyncInfo,
   Space,
   SpaceHirePatch,
+  Goal,
+  GoalClientMessage,
   RemoteSettings,
   SlackChannel,
   SlackPostDraft,
@@ -394,6 +396,8 @@ export const api = {
   markHintSeen: (id: HintId) => post<Onboarding>(`/api/onboarding/hints/${encodeURIComponent(id)}`),
   /** The user opened Pam's chat, so the note she left is read. */
   pamOpened: () => post<{ ok: true }>('/api/pam/opened'),
+  /** Sends a goal message (issue #72): a step on a whole goal, or Retry or Skip on one of its tasks. */
+  goalMessage: (message: GoalClientMessage) => post<{ goal: Goal }>('/api/goals/message', message),
   /** Switches the office to another tracker. */
   saveTracker: (active: TrackerId) =>
     call<{ active: TrackerId }>('/api/settings/tracker', { method: 'PUT', body: JSON.stringify({ active }) }),

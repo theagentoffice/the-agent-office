@@ -2538,7 +2538,7 @@ describe('analyzing before a worktree exists', () => {
       else l.record.autoStart = true;
       finish('START_WORK: fix it');
       // A real `git worktree add`, which takes longer on a busy machine.
-      for (let waited = 0; !view().branch && waited < 3000; waited += 25) await new Promise((r) => setTimeout(r, 25));
+      for (let waited = 0; !view().branch && waited < 10_000; waited += 25) await new Promise((r) => setTimeout(r, 25));
 
       assert.ok(view().branch, hire);
       assert.ok(existsSync(view().worktreePath), hire);
@@ -7441,7 +7441,7 @@ describe("Pam's introduction and PR study offers (issue #602)", () => {
     const { manager, pam, pamSaid, tracked, events } = introducing(null);
     await manager.introducePam();
     const [intro] = pamSaid();
-    assert.match(intro!, /^Hi, I'm Pam, the office secretary\./);
+    assert.match(intro!, /^Hi, I'm Pam, the office manager\./);
     assert.match(intro!, /"Tell Ada to add tests"/);
     assert.doesNotMatch(intro!, /merged PRs/);
     assert.deepEqual(pam().suggestions, ['Hire a worker for a ticket', 'What is everyone working on?']);

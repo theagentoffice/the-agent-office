@@ -228,9 +228,9 @@ async function main(): Promise<void> {
 
   // Initialize PR watching if enabled. The watcher polls GitHub for PR status
   // on the workers' own PRs the user turned watching on for, and messages them to
-  // fix failing checks, conflicts, or review comments.
+  // fix failing checks, conflicts, or review comments. With it off, only goal
+  // PRs are watched, to see them merge (issue #72).
   const startPrWatcher = async (): Promise<void> => {
-    if (!cfg.prWatch.enabled) return;
     agents.initPrWatcher(repoGitHub.api());
   };
 
@@ -273,7 +273,8 @@ async function main(): Promise<void> {
     // Pick up the workers the last restart, or switching away, cut off. Only here and
     // not at boot: before sign-in the office is on the shared database, and the first
     // sign-in would stop anyone resumed there straight away.
-    void agents.resumeCrashed();
+    // Then the goals carry on (issue #72): what became ready while the office was closed starts now.
+    void agents.resumeCrashed().then(() => agents.startGoals());
     // The personas are this user's, and may have been edited in config.json while the office was closed.
     writeGeneralAgents(cfg.personas);
     syncAllSkillsToAllTools();

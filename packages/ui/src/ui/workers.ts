@@ -1,4 +1,4 @@
-import { agentSetup, displayKey, LOOK_CHOICES, MAIN_SPACE_ID, parentOf, sortWorkers, WORKERS_SORTS, type Agent, type HelperMode, type Space, type WorkerLook, type WorkersSort } from '@shared';
+import { agentSetup, displayKey, goalTag, LOOK_CHOICES, MAIN_SPACE_ID, parentOf, sortWorkers, WORKERS_SORTS, type Agent, type HelperMode, type Space, type WorkerLook, type WorkersSort } from '@shared';
 import { spaceOfAgent, type Store } from '../state/store.js';
 import { api } from '../net/client.js';
 import { $, clear, el, matches, searchClear, setRichText } from './dom.js';
@@ -109,7 +109,7 @@ export function mountWorkersPanel(store: Store): void {
   mountPanelResize(panel, $<HTMLElement>('workersResize'), [CLASSIC_SIDE_SIZE, CLASSIC_SIDE_SPLIT_SIZE], classicSide);
 
   $('openWorkers').addEventListener('click', () =>
-    store.patch({ workersOpen: !store.state.workersOpen, ticketPanelOpen: false, settingsOpen: false, ideasOpen: false, messagesOpen: false, memoryOpen: false }),
+    store.patch({ workersOpen: !store.state.workersOpen, goalsOpen: false, ticketPanelOpen: false, settingsOpen: false, ideasOpen: false, messagesOpen: false, memoryOpen: false }),
   );
   $('closeWorkers').addEventListener('click', () => store.patch({ workersOpen: false }));
   const search = $<HTMLInputElement>('workersSearch');
@@ -218,7 +218,7 @@ export function mountWorkersPanel(store: Store): void {
       query,
       state.selectedAgentId,
       agents.map(spaceName),
-      rows.map(({ agent: a, nested }) => [a.id, nested, a.name, a.status, a.bubble, a.ticketKey, a.ticketSummary, a.permission, a.chosenModel, a.effort, a.modelMenu, a.look, a.runnerMode, store.bubbleOf(a)]),
+      rows.map(({ agent: a, nested }) => [a.id, nested, a.name, a.status, a.bubble, a.ticketKey, a.ticketSummary, a.permission, a.chosenModel, a.effort, a.modelMenu, a.look, a.runnerMode, store.bubbleOf(a), goalTag(a, state.goals)]),
       [...tuning],
       // The runner switch lists the agents that are on and ready.
       state.enabledRunners,
@@ -293,7 +293,9 @@ export function mountWorkersPanel(store: Store): void {
       } else head.appendChild(pill);
       row.appendChild(head);
 
-      row.appendChild(el('span', 't', agent.builtInPam ? 'Built-in secretary · reception and delegation' : helpingLine(agent, state.agents) ?? `${displayKey(agent.ticketKey)}: ${agent.ticketSummary}`));
+      row.appendChild(el('span', 't', agent.builtInPam ? 'Built-in office manager · reception, delegation and missions' : helpingLine(agent, state.agents) ?? `${displayKey(agent.ticketKey)}: ${agent.ticketSummary}`));
+      const goal = goalTag(agent, state.goals);
+      if (goal) row.appendChild(el('span', 'goal-tag', goal));
       const menu = agentMenu(agent, state.health);
       row.appendChild(el('span', 'm setup-meta', setupSummary(agentSetup(agent), menu)));
       if (tuning.has(agent.id)) {

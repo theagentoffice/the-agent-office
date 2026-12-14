@@ -37,6 +37,7 @@ import type {
   Space,
   SpaceHire,
   SpaceHirePatch,
+  Goal,
   PreviewState,
 } from '@shared';
 import { AUTO_COMPACT_DEFAULT, CLAUDE_MODEL_MENU, MAIN_SPACE_ID, OFFICE_ID, PAM_NOTE_BUBBLE, RUNNER_CHOICES, USER_ROOM_PREFIX, XP_FIRST_LEVEL, NO_SOURCE, SOURCES, boardSource, connectedSources, mergeSpaceHire, parentOf, sourceStatus } from '@shared';
@@ -84,6 +85,8 @@ export interface UiState {
   queue: Array<{ ticketKey: string; summary: string }>;
   /** Reviewers waiting for a slot, in queue order. */
   reviewQueue: Array<{ workerId: string; workerName: string; queuedAt: string }>;
+  /** Goals Pam planned (issue #72), newest first, for the Goals tab, plan cards and worker tags. */
+  goals: Goal[];
   /** Partial agent text for the turn in flight, keyed by agent id. */
   streaming: Map<string, string>;
   /**
@@ -125,6 +128,8 @@ export interface UiState {
   /** Set once the first snapshot has arrived, so what it holds is not taken for news. */
   loaded: boolean;
   workersOpen: boolean;
+  /** The Goals tab beside Hire and Workers (issue #72). */
+  goalsOpen: boolean;
   /** The Workers panel search, shared by its Here and Previous tabs. */
   workersSearch: string;
   ideasOpen: boolean;
@@ -524,6 +529,7 @@ export class Store {
     repos: [],
     queue: [],
     reviewQueue: [],
+    goals: [],
     streaming: new Map(),
     heardAt: new Map(),
     selectedAgentId: null,
@@ -543,6 +549,7 @@ export class Store {
     onboarding: { done: [], skipped: [], tourDismissed: false, tourReplay: null, seenHints: [] },
     loaded: false,
     workersOpen: false,
+    goalsOpen: false,
     workersSearch: '',
     ideasOpen: false,
     homeOpen: false,
@@ -865,6 +872,7 @@ export class Store {
       steppingAway: snap.steppingAway ?? null,
       queue: snap.queue,
       reviewQueue: snap.reviewQueue ?? [],
+      goals: snap.goals ?? [],
       streaming: new Map(),
       // A fresh snapshot is itself news of every agent in it, and on a
       // reconnect it is the only reading available.
@@ -1187,6 +1195,10 @@ export class Store {
         this.patch({ queue: event.queue });
         return;
 
+      case 'goal.updated':
+        this.patch({ goals: withGoal(this.state.goals, event.goal) });
+        return;
+
       case 'toast':
         if (event.toast.kind === 'error' && event.toast.code) for (const fn of this.errorListeners) fn(event.toast.code, event.toast.text);
         for (const fn of this.toastListeners) fn(event.toast);
@@ -1300,4 +1312,11 @@ export class Store {
       // Nothing to tell him; the hire still works.
     }
   }
+}
+
+/** The goals with one changed: replaced where it was, or first as the newest; a discarded one leaves the list. */
+export function withGoal(goals: readonly Goal[], goal: Goal): Goal[] {
+  const others = goals.filter((g) => g.id !== goal.id);
+  if (goal.state === 'discarded') return others;
+  return goals.some((g) => g.id === goal.id) ? goals.map((g) => (g.id === goal.id ? goal : g)) : [goal, ...others];
 }
