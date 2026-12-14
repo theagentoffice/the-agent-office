@@ -94,7 +94,7 @@ async function open(page: Page, view: string, fill: (snapshot: { agents: Row[]; 
 
 /** A goal mid-way, with Ava and Ben on two of its tasks, for the worker tags. */
 const fakeGoal = {
-  id: 90, title: 'Search page', state: 'running', warnings: [], createdAt: '2026-12-12T09:00:00Z', updatedAt: '2026-12-12T10:00:00Z',
+  id: 90, title: 'Search page', state: 'running', warnings: [], newRepos: [], createdAt: '2026-12-12T09:00:00Z', updatedAt: '2026-12-12T10:00:00Z',
   tasks: [
     { n: 1, title: 'Search index', repo: '/code/sitekit', brief: 'x', after: [], size: 'S', state: 'done', reason: null, agentId: 'cara', prUrl: null },
     { n: 2, title: 'Search box', repo: '/code/sitekit', brief: 'x', after: [1], size: 'M', state: 'working', reason: null, agentId: 'ava', prUrl: null },

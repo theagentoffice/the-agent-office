@@ -151,6 +151,29 @@ function taskRow(store: Store, goal: Goal, task: GoalTask, agents: Agent[]): HTM
 }
 
 /** Warnings about repos whose PRs can never merge themselves, as the plan card and the goal's detail show them. */
+/** What a plan waiting for approval makes as it is approved: each new repo, private on GitHub under its owner. */
+export function newRepoLines(goal: Goal): string[] {
+  if (goal.state !== 'proposed') return [];
+  return goal.newRepos.map((r) => {
+    const [owner, name] = r.github.split('/');
+    return `${name}: private on GitHub under ${owner}, and on this Mac`;
+  });
+}
+
+function newReposBox(goal: Goal): HTMLElement | null {
+  const lines = newRepoLines(goal);
+  if (!lines.length) return null;
+  const box = el('div', 'goal-new-repos');
+  box.setAttribute('role', 'note');
+  box.appendChild(el('b', null, lines.length === 1 ? 'Approving makes a new repo' : 'Approving makes new repos'));
+  const list = box.appendChild(el('ul'));
+  goal.newRepos.forEach((r, i) => {
+    const li = list.appendChild(el('li', null, lines[i]!));
+    li.title = r.path;
+  });
+  return box;
+}
+
 function warningsBox(goal: Goal): HTMLElement | null {
   if (!goal.warnings.length) return null;
   const box = el('div', 'goal-warnings');
@@ -259,6 +282,8 @@ export function mountGoalsPanel(store: Store): void {
     for (const action of goalSteps(goal)) steps.appendChild(goalButton(store, goal, action));
     if (steps.childElementCount) head.appendChild(steps);
     list.appendChild(head);
+    const fresh = newReposBox(goal);
+    if (fresh) list.appendChild(fresh);
     const warn = warningsBox(goal);
     if (warn) list.appendChild(warn);
     const tasks = el('ol', 'goal-tasks');
@@ -390,6 +415,8 @@ export function planCard(store: Store, m: Message & { goalId: number }): HTMLEle
       tasks.appendChild(li);
     }
     card.appendChild(tasks);
+    const fresh = newReposBox(goal);
+    if (fresh) card.appendChild(fresh);
     const warn = warningsBox(goal);
     if (warn) card.appendChild(warn);
     const actions = el('div', 'report-ticket-actions');

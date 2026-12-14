@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { EventBus } from '../bus.js';
 import { openDb, Repositories } from '../db/index.js';
 import type { Agent, AgentStatus, Goal } from '../protocol.js';
-import { findLoop, GoalError, GoalRunner, readPlan, taskBrief, type GoalOffice, type Plan, type QueuedHire } from './goals.js';
+import { describeGoal, findLoop, GoalError, GoalRunner, readPlan, taskBrief, type GoalOffice, type Plan, type QueuedHire } from './goals.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -134,6 +134,19 @@ describe('readPlan: what propose_plan refuses (issue #72)', () => {
     // Waiting on a later task in another repo is fine, and so is naming an earlier one in its own.
     assert.equal(findLoop(readPlan({ title: 'Fine', tasks: [task('A', [2]), task('B', [], 'api'), task('C', [1])] }, 6).tasks), null);
   });
+
+  it('reads the repos a plan makes, each with a name GitHub takes and a task to work in it', () => {
+    const plan = readPlan({ title: 'API', tasks: [task('Start', [], 'sitekit-api')], new_repos: [{ name: ' sitekit-api ', owner: 'acme-labs' }] }, 6);
+    assert.deepEqual(plan.newRepos, [{ name: 'sitekit-api', owner: 'acme-labs' }]);
+    assert.deepEqual(readPlan({ title: 'Old', tasks: [task('A')] }, 6).newRepos, []);
+    const refused = (newRepos: unknown) => () => readPlan({ title: 'API', tasks: [task('Start', [], 'sitekit-api')], new_repos: newRepos }, 6);
+    assert.throws(refused('sitekit-api'), /new_repos must be a list of repos to make/);
+    assert.throws(refused([{}]), /Each new repo needs a name, such as sitekit-api/);
+    assert.throws(refused([{ name: 'site kit' }]), /GitHub won't take site kit as a repo's name/);
+    assert.throws(refused([{ name: 'sitekit-api', owner: 'acme labs' }]), /acme labs isn't a GitHub account or organisation name/);
+    assert.throws(refused([{ name: 'sitekit-api' }, { name: 'SITEKIT-API' }]), /New repo SITEKIT-API is listed twice/);
+    assert.throws(refused([{ name: 'sitekit-api' }, { name: 'docs' }]), /New repo docs has no task\. Name it as a task's repo, or leave it out of new_repos\./);
+  });
 });
 
 describe('GoalRunner', () => {
@@ -215,6 +228,18 @@ describe('GoalRunner', () => {
     // Moved into web, #1 would run before #2, which has started.
     assert.throws(() => changed([task('A', [3]), task('B'), task('C', [], 'docs')]), /^GoalError: Task #1 would run before #2 in web, which has started\. Number it after #2\.$/);
     assert.equal(changed([task('A', [3], 'api'), task('B'), task('C', [], 'docs'), task('D', [3])]).state, 'proposed');
+  });
+
+  it('lists a new repo while its plan waits, tells its first worker it has only a README, and starts nothing until it is made', () => {
+    const o = office();
+    const plan = readPlan({ title: 'API', tasks: [task('Start', [], 'sitekit-api'), task('More', [], 'sitekit-api')], new_repos: [{ name: 'sitekit-api' }] }, 6);
+    const goal = o.runner.propose(plan, ['/code/sitekit-api', '/code/sitekit-api'], [], [{ github: 'acme/sitekit-api', path: '/code/sitekit-api' }]);
+    assert.match(describeGoal(goal, false), /New repo: acme\/sitekit-api, made private on GitHub and at \/code\/sitekit-api when the user approves\./);
+    assert.match(taskBrief(goal, goal.tasks[0]!), /sitekit-api is new, made for this mission: it has only a README so far\./);
+    assert.doesNotMatch(taskBrief(goal, goal.tasks[1]!), /only a README/);
+    assert.throws(() => o.runner.approve(goal.id), /^GoalError: Mission \d+'s new repo acme\/sitekit-api isn't made yet, so nothing can start\.$/);
+    assert.equal(o.repos.getGoal(goal.id)!.state, 'proposed');
+    assert.deepEqual(o.hired, []);
   });
 
   it('puts a task in the queue when every desk is taken, and on its worker once a desk frees', async () => {

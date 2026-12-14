@@ -1485,6 +1485,14 @@ export interface GoalTask {
   prUrl: string | null;
 }
 
+/** A repo a goal makes as the user approves its plan: private on GitHub, with only a README, and on this Mac. */
+export interface GoalNewRepo {
+  /** owner/name on GitHub. */
+  github: string;
+  /** Where it goes on this Mac: the repo its tasks name. */
+  path: string;
+}
+
 export interface Goal {
   id: number;
   title: string;
@@ -1492,6 +1500,8 @@ export interface Goal {
   tasks: GoalTask[];
   /** Repos whose PRs can never merge themselves, found when the plan was proposed. */
   warnings: string[];
+  /** Repos the plan makes when it is approved, before its tasks start. */
+  newRepos: GoalNewRepo[];
   createdAt: string;
   updatedAt: string;
 }

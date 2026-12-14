@@ -4899,9 +4899,11 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { d
 .goal-reason { margin: 2px 0; font-size: 13px; overflow-wrap: anywhere; }
 .goal-warnings { margin: 0 0 12px; padding: 8px 10px; border-radius: 8px; border: 2px solid var(--amber); font-size: 13px; }
 .goal-warnings ul { margin: 4px 0 0; padding-left: 18px; }
+.goal-new-repos { margin: 0 0 12px; padding: 8px 10px; border-radius: 8px; border: 2px solid var(--line); font-size: 13px; }
+.goal-new-repos ul { margin: 4px 0 0; padding-left: 18px; }
 .goals-empty { margin: 0; }
 .plan-card { display: grid; gap: 8px; }
-.plan-card .goal-warnings { margin: 0; }
+.plan-card .goal-warnings, .plan-card .goal-new-repos { margin: 0; }
 .plan-tasks { counter-reset: plan; gap: 6px; }
 .plan-tasks li { counter-increment: plan; display: grid; gap: 1px; padding-left: 24px; position: relative; }
 .plan-tasks li::before { content: counter(plan) '.'; position: absolute; left: 0; font-weight: 700; color: var(--muted); }

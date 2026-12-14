@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { goalTag, type Goal, type GoalTask } from '@shared';
 import { withGoal } from '../state/store.js';
-import { goalLine, goalSteps, savedAboutOpen, setAboutOpen, taskActions, taskMeta } from './goals.js';
+import { goalLine, goalSteps, newRepoLines, savedAboutOpen, setAboutOpen, taskActions, taskMeta } from './goals.js';
 
 const task = (n: number, state: GoalTask['state'], more: Partial<GoalTask> = {}): GoalTask => ({
   n, title: `Task ${n}`, repo: '/code/web', brief: 'Do it', after: [], size: null, state, reason: null, agentId: null, prUrl: null, ...more,
 });
-const goal = (state: Goal['state'], tasks: GoalTask[], id = 1): Goal => ({ id, title: 'Dark mode', state, tasks, warnings: [], createdAt: '', updatedAt: '' });
+const goal = (state: Goal['state'], tasks: GoalTask[], id = 1): Goal => ({ id, title: 'Dark mode', state, tasks, warnings: [], newRepos: [], createdAt: '', updatedAt: '' });
 
 test('a goal reads as how far it got and how many tasks wait on the user', () => {
   assert.equal(goalLine(goal('running', [task(1, 'merged'), task(2, 'needs_you'), task(3, 'failed'), task(4, 'skipped')])), '2 of 4 finished · 2 need you');
@@ -85,4 +85,11 @@ test("What's a mission? starts open, and stays as the user leaves it, across a r
   };
   setAboutOpen(false, blocked);
   assert.equal(savedAboutOpen(blocked), true);
+});
+
+test('a plan waiting for approval says which repos approving makes, and where; once approved it no longer does', () => {
+  const plan = { ...goal('proposed', [task(1, 'waiting', { repo: '/code/sitekit-api' })]), newRepos: [{ github: 'acme/sitekit-api', path: '/code/sitekit-api' }] };
+  assert.deepEqual(newRepoLines(plan), ['sitekit-api: private on GitHub under acme, and on this Mac']);
+  assert.deepEqual(newRepoLines({ ...plan, state: 'running' }), []);
+  assert.deepEqual(newRepoLines(goal('proposed', [task(1, 'waiting')])), []);
 });
