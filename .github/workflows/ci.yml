@@ -120,13 +120,6 @@ jobs:
       - name: E2E
         working-directory: packages/ui
         run: npm run test:e2e
-      - name: Upload traces
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ui-e2e-traces
-          path: packages/ui/test-results
-          if-no-files-found: ignore
 
   extension-e2e:
     name: extension e2e
