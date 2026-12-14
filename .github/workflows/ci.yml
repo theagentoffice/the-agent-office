@@ -1,13 +1,16 @@
 name: CI
 
-# Lints, typechecks and tests the packages a PR touches (every package on a push to main, or when a
+# Lints, typechecks, tests and runs the e2e suites of the packages a PR touches (every package on a push to main, or when a
 # shared file changes; see scripts/ci/changed-packages.mjs).
-# The `ci` job sums them up: it is the one check `main` requires.
+# The `ci` job sums them up: it is the one check `main` requires. (The ui e2e job runs only for a release tag or by hand, and is not part of it.)
 
 on:
   pull_request:
   push:
     branches: [main]
+    # The ui e2e job runs only on a release tag or by hand.
+    tags: ['v*']
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -91,10 +94,72 @@ jobs:
         if: failure()
         run: grep -E '^\s*(not ok |✖ |× |FAIL )' "$RUNNER_TEMP/test.log" | head -20 | sed 's/^ */::error title=${{ matrix.package }} test::/' || true
 
+  # Only for a release (a v* tag) or by hand, not on every pull request: the suite takes over 45
+  # minutes, and on Linux 19 of the first 230 tests fail (some are macOS-only, like Show in
+  # Finder). It reports, and is not in the `ci` job's needs, so it does not stop the release.
+  ui-e2e:
+    name: ui e2e
+    needs: changes
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install
+        run: |
+          npm ci
+          # npm ci leaves better-sqlite3 without its native binding.
+          (cd node_modules/better-sqlite3 && npm run install)
+      - name: Install Chromium
+        working-directory: packages/ui
+        run: npx playwright install --with-deps chromium
+      - name: Build
+        run: npm run build
+      - name: E2E
+        working-directory: packages/ui
+        run: npm run test:e2e
+
+  extension-e2e:
+    name: extension e2e
+    needs: changes
+    if: contains(needs.changes.outputs.packages, '"extension"') || contains(needs.changes.outputs.packages, '"server"')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      ONNXRUNTIME_NODE_INSTALL: skip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Install
+        run: |
+          npm ci
+          # npm ci leaves better-sqlite3 without its native binding.
+          (cd node_modules/better-sqlite3 && npm run install)
+      - name: Install Chromium
+        working-directory: packages/extension
+        run: npx playwright install --with-deps chromium
+      - name: E2E
+        # Builds the extension itself.
+        working-directory: packages/extension
+        run: npm run test:e2e
+
   ci:
     name: ci
     if: always()
-    needs: [changes, repo, package]
+    needs: [changes, repo, package, extension-e2e]
     runs-on: ubuntu-latest
     steps:
       - name: Every check passed or was skipped
