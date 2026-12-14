@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { goalTag, type Goal, type GoalTask } from '@shared';
 import { withGoal } from '../state/store.js';
-import { goalLine, goalSteps, taskActions, taskMeta } from './goals.js';
+import { goalLine, goalSteps, savedAboutOpen, setAboutOpen, taskActions, taskMeta } from './goals.js';
 
 const task = (n: number, state: GoalTask['state'], more: Partial<GoalTask> = {}): GoalTask => ({
   n, title: `Task ${n}`, repo: '/code/web', brief: 'Do it', after: [], size: null, state, reason: null, agentId: null, prUrl: null, ...more,
@@ -64,4 +64,25 @@ test('a goal.updated replaces the goal it is about, puts a new one first, and dr
   assert.deepEqual(withGoal([one], two).map((g) => g.id), [2, 1]);
   assert.equal(withGoal([two, one], { ...one, state: 'paused' })[1]!.state, 'paused');
   assert.deepEqual(withGoal([two, one], { ...two, state: 'discarded' }).map((g) => g.id), [1]);
+});
+
+test("What's a mission? starts open, and stays as the user leaves it, across a reload", () => {
+  const m = new Map<string, string>();
+  const storage = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+  assert.equal(savedAboutOpen(storage), true, 'open in a browser that never closed it');
+  setAboutOpen(false, storage);
+  assert.equal(savedAboutOpen(storage), false);
+  setAboutOpen(true, storage);
+  assert.equal(savedAboutOpen(storage), true);
+  // A browser that refuses storage: open, as at first.
+  const blocked = {
+    getItem: (): string | null => {
+      throw new Error('blocked');
+    },
+    setItem: (): void => {
+      throw new Error('blocked');
+    },
+  };
+  setAboutOpen(false, blocked);
+  assert.equal(savedAboutOpen(blocked), true);
 });

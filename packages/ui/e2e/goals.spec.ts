@@ -227,6 +227,37 @@ test.describe('Missions (goals)', () => {
     await expect(page.locator('#aName')).toHaveText('Ava');
   });
 
+  test('explains what a mission is, open at first, and keeps it folded away once the user closes it', async ({ page }) => {
+    await open(page, 'classic', withGoalWorkers);
+    const goals = page.locator('#goalsPanel');
+    const showMissions = async () => {
+      if (await page.locator('#workersPanel').isHidden()) await page.locator('#openWorkers').dispatchEvent('click');
+      await page.locator('#workersPanel .side-tabs').getByRole('tab', { name: 'Missions' }).click();
+      await expect(goals).toBeVisible();
+    };
+    await showMissions();
+    const about = goals.locator('.goals-about');
+    await expect(about).toHaveJSProperty('open', true);
+    await expect(about).toContainText('Work bigger than one task');
+    // New mission spans the list, as wide as the missions under it.
+    const width = async (sel: string) => Math.round((await goals.locator(sel).first().boundingBox())!.width);
+    expect(await width('.goals-new')).toBe(await width('.goal-row'));
+
+    await about.locator('summary').click();
+    await expect(about).toHaveJSProperty('open', false);
+    await expect(about.getByText('Work bigger than one task')).toBeHidden();
+    await page.reload();
+    await expect(page.locator('#startup')).toHaveClass(/done/, { timeout: 30_000 });
+    for (const sel of ['.standup-close:visible', '.guide-skip:visible']) {
+      const button = page.locator(sel).first();
+      if (await button.isVisible()) await button.click();
+    }
+    await showMissions();
+    await expect(about).toHaveJSProperty('open', false);
+    await about.locator('summary').click();
+    await expect(about).toHaveJSProperty('open', true);
+  });
+
   test('shows the goal tag over a goal worker in the Office view, and reads it out on its nameplate', async ({ page }) => {
     await open(page, 'office', withGoalWorkers);
     const home = page.locator('#closeHome:visible');
