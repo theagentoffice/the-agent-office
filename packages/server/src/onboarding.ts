@@ -2,6 +2,7 @@ import { QUESTS, XP, type HintId, type Onboarding, type QuestId } from './protoc
 import type { EventBus } from './bus.js';
 import type { Repositories } from './db/index.js';
 import type { Game } from './game/index.js';
+import { emitTracking } from './tracking/emit.js';
 
 /** Whether each quest's step is done, read from the office as it is now. */
 export type QuestChecks = Record<QuestId, () => boolean | Promise<boolean>>;
@@ -82,8 +83,13 @@ export class OnboardingService {
   }
 
   private skip(ids: QuestId[]): Onboarding {
+    const replaying = this.state().tourReplay !== null;
     let changed = false;
-    for (const id of ids) changed = this.repos.markQuest(id, 'skipped') || changed;
+    for (const id of ids) {
+      if (!this.repos.markQuest(id, 'skipped')) continue;
+      changed = true;
+      if (!replaying) this.trackStep(id, 'skipped');
+    }
     if (changed) this.publish();
     this.introducePam();
     return this.state();
@@ -91,9 +97,11 @@ export class OnboardingService {
 
   setTourDismissed(dismissed: boolean): Onboarding {
     // Sending a replay away ends the replay, which is no first day finishing.
-    const replaying = this.state().tourReplay !== null;
+    const before = this.state();
+    const replaying = before.tourReplay !== null;
     this.repos.setTourDismissed(dismissed);
     this.publish();
+    if (dismissed && !before.tourDismissed && !replaying) this.trackDismissed(before);
     if (!replaying) this.introducePam();
     return this.state();
   }
@@ -140,12 +148,28 @@ export class OnboardingService {
         done = false;
       }
       if (done && this.repos.markQuest(quest.id, 'done')) {
-        if (!replaying) this.game.award(quest.xp, `quest: ${quest.title}`);
+        if (!replaying) {
+          this.game.award(quest.xp, `quest: ${quest.title}`);
+          this.trackStep(quest.id, 'done');
+        }
         // Told at once, not after the slower checks behind it: signing in turns the lights on.
         this.publish();
       }
     }
     if (!replaying) this.introducePam();
+  }
+
+  private trackStep(id: QuestId, result: 'done' | 'skipped'): void {
+    emitTracking(this.bus, this.repos, { name: 'onboarding_step', choice: id, result });
+  }
+
+  /** The step the guide was on when sent away, or done when every step was finished. */
+  private trackDismissed(s: Onboarding): void {
+    const finished = new Set<QuestId>([...s.done, ...s.skipped]);
+    const at = QUESTS.find((quest) => !finished.has(quest.id));
+    emitTracking(this.bus, this.repos, at
+      ? { name: 'onboarding_dismissed', choice: at.id, result: 'in_progress' }
+      : { name: 'onboarding_dismissed', result: 'done' });
   }
 
   private publish(): void {

@@ -4,7 +4,7 @@ import { EventBus } from './bus.js';
 import { openDb, Repositories } from './db/index.js';
 import { Game } from './game/index.js';
 import { OnboardingService, type QuestChecks } from './onboarding.js';
-import type { Onboarding, QuestId } from './protocol.js';
+import type { Onboarding, QuestId, TrackingFact } from './protocol.js';
 
 function office(ready: Partial<Record<QuestId, boolean>> = {}) {
   const repos = new Repositories(openDb(':memory:'));
@@ -15,11 +15,13 @@ function office(ready: Partial<Record<QuestId, boolean>> = {}) {
     (Object.keys(state) as QuestId[]).map((id) => [id, () => state[id]]),
   ) as QuestChecks;
   const published: Onboarding[] = [];
+  const tracked: TrackingFact[] = [];
   bus.subscribe((e) => {
     if (e.type === 'onboarding') published.push(e.onboarding);
+    if (e.type === 'tracking') tracked.push(e.fact);
   });
   const quests = new OnboardingService(repos, bus, game, checks);
-  return { quests, repos, state, published, xp: () => repos.getGame().xp };
+  return { quests, repos, state, published, tracked, xp: () => repos.getGame().xp };
 }
 
 const none: QuestChecks = { power: () => false, code: () => false, hire: () => false };
@@ -196,5 +198,73 @@ describe("Pam's introduction after the first day", () => {
     quests.setTourDismissed(true);
     assert.equal(intros(), 0);
     assert.equal(repos.onboardingDone('pam_intro'), false);
+  });
+});
+
+describe('where a new user stops on the first day', () => {
+  const steps = (tracked: TrackingFact[]) => tracked
+    .filter((f) => f.name === 'onboarding_step' || f.name === 'onboarding_dismissed')
+    .map((f) => [f.name, f.choice, f.result]);
+
+  it('tracks each step once, the first time it is done or skipped', async () => {
+    const { quests, state, tracked } = office({ power: true });
+    await quests.check();
+    await quests.check();
+    quests.skipQuest('code');
+    quests.skipQuest('code');
+    state.hire = true;
+    await quests.check();
+    assert.deepEqual(steps(tracked), [
+      ['onboarding_step', 'power', 'done'],
+      ['onboarding_step', 'code', 'skipped'],
+      ['onboarding_step', 'hire', 'done'],
+    ]);
+  });
+
+  it('tracks the guide sent away with the step it was on, once', async () => {
+    const { quests, tracked } = office({ power: true });
+    await quests.check();
+    quests.setTourDismissed(true);
+    quests.setTourDismissed(true);
+    assert.deepEqual(steps(tracked).at(-1), ['onboarding_dismissed', 'code', 'in_progress']);
+    assert.equal(steps(tracked).filter(([name]) => name === 'onboarding_dismissed').length, 1);
+  });
+
+  it('tracks the guide sent away after every step as done', async () => {
+    const { quests, tracked } = office({ power: true, code: true, hire: true });
+    await quests.check();
+    quests.setTourDismissed(true);
+    assert.deepEqual(steps(tracked).at(-1), ['onboarding_dismissed', null, 'done']);
+  });
+
+  it('tracks nothing in a replay, nor when the replay is sent away', async () => {
+    const { quests, state, tracked } = office();
+    quests.restartTour();
+    quests.skipQuest('code');
+    state.power = true;
+    await quests.check();
+    quests.setTourDismissed(true);
+    assert.deepEqual(steps(tracked), []);
+  });
+
+  it('tracks nothing for steps finished before this office tracked them', async () => {
+    const { quests, repos, state, tracked } = office({ power: true, code: true });
+    repos.markQuest('power', 'done');
+    repos.markQuest('code', 'done');
+    await quests.check();
+    quests.skipQuest('code');
+    assert.deepEqual(steps(tracked), []);
+    state.hire = true;
+    await quests.check();
+    assert.deepEqual(steps(tracked), [['onboarding_step', 'hire', 'done']]);
+  });
+
+  it('sends only the vocabulary columns, nothing about the step itself', async () => {
+    const { quests, tracked } = office({ power: true });
+    await quests.check();
+    const fact = tracked.find((f) => f.name === 'onboarding_step')!;
+    assert.equal(fact.workerId, null);
+    assert.equal(fact.signature, null);
+    assert.ok(!JSON.stringify(fact).includes('Sign in'), 'no quest title');
   });
 });

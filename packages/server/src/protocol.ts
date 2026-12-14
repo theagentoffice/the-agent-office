@@ -1751,6 +1751,10 @@ export const TRACKING_EVENTS = [
   'helper_cap_reached',
   'helper_finished',
   'helper_merge_conflict',
+  // The first-day guide (ASK-375): each step the first time it is done or
+  // skipped, and the guide sent away with the step it was on. Never in a replay.
+  'onboarding_step',
+  'onboarding_dismissed',
 ] as const;
 
 export type TrackingName = (typeof TRACKING_EVENTS)[number];
@@ -1771,6 +1775,7 @@ export type TrackingEffort = string;
 export const TRACKING_RESULTS = [
   'in_progress', 'plan_declined', 'fired', 'error', 'done',
   'allowed', 'denied', 'always', 'session', 'success', 'failure',
+  'skipped',
 ] as const;
 export type TrackingResult = (typeof TRACKING_RESULTS)[number];
 
@@ -1791,6 +1796,8 @@ export const TRACKING_CHOICES = [
   'chat', 'ticket', 'pam', 'reproduced', 'not_reproduced',
   // What a helper was hired for.
   'split', 'verify', 'consult',
+  // A first-day step, the same values as QuestId.
+  'power', 'code', 'hire',
 ] as const;
 export type TrackingChoice = (typeof TRACKING_CHOICES)[number];
 
