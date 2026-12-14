@@ -2209,11 +2209,9 @@ export function spaceHirePatch(given: Record<string, unknown>): SpaceHirePatch {
     const v = given[key];
     if (v === null || typeof v === 'boolean') patch[key] = v || null;
   }
-  // One the office doesn't know goes back to newest first.
-  if ('ticketSort' in given) {
-    const sort = TICKET_SORTS.find((s) => s.value === given.ticketSort)?.value;
-    patch.ticketSort = sort && sort !== 'newest' ? sort : null;
-  }
+  // Newest first is the default, so it clears.
+  const sort = TICKET_SORTS.find((s) => s.value === given.ticketSort)?.value;
+  if (given.ticketSort === null || sort) patch.ticketSort = sort === 'newest' ? null : sort;
   if (given.runner === null || (typeof given.runner === 'string' && given.runner.length <= HIRE_PICK_MAX)) patch.runner = given.runner || null;
   if (given.repo === null || (typeof given.repo === 'string' && given.repo.length <= HIRE_PATH_MAX)) patch.repo = given.repo || null;
   if (given.extraRepos === null || Array.isArray(given.extraRepos)) {
