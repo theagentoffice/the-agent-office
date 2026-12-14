@@ -2,12 +2,15 @@ name: CI
 
 # Lints, typechecks, tests and runs the e2e suites of the packages a PR touches (every package on a push to main, or when a
 # shared file changes; see scripts/ci/changed-packages.mjs).
-# The `ci` job sums them up: it is the one check `main` requires. (The ui e2e job reports but is not part of it.)
+# The `ci` job sums them up: it is the one check `main` requires. (The ui e2e job runs only for a release tag or by hand, and is not part of it.)
 
 on:
   pull_request:
   push:
     branches: [main]
+    # The ui e2e job runs only on a release tag or by hand.
+    tags: ['v*']
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -91,12 +94,13 @@ jobs:
         if: failure()
         run: grep -E '^\s*(not ok |✖ |× |FAIL )' "$RUNNER_TEMP/test.log" | head -20 | sed 's/^ */::error title=${{ matrix.package }} test::/' || true
 
-  # Not in the `ci` job's needs: on Linux 19 of the first 230 tests fail (some are macOS-only,
-  # like Show in Finder) and the suite takes over 45 minutes. It reports, but does not block.
+  # Only for a release (a v* tag) or by hand, not on every pull request: the suite takes over 45
+  # minutes, and on Linux 19 of the first 230 tests fail (some are macOS-only, like Show in
+  # Finder). It reports, and is not in the `ci` job's needs, so it does not stop the release.
   ui-e2e:
     name: ui e2e
     needs: changes
-    if: contains(needs.changes.outputs.packages, '"ui"') || contains(needs.changes.outputs.packages, '"server"')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
