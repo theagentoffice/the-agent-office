@@ -2303,8 +2303,13 @@ dialog.message-dialog[open] { display: flex; }
 .search-line .ticket-search { flex: 1 1 auto; min-width: 0; width: auto; }
 .search-line > .dropdown { flex: none; }
 /* Filter and Sort share a row below the search, half each; Filter's menu opens from its left edge and Sort's from its right, so both stay on screen. */
-.filter-line { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
-.filter-line .filter-btn { justify-content: center; min-height: 36px; }
+.filter-line { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+/* The menus hang from the row, not their button, so in a narrow pane they never reach past it. */
+.filter-line .filter-menu { position: static; min-width: 0; }
+.filter-line .filter-pop { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.filter-line .filter-btn { justify-content: center; min-height: 36px; min-width: 0; overflow: hidden; }
+/* A picked sort's name or a filter count never widens its half: the name is cut short instead. */
+.filter-line .sort-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .filter-line .filter-menu:first-child .filter-pop { left: 0; right: auto; }
 .filter-menu { position: relative; flex: none; }
 .filter-btn {

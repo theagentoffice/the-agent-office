@@ -26,6 +26,13 @@ describe('the Classic view page', () => {
     assert.ok(css.includes("#app[data-view='classic'] :is(#agentPanel, #classicEmpty) { left: auto; width: var(--classic-width, 100%); max-width: var(--chat-room); }"), 'sized as the chat is');
   });
 
+  it('keeps Filter and Sort two equal halves that shrink with the pane, whatever sort is picked', () => {
+    assert.match(css, /^\.filter-line \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/m);
+    assert.match(css, /^\.filter-line \.filter-menu \{ position: static; min-width: 0; \}/m);
+    assert.match(css, /^\.filter-line \.filter-btn \{[^}]*min-width: 0; overflow: hidden;/m);
+    assert.match(css, /^\.filter-line \.sort-name \{[^}]*text-overflow: ellipsis;/m);
+  });
+
   it('centres Home in the chat\'s place, up to 880px wide', () => {
     assert.match(css, /^\.classic-empty \.home \{ max-width: 880px; margin: 0 auto; \}/m);
   });

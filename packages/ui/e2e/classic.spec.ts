@@ -207,6 +207,31 @@ test.describe('Classic view', () => {
     await expect(page.locator('#sideToggle')).toHaveAttribute('aria-pressed', 'false');
   });
 
+  test('keeps Filter and Sort two equal halves under the search at 200px, with Title A-Z picked', async ({ page }) => {
+    await open(page, { 'agent-office.view': 'classic', classicSideWidth: '200' });
+    await page.locator('#sideToggle').click();
+    await page.locator('#workersPanel .side-tabs .tab', { hasText: 'Hire' }).click();
+    await expect(page.locator('#ticketPanel')).toBeVisible();
+    await page.locator('#ticketSort summary').click();
+    await page.locator('#sortPop').getByText('Title A–Z').click();
+    await expect(page.locator('#sortName')).toBeVisible();
+    await page.locator('#ticketSort').evaluate((menu: HTMLDetailsElement) => { menu.open = false; });
+    const [area, search, filter, sort] = await Promise.all(['#ticketList', '#ticketSearch', '#ticketFilter summary', '#ticketSort summary'].map((sel) => box(page, sel)));
+    expect(filter.y).toBeGreaterThanOrEqual(search.y + search.height);
+    expect(Math.abs(filter.width - sort.width)).toBeLessThanOrEqual(1);
+    expect(filter.x).toBeGreaterThanOrEqual(area.x);
+    expect(sort.x + sort.width).toBeLessThanOrEqual(area.x + area.width);
+    // Each menu opens inside the pane: Filter from its left edge, Sort from its right.
+    for (const id of ['ticketFilter', 'ticketSort']) {
+      await page.locator(`#${id} summary`).click();
+      const pop = await box(page, `#${id} .filter-pop`);
+      const pane = await box(page, '#ticketPanel');
+      expect(pop.x).toBeGreaterThanOrEqual(pane.x - 1);
+      expect(pop.x + pop.width).toBeLessThanOrEqual(pane.x + pane.width + 1);
+      await page.locator(`#${id} summary`).click();
+    }
+  });
+
   test('shows Home at the chat\'s width, with its grip, and keeps the left pane open beside it', async ({ page }) => {
     await open(page, { 'agent-office.view': 'classic' });
     await page.locator('#sideToggle').click();
