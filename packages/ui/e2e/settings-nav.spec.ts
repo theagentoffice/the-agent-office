@@ -110,6 +110,8 @@ test.describe('Settings left nav', () => {
   });
 
   test('at 375px wide nothing scrolls sideways and every section can be opened', async ({ page }) => {
+    // Eleven sections at about 2.5s a click used 27s of the default 30s alone, and went over in a full run.
+    test.setTimeout(90_000);
     await page.setViewportSize({ width: 375, height: 812 });
     for (const name of SECTIONS) {
       await tab(page, name).click();

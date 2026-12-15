@@ -179,14 +179,21 @@ test('Memory keeps global lessons under All repos, apart from a repo', async ({ 
   await pick.selectOption({ label: 'All repos (global)' });
   await expect(page.locator('#memoryList').getByText('No global lessons yet.', { exact: false })).toBeVisible();
 
-  await page.locator('#memoryAdd').click();
-  await page.getByPlaceholder('What should workers in every repo know?').fill('Write commit messages in the imperative');
-  await page.getByRole('button', { name: 'Add lesson' }).click();
-  await expect(page.locator('#memorySub')).toHaveText('1 lesson in all repos');
+  const lesson = 'Write commit messages in the imperative';
+  try {
+    await page.locator('#memoryAdd').click();
+    await page.getByPlaceholder('What should workers in every repo know?').fill(lesson);
+    await page.getByRole('button', { name: 'Add lesson' }).click();
+    await expect(page.locator('#memorySub')).toHaveText('1 lesson in all repos');
 
-  await pick.selectOption(repoPath);
-  await expect(page.locator('#memorySub')).toHaveText(new RegExp(`in ${REPO_NAME}$`));
-  await expect(page.locator('#memoryList').getByText('Write commit messages in the imperative')).toBeHidden();
+    await pick.selectOption(repoPath);
+    await expect(page.locator('#memorySub')).toHaveText(new RegExp(`in ${REPO_NAME}$`));
+    await expect(page.locator('#memoryList').getByText(lesson)).toBeHidden();
+  } finally {
+    // Leaves this lesson, and only this one, out of the tests after it, whether or not an assertion above failed.
+    const global = (await (await api('/api/memories?repo=*')).json()) as { memories: { id: number; lesson: string }[] };
+    for (const m of global.memories.filter((memory) => memory.lesson === lesson)) await api(`/api/memories/${m.id}`, { method: 'DELETE', body: '{}' });
+  }
 });
 
 test('Memory shows each lesson by its number, and finds it by #<id> or <id>', async ({ page }) => {
@@ -213,7 +220,8 @@ test('Memory shows each lesson by its number, and finds it by #<id> or <id>', as
       }
     }
   } finally {
-    for (const id of ids) await api(`/api/memories/${id}`, { method: 'DELETE' });
+    // A DELETE with a JSON content type and no body is refused, so it sends an empty one.
+    for (const id of ids) await api(`/api/memories/${id}`, { method: 'DELETE', body: '{}' });
   }
 });
 

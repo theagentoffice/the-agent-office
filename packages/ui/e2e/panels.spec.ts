@@ -125,7 +125,7 @@ test.describe('Settings over the side panels', () => {
       }
       await page.getByRole('button', { name: 'Close settings' }).click();
       await expect(page.locator(panel)).toHaveJSProperty('inert', false);
-      await page.locator(`${panel} button`).first().focus();
+      await page.locator(`${panel} button:visible`).first().focus();
       expect(await page.evaluate((selector) => document.querySelector(selector)!.contains(document.activeElement), panel)).toBe(true);
     });
   }
