@@ -2781,6 +2781,13 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     return { input: b as AddedMcpServerInput & { key?: string } };
   };
 
+  /** A server the user gave wrongly is the caller's mistake; anything else, such as mcp-state.json failing to save, stays a server error. */
+  const refuseMcp = async (reply: FastifyReply, err: unknown) => {
+    const { McpInputError } = await import('../skills/index.js');
+    if (err instanceof McpInputError) return reply.code(400).send({ error: err.message });
+    throw err;
+  };
+
   /** A web server added by hand: { name, url, headers?: [{ name, value }] }. It starts off; PUT /api/user-mcp turns it on. */
   app.post('/api/user-mcp/added', async (req, reply) => {
     const body = addedMcpBody(req.body, ['name', 'url', 'headers']);
@@ -2789,7 +2796,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
       const { addMcpServer } = await import('../skills/index.js');
       return { ok: true, key: addMcpServer(body.input) };
     } catch (err) {
-      return fail(reply, err);
+      return refuseMcp(reply, err);
     }
   });
 
@@ -2803,7 +2810,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
       const { updateMcpServer } = await import('../skills/index.js');
       return { ok: true, key: updateMcpServer(key, input) };
     } catch (err) {
-      return fail(reply, err);
+      return refuseMcp(reply, err);
     }
   });
 
@@ -2815,7 +2822,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
       removeMcpServer(key);
       return { ok: true };
     } catch (err) {
-      return fail(reply, err);
+      return refuseMcp(reply, err);
     }
   });
 

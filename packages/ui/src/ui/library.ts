@@ -988,7 +988,7 @@ function mcpView(): HTMLElement {
   container.appendChild(table);
 
   const legend = el('div', 'library-legend m');
-  legend.textContent = 'The office starts each server that is on for the workers that get it, on this Mac; settings and keys never leave it. A server that fails to start is left out of that session, and the worker goes on without it. Jira, Linear, GitHub and Figma are connected by the office itself, so they are not listed. Figma is set up under Settings, Connectors.';
+  legend.textContent = 'The office starts each server that is on for the workers that get it, on this Mac. Settings and keys are kept on this Mac, and the keys for a server go only to that server. A server that fails to start is left out of that session, and the worker goes on without it. Jira, Linear, GitHub and Figma are connected by the office itself, so they are not listed. Figma is set up under Settings, Connectors.';
   container.appendChild(legend);
   return container;
 }
@@ -1186,7 +1186,7 @@ function mcpForm(form: McpForm): HTMLElement {
     form.headers.push({ name: '', value: '', saved: false });
     rerender();
   });
-  headersBox.append(addHeader, el('span', 'm', 'Optional: sent with every request, such as an API key. Values stay on this Mac, and the office never shows them again.'));
+  headersBox.append(addHeader, el('span', 'm', 'Optional: sent with every request, such as an API key. Values are kept on this Mac and sent only to this server, and the office never shows them again.'));
 
   const save = el('button', 'btn primary', isNew ? 'Add server' : 'Save');
   save.type = 'submit';

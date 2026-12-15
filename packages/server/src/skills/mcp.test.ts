@@ -269,6 +269,14 @@ describe('MCP servers added in the office', () => {
     bad({ name: 'x', url: 'https://x.dev/mcp', headers: [{ name: 'A', value: '1' }, { name: 'a', value: '2' }] }, /twice/);
     bad({ name: 'x', url: 'https://x.dev/mcp', headers: [{ name: 'A', value: MASK }] }, /Give A a value/);
     assert.ok(!listMcpServers(null).servers.some((s) => s.name === 'x'));
+
+    // Both would reach workers as docs_prod, so the second would never be the one called.
+    addMcpServer({ name: 'docs prod', url: 'https://docs.example.com/mcp', headers: [] });
+    bad({ name: 'docs@prod', url: 'https://other.example.com/mcp' }, /mix docs@prod up with docs prod/);
+    assert.throws(() => updateMcpServer('global/acme', { name: 'docs.prod' }), /mix docs\.prod up with docs prod/);
+    // Its own name, given again on an edit, is no clash.
+    updateMcpServer('global/docs prod', { name: 'docs prod', url: 'https://docs.example.com/v2' });
+    removeMcpServer('global/docs prod');
   });
 
   it('edits one, keeping a header sent back masked and its On', () => {

@@ -524,43 +524,49 @@ export interface AddedMcpServerInput {
   headers?: unknown;
 }
 
+/** A server added in the office that the user gave wrongly, as against the office failing to save it. */
+export class McpInputError extends Error {}
+
 const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i;
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 /** The server the input describes, checked; `saved` is the one being edited. Throws with a message for the user. */
 function addedServer(input: AddedMcpServerInput, state: McpState, saved: McpServerConfig | null): McpServerConfig {
   const name = input.name === undefined && saved ? saved.name : typeof input.name === 'string' ? input.name.trim() : '';
-  if (!name) throw new Error('Give the server a name.');
-  if (name.length > 64) throw new Error('Keep the name to 64 characters.');
-  if (name.includes('/')) throw new Error('A name cannot have a / in it.');
-  if (OFFICE_NAMES.test(name)) throw new Error(`${name} is a name the office uses for its own tools. Pick another.`);
-  if (state.servers.some((s) => s.added && s.name === name && s !== saved)) throw new Error(`There is already a server called ${name}.`);
+  if (!name) throw new McpInputError('Give the server a name.');
+  if (name.length > 64) throw new McpInputError('Keep the name to 64 characters.');
+  if (name.includes('/')) throw new McpInputError('A name cannot have a / in it.');
+  if (OFFICE_NAMES.test(name)) throw new McpInputError(`${name} is a name the office uses for its own tools. Pick another.`);
+  if (state.servers.some((s) => s.added && s.name === name && s !== saved)) throw new McpInputError(`There is already a server called ${name}.`);
+  // Workers reach a server by its runner name, so two names that differ only in spaces or symbols would be one server to them.
+  const twin = state.servers.find((s) => s !== saved && s.name !== name && mcpRunnerName(s.name) === mcpRunnerName(name));
+  if (twin) throw new McpInputError(`Workers would mix ${name} up with ${twin.name}, as the names differ only in spaces or symbols. Pick another name.`);
 
   const url = input.url === undefined && saved ? saved.url! : typeof input.url === 'string' ? input.url.trim() : '';
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    throw new Error('Give the server a web address, starting with https://.');
+    throw new McpInputError('Give the server a web address, starting with https://.');
   }
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('The address must start with https:// or http://.');
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new McpInputError('The address must start with https:// or http://.');
   // Over plain http its headers, keys and all, would cross the network unencrypted. Only this Mac may use it.
-  if (parsed.protocol === 'http:' && !LOOPBACK.test(parsed.hostname)) throw new Error('Use https:// for a server that is not on this Mac.');
+  if (parsed.protocol === 'http:' && !LOOPBACK.test(parsed.hostname)) throw new McpInputError('Use https:// for a server that is not on this Mac.');
 
   let headers: Record<string, string> = saved?.headers ?? {};
   if (input.headers !== undefined) {
-    if (!Array.isArray(input.headers)) throw new Error('headers must be a list of names and values.');
+    if (!Array.isArray(input.headers)) throw new McpInputError('headers must be a list of names and values.');
     headers = {};
     for (const raw of input.headers as unknown[]) {
       const h = (raw ?? {}) as { name?: unknown; value?: unknown };
       const hName = typeof h.name === 'string' ? h.name.trim() : '';
-      if (!HEADER_NAME.test(hName)) throw new Error(`"${hName}" is not a header name a server would accept.`);
-      if (typeof h.value !== 'string' || /[\r\n]/.test(h.value)) throw new Error(`Give ${hName} a value on one line.`);
-      if (Object.keys(headers).some((k) => k.toLowerCase() === hName.toLowerCase())) throw new Error(`${hName} is in the list twice.`);
+      if (!HEADER_NAME.test(hName)) throw new McpInputError(`"${hName}" is not a header name a server would accept.`);
+      if (typeof h.value !== 'string' || /[\r\n]/.test(h.value)) throw new McpInputError(`Give ${hName} a value on one line.`);
+      if (Object.keys(headers).some((k) => k.toLowerCase() === hName.toLowerCase())) throw new McpInputError(`${hName} is in the list twice.`);
       let value = h.value.trim();
       if (value === MASK) {
         const kept = Object.entries(saved?.headers ?? {}).find(([k]) => k.toLowerCase() === hName.toLowerCase());
-        if (!kept) throw new Error(`Give ${hName} a value.`);
+        if (!kept) throw new McpInputError(`Give ${hName} a value.`);
         value = kept[1];
       }
       headers[hName] = value;
@@ -598,7 +604,7 @@ export function addMcpServer(input: AddedMcpServerInput): string {
 
 function savedAdded(state: McpState, key: string): McpServerConfig {
   const saved = state.servers.find((s) => s.key === key && s.added);
-  if (!saved) throw new Error('That server is not one added in the office.');
+  if (!saved) throw new McpInputError('That server is not one added in the office.');
   return saved;
 }
 

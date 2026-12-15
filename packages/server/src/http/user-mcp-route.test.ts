@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -86,5 +86,23 @@ describe('MCP servers added in the office, over HTTP', () => {
 
     const res = await call('POST', '/api/user-mcp/added', { name: 'local', url: 'http://localhost:7000/mcp' });
     assert.equal(res.statusCode, 200, res.body);
+  });
+
+  it('answers 500, not 400, when the servers cannot be saved', async () => {
+    const call = await start();
+    assert.equal((await call('POST', '/api/user-mcp/added', { name: 'kept', url: 'https://kept.test/mcp' })).statusCode, 200);
+    const file = join(home, readdirSync(home, { recursive: true, encoding: 'utf8' }).find((f) => f.endsWith('mcp-state.json'))!);
+    chmodSync(file, 0o400);
+    try {
+      assert.equal((await call('POST', '/api/user-mcp/added', { name: 'more', url: 'https://more.test/mcp' })).statusCode, 500);
+      assert.equal((await call('PATCH', '/api/user-mcp/added', { key: 'global/kept', url: 'https://kept.test/v2' })).statusCode, 500);
+      assert.equal((await call('DELETE', '/api/user-mcp/added?key=global%2Fkept')).statusCode, 500);
+      // A mistake in the request is still the caller's, found before anything is saved.
+      const bad = await call('POST', '/api/user-mcp/added', { name: 'kept', url: 'https://other.test/mcp' });
+      assert.equal(bad.statusCode, 400, bad.body);
+      assert.match(bad.json().error, /already a server called kept/);
+    } finally {
+      chmodSync(file, 0o600);
+    }
   });
 });
