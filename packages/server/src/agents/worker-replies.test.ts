@@ -192,6 +192,23 @@ describe('a worker answering a message from another worker', () => {
     assert.equal(dee.live.interWorkerMessages.length, 1);
   });
 
+  it('is passed back after Retry following a connection error', async () => {
+    const { manager, ivo, dee, message } = office();
+    await message('a-ivo', 'Dee', 'Which port?');
+    dee.runner.send({ kind: 'error', message: 'Connection error: socket hang up' });
+    await settle();
+    assert.equal(dee.view().status, 'error');
+    const retried = new FakeRunner({ worktreePath: dee.live.record.worktreePath });
+    manager['makeRunner'] = () => retried;
+    await manager.resume('a-dee');
+    assert.equal(retried.prompts.length, 1);
+
+    answer(retried, 'Port 4318.');
+    await settle();
+    assert.equal(ivo.runner.prompts.length, 1);
+    assert.match(ivo.runner.prompts[0]!, /Port 4318\./);
+  });
+
   it('reaches the worker when Pam answers its message in her chat', async () => {
     const { pam, ivo, tellPam } = office();
     await tellPam('Which repo is the API in?');

@@ -9318,6 +9318,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     // Back to its reviewer's findings, so the end of the turn still asks for the re-check.
     const fixing = !!l.record.reviewerId &&
       ((l.record.status === 'error' && !!l.failedFixing) || !!l.restartedFixing);
+    const replyTo = l.replyTo ?? undefined;
     await l.runner.dispose().catch(() => {});
 
     this.attachRunner(l, l.record.chatId);
@@ -9344,7 +9345,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       // Only a fresh one is a brief. The nudge is a line long, and it is how
       // the chat says why the worker started again.
       this.say(l.record.id, fresh ? 'brief' : 'you', prompt);
-      await this.startTurn(l, identity + prompt);
+      await this.startTurn(l, identity + prompt, [], [], replyTo);
       this.bus.emit({ type: 'agent.updated', agent: this.view(l) });
       this.track('resume', l.record, { result: 'success' });
     } catch (err) {
