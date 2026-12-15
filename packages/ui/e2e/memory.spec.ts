@@ -168,4 +168,26 @@ test.describe('Memory tab', () => {
     await expect(card).toBeHidden();
     expect((await lessons()).some((m) => m.id === id)).toBe(false);
   });
+
+  // The tab's Export button is titled "Download these memories as Markdown".
+  test('export: Export downloads the lessons as global-memories.md and says "Exported global-memories.md."', async ({ page }) => {
+    await seed('QA memory to export');
+    await openGlobalMemory(page);
+    const download = page.waitForEvent('download');
+    await page.locator('#memoryExport').click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe('global-memories.md');
+    expect(readFileSync((await file.path())!, 'utf8')).toContain('QA memory to export');
+    await expect(page.locator('#memoryStatus')).toHaveText('Exported global-memories.md.');
+    await expect(page.locator('#memoryExport')).toBeEnabled();
+  });
+
+  test('export error: when the office cannot make the file it says "Could not export:" and Export works again', async ({ page }) => {
+    await seed('QA memory export fails');
+    await openGlobalMemory(page);
+    await page.route('**/api/memories/export*', (route) => route.fulfill({ status: 500, json: { error: 'disk full' } }));
+    await page.locator('#memoryExport').click();
+    await expect(page.locator('#memoryStatus')).toContainText('Could not export:');
+    await expect(page.locator('#memoryExport')).toBeEnabled();
+  });
 });
