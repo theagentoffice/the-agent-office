@@ -139,6 +139,7 @@ test('Hire tickets sort newest first, then by date, title and status in either d
   expect(await order(page)).toEqual(['QA-2', 'QA-3', 'QA-1']);
 });
 
+// ASK-378 / index.html: the Sort menu is a details menu like Filter, which closes on Escape and gives focus back to its button.
 test('Sort menu closes on Escape, returning focus to its button', async ({ page }) => {
   await openHire(page);
   await page.locator('#ticketSort summary').click();
@@ -148,9 +149,10 @@ test('Sort menu closes on Escape, returning focus to its button', async ({ page 
   await expect(page.locator('#ticketSort summary')).toBeFocused();
 });
 
+// protocol.ts, "Keep a space's saved sort when an unknown one is sent" (ASK-373): the request goes through and the saved Sort stays.
 test('the server keeps a space\'s saved Sort when an unknown one is sent', async () => {
   expect((await call('PATCH', '/api/spaces/main', { hire: { ticketSort: 'title' } })).status).toBe(200);
-  await call('PATCH', '/api/spaces/main', { hire: { ticketSort: 'bogus' } });
+  expect((await call('PATCH', '/api/spaces/main', { hire: { ticketSort: 'bogus' } })).status).toBe(200);
   const state = await call('GET', '/api/state');
   const main = (state.body.spaces as Row[]).find((s) => s.id === 'main')!;
   expect((main.hire as Row).ticketSort).toBe('title');
