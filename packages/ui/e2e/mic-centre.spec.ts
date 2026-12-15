@@ -102,7 +102,7 @@ const withDesktopMic = (page: Page) =>
 
 const micGaps = async (page: Page) => {
   const input = (await page.locator('#agentPanel .pf .voice-field textarea').boundingBox())!;
-  const mic = (await page.locator('#agentPanel .pf .voice-field .voice-mic').boundingBox())!;
+  const mic = (await page.locator('#agentPanel .pf').getByRole('button', { name: 'Dictate', exact: true }).boundingBox())!;
   return { above: mic.y - input.y, below: input.y + input.height - (mic.y + mic.height), right: input.x + input.width - (mic.x + mic.width) };
 };
 
@@ -111,7 +111,7 @@ for (const [look, saved] of [['standard', {}], ['IDE', { 'agent-office.classic':
     await withDesktopMic(page);
     await open(page, { 'agent-office.view': 'classic', ...saved });
     await chatWith(page, 'Ava');
-    await expect(page.locator('#agentPanel .pf .voice-field .voice-mic')).toBeVisible();
+    await expect(page.locator('#agentPanel .pf').getByRole('button', { name: 'Dictate', exact: true })).toBeVisible();
     const one = await micGaps(page);
     expect(one.above).toBe(one.below);
     await page.locator('#agentPanel .pf .voice-field textarea').fill('a\nb\nc\nd\ne');
