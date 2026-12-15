@@ -3585,6 +3585,8 @@ export interface McpServerInfo {
   updated: boolean;
   /** A repo's server with the same name as a general one, which the repo's workers get instead. */
   replacesGeneral: boolean;
+  /** Added by hand in the office, so it can be edited and removed there. Sync leaves it alone. */
+  added: boolean;
   /** Something about it in its tool, e.g. turned off there. */
   note: string | null;
   /** Why it last failed to start for a worker, cleared when it starts again. */

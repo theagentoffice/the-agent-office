@@ -2761,6 +2761,40 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     }
   });
 
+  /** A web server added by hand: { name, url, headers: [{ name, value }] }. It starts off. */
+  app.post('/api/user-mcp/added', async (req, reply) => {
+    try {
+      const { addMcpServer } = await import('../skills/index.js');
+      return { ok: true, key: addMcpServer((req.body ?? {}) as Record<string, unknown>) };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  /** Edits one: { key, name?, url?, headers? }. A header sent back masked keeps its saved value. */
+  app.patch('/api/user-mcp/added', async (req, reply) => {
+    const { key, ...input } = (req.body ?? {}) as { key?: unknown } & Record<string, unknown>;
+    if (typeof key !== 'string' || !key) return reply.code(400).send({ error: 'key is required.' });
+    try {
+      const { updateMcpServer } = await import('../skills/index.js');
+      return { ok: true, key: updateMcpServer(key, input) };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  app.delete('/api/user-mcp/added', async (req, reply) => {
+    const key = (req.query as { key?: string } | undefined)?.key;
+    if (!key) return reply.code(400).send({ error: 'key is required.' });
+    try {
+      const { removeMcpServer } = await import('../skills/index.js');
+      removeMcpServer(key);
+      return { ok: true };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
   /* ---------- Toolkit usage: counted on this Mac, never uploaded ---------- */
 
   app.get('/api/toolkit/usage', async () => {
