@@ -35,7 +35,7 @@ import {
 } from '@shared';
 import { api } from '../net/client.js';
 import type { Store } from '../state/store.js';
-import { ACTION_ICONS, actionIcon, clear, dropdown, el, iconText, setRichText, TEXT_ICONS } from './dom.js';
+import { ACTION_ICONS, actionIcon, clear, closeButton, dropdown, el, iconText, setRichText, TEXT_ICONS } from './dom.js';
 import { personaPicture, showPortrait } from './personas.js';
 import { isPrinciplesSkill, markSeen } from './home-logic.js';
 import { filledSetup, lookControls, setupControls, setupSummary } from './setup.js';
@@ -828,6 +828,63 @@ function mcpToggles(server: McpServerInfo): HTMLElement {
   return box;
 }
 
+const MCP_HELP_HIDDEN_KEY = 'agent-office.mcp-help-hidden';
+
+/** What this page was told to do, so a hide still holds for the session when storage is blocked. */
+let mcpHelpHiddenNow: boolean | null = null;
+
+/** The "How to add an MCP server" box: shown until hidden, for every scope. */
+export function mcpHelpHidden(): boolean {
+  if (mcpHelpHiddenNow !== null) return mcpHelpHiddenNow;
+  try {
+    return localStorage.getItem(MCP_HELP_HIDDEN_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function setMcpHelpHidden(hidden: boolean): void {
+  mcpHelpHiddenNow = hidden;
+  try {
+    localStorage.setItem(MCP_HELP_HIDDEN_KEY, String(hidden));
+  } catch {
+    // Storage blocked: the choice lasts until the page is reloaded.
+  }
+}
+
+/** The three steps for adding a server; a repo's own config files in a repo, the tools' own settings in General. */
+export function mcpSetupSteps(repo: string | null): string[] {
+  return [
+    repo
+      ? `Add the server to ${repo}'s own settings: .mcp.json, .cursor/mcp.json, .codex/config.toml or .github/mcp.json.`
+      : "Add the server in the tool's own settings, as you would for that tool.",
+    'Press Sync, so the office reads it. It shows up in the list below, turned off.',
+    'Turn it on to give it to workers, from their next session.',
+  ];
+}
+
+/** The box, or the link that brings it back; `redraw` repaints the view after either is pressed. */
+export function mcpHelp(repo: string | null, redraw: () => void = rerender): HTMLElement {
+  if (mcpHelpHidden()) {
+    const show = el('button', 'library-mcp-help-link', 'How do I add a server?');
+    show.type = 'button';
+    show.addEventListener('click', () => { setMcpHelpHidden(false); redraw(); });
+    return show;
+  }
+  const box = el('div', 'library-mcp-help');
+  const hide = closeButton('library-mcp-help-close', 'Hide how to add a server');
+  hide.addEventListener('click', () => { setMcpHelpHidden(true); redraw(); });
+  const steps = el('ol');
+  for (const step of mcpSetupSteps(repo)) steps.appendChild(el('li', null, step));
+  box.append(
+    hide,
+    el('b', 'library-section-title', 'How to add an MCP server'),
+    steps,
+    el('p', 'm', 'The office reads servers from Claude Code, Cursor, Codex and Copilot.'),
+  );
+  return box;
+}
+
 /** The servers of a scope: the general ones, or a repo's followed by the general ones that apply there. */
 function mcpView(): HTMLElement {
   const container = el('div', 'library-matrix-container');
@@ -839,7 +896,7 @@ function mcpView(): HTMLElement {
       ? `Servers ${repo}'s own configs set up, for workers in ${repo} only, on every runner. They get the general ones that are on as well; a ${repo} server replaces a general one of the same name.`
       : "Servers set up in Claude Code, Codex, Cursor and Copilot's own settings. Turn one on to give it to every worker, on every runner. New servers start off, and nothing changes until you press Sync."),
   );
-  container.appendChild(intro);
+  container.append(intro, mcpHelp(repo));
 
   const info = mcpOf(repo);
   if (state.mcp?.error) {
