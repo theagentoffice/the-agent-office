@@ -524,6 +524,7 @@ export interface AddedMcpServerInput {
   headers?: unknown;
 }
 
+const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i;
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
 /** The server the input describes, checked; `saved` is the one being edited. Throws with a message for the user. */
@@ -543,6 +544,8 @@ function addedServer(input: AddedMcpServerInput, state: McpState, saved: McpServ
     throw new Error('Give the server a web address, starting with https://.');
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('The address must start with https:// or http://.');
+  // Over plain http its headers, keys and all, would cross the network unencrypted. Only this Mac may use it.
+  if (parsed.protocol === 'http:' && !LOOPBACK.test(parsed.hostname)) throw new Error('Use https:// for a server that is not on this Mac.');
 
   let headers: Record<string, string> = saved?.headers ?? {};
   if (input.headers !== undefined) {

@@ -45,6 +45,7 @@ import { attachTerminalSocket, attachWebSocket } from './ws.js';
 import { Terminals } from '../terminal/terminals.js';
 import type { OnboardingService } from '../onboarding.js';
 import type { ClaudeSignIn } from '../agents/sign-in.js';
+import type { AddedMcpServerInput } from '../skills/mcp.js';
 import { serveMcpRequest } from '../sources/mcp-proxy.js';
 import { FigmaAccounts } from '../figma/accounts.js';
 import { MAX_UPLOAD_BYTES, ideaFilesDir, uploadFile, uploadsDir } from '../uploads.js';
@@ -2761,11 +2762,32 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
     }
   });
 
-  /** A web server added by hand: { name, url, headers: [{ name, value }] }. It starts off. */
+  /**
+   * The body of an add or an edit, checked for its shape: only `fields`, each of
+   * the right type. The rest, such as a name already taken, is checked on saving.
+   */
+  const addedMcpBody = (body: unknown, fields: string[]): { input: AddedMcpServerInput & { key?: string } } | { error: string } => {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'Send the server as JSON.' };
+    const b = body as Record<string, unknown>;
+    const unknown = Object.keys(b).filter((k) => !fields.includes(k));
+    if (unknown.length) return { error: `Unknown field: ${unknown.join(', ')}. Send ${fields.join(', ')}.` };
+    for (const k of ['key', 'name', 'url'] as const) {
+      if (b[k] !== undefined && typeof b[k] !== 'string') return { error: `${k} must be text.` };
+    }
+    if (b.headers !== undefined) {
+      const ok = Array.isArray(b.headers) && b.headers.every((h) => h && typeof h === 'object' && typeof (h as { name?: unknown }).name === 'string' && typeof (h as { value?: unknown }).value === 'string');
+      if (!ok) return { error: 'headers must be a list of { name, value } in text.' };
+    }
+    return { input: b as AddedMcpServerInput & { key?: string } };
+  };
+
+  /** A web server added by hand: { name, url, headers?: [{ name, value }] }. It starts off; PUT /api/user-mcp turns it on. */
   app.post('/api/user-mcp/added', async (req, reply) => {
+    const body = addedMcpBody(req.body, ['name', 'url', 'headers']);
+    if ('error' in body) return reply.code(400).send({ error: body.error });
     try {
       const { addMcpServer } = await import('../skills/index.js');
-      return { ok: true, key: addMcpServer((req.body ?? {}) as Record<string, unknown>) };
+      return { ok: true, key: addMcpServer(body.input) };
     } catch (err) {
       return fail(reply, err);
     }
@@ -2773,8 +2795,10 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
 
   /** Edits one: { key, name?, url?, headers? }. A header sent back masked keeps its saved value. */
   app.patch('/api/user-mcp/added', async (req, reply) => {
-    const { key, ...input } = (req.body ?? {}) as { key?: unknown } & Record<string, unknown>;
-    if (typeof key !== 'string' || !key) return reply.code(400).send({ error: 'key is required.' });
+    const body = addedMcpBody(req.body, ['key', 'name', 'url', 'headers']);
+    if ('error' in body) return reply.code(400).send({ error: body.error });
+    const { key, ...input } = body.input;
+    if (!key) return reply.code(400).send({ error: 'key is required.' });
     try {
       const { updateMcpServer } = await import('../skills/index.js');
       return { ok: true, key: updateMcpServer(key, input) };
