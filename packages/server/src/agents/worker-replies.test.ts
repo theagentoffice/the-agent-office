@@ -102,7 +102,8 @@ function office() {
     return { id, runner, live, view: () => manager.listAgents().find((a) => a.id === id)! };
   };
   const message = (from: string, to: string, text: string) => manager.officeTools(from)!.callTool('message_worker', { worker_id: to, message: text });
-  return { manager, ivo: worker('a-ivo'), dee: worker('a-dee'), message };
+  const tellPam = (text: string) => manager.officeTools('a-ivo')!.callTool('tell_pam', { message: text });
+  return { manager, pam: worker(PAM_ID), ivo: worker('a-ivo'), dee: worker('a-dee'), message, tellPam };
 }
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -189,6 +190,34 @@ describe('a worker answering a message from another worker', () => {
     await settle();
     assert.equal(ivo.runner.prompts.length, 1);
     assert.equal(dee.live.interWorkerMessages.length, 1);
+  });
+
+  it('reaches the worker when Pam answers its message in her chat', async () => {
+    const { pam, ivo, tellPam } = office();
+    await tellPam('Which repo is the API in?');
+    assert.match(pam.runner.prompts.at(-1)!, /To reply, use the office message_worker tool with worker_id a-ivo\./);
+    answer(pam.runner, 'It is in acme/api.');
+    await settle();
+    assert.equal(ivo.runner.prompts.length, 1);
+    assert.match(ivo.runner.prompts[0]!, /From Pam \(their reply, passed on by the office\)[\s\S]*acme\/api/);
+  });
+
+  it('is not passed on twice when Pam replies with message_worker', async () => {
+    const { pam, ivo, message, tellPam } = office();
+    await tellPam('Which repo is the API in?');
+    await message(PAM_ID, 'Ivo', 'acme/api');
+    answer(pam.runner, 'Told Ivo.');
+    await settle();
+    assert.equal(ivo.runner.prompts.length, 1);
+  });
+
+  it('is not passed on for a hire request, which Pam answers to the user', async () => {
+    const { manager, pam, ivo } = office();
+    await manager.officeTools('a-ivo')!.callTool('request_hire', { task: 'Fix the API' });
+    assert.doesNotMatch(pam.runner.prompts.at(-1)!, /To reply/);
+    answer(pam.runner, 'QUESTION:\nWhich repo?\n(A) api');
+    await settle();
+    assert.equal(ivo.runner.prompts.length, 0);
   });
 
   it('is held back past a lead and helper’s cap, and the lead raises a hand', async () => {

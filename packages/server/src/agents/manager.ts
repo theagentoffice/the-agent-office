@@ -3943,7 +3943,7 @@ export class AgentManager {
    * Deliver an inter-worker message to the recipient.
    * The message appears in the recipient's chat with a sender label.
    */
-  private deliverInterWorkerMessage(message: InterWorkerMessage, forwarded = false): void {
+  private deliverInterWorkerMessage(message: InterWorkerMessage, forwarded = false, wantsReply = !forwarded && (message.kind === 'handoff' || message.kind === 'tell_pam')): void {
     const recipient = this.live.get(message.toId);
     if (!recipient) return;
     const from = this.live.get(message.fromId);
@@ -3993,11 +3993,6 @@ export class AgentManager {
         if (message.files?.length) {
           text += `\n\nAttached files: ${message.files.join(', ')}`;
         }
-        if (!forwarded) {
-          text += message.fromId === PAM_ID
-            ? '\n\nTo reply, use the office tell_pam tool.'
-            : `\n\nTo reply, use the office message_worker tool with worker_id ${message.fromId}.`;
-        }
         break;
 
       case 'helper_done': {
@@ -4015,6 +4010,12 @@ export class AgentManager {
         }
         break;
       }
+    }
+
+    if (wantsReply) {
+      text += message.fromId === PAM_ID
+        ? '\n\nTo reply, use the office tell_pam tool.'
+        : `\n\nTo reply, use the office message_worker tool with worker_id ${message.fromId}.`;
     }
 
     // Add to the recipient's chat as if it came from the office
@@ -4048,8 +4049,7 @@ export class AgentManager {
     // A decision that ends the review is for the record, not something to act on.
     if (message.kind === 'findings' && message.outcome !== 'changes_requested') return;
 
-    const replyTo = message.kind === 'handoff' && !forwarded ? message.fromId : undefined;
-    void this.promptWith(recipient, text, replyTo)
+    void this.promptWith(recipient, text, wantsReply ? message.fromId : undefined)
       .then(() => {
         if (message.kind === 'findings' && recipient.record.status === 'working') {
           this.setStatus(recipient, 'fixing_findings', 'Fixing review findings');
@@ -5139,7 +5139,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
           toName: 'Pam',
           note: hireAskNote(id, ask),
           createdAt: new Date().toISOString(),
-        });
+        }, false, false);
         return ok(`Asked Pam to hire someone (request ${id}). Pam asks the user which repo to start in, with yours as her suggestion; the task, model and effort reach the hire as you gave them.`);
       }
 
