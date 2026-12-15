@@ -3947,7 +3947,9 @@ export class AgentManager {
     const recipient = this.live.get(message.toId);
     if (!recipient) return;
     const from = this.live.get(message.fromId);
-    if (from?.replyTo === message.toId) from.replyTo = null;
+    const replying = from?.replyTo === message.toId;
+    if (from && replying) from.replyTo = null;
+    const asks = wantsReply && !replying;
 
     // Format the message for the recipient
     let text: string;
@@ -4012,7 +4014,7 @@ export class AgentManager {
       }
     }
 
-    if (wantsReply) {
+    if (asks) {
       text += message.fromId === PAM_ID
         ? '\n\nTo reply, use the office tell_pam tool.'
         : `\n\nTo reply, use the office message_worker tool with worker_id ${message.fromId}.`;
@@ -4049,7 +4051,7 @@ export class AgentManager {
     // A decision that ends the review is for the record, not something to act on.
     if (message.kind === 'findings' && message.outcome !== 'changes_requested') return;
 
-    void this.promptWith(recipient, text, wantsReply ? message.fromId : undefined)
+    void this.promptWith(recipient, text, asks ? message.fromId : undefined)
       .then(() => {
         if (message.kind === 'findings' && recipient.record.status === 'working') {
           this.setStatus(recipient, 'fixing_findings', 'Fixing review findings');

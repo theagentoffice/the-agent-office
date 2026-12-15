@@ -146,6 +146,17 @@ describe('a worker answering a message from another worker', () => {
     assert.match(ivo.runner.prompts[0]!, /Port 4318\./);
   });
 
+  it('does not ask for an answer back when it replied with a tool', async () => {
+    const { ivo, dee, message } = office();
+    await message('a-ivo', 'Dee', 'Which port?');
+    await message('a-dee', 'Ivo', 'Port 4318.');
+    assert.doesNotMatch(ivo.runner.prompts[0]!, /To reply/);
+    answer(dee.runner, 'Told Ivo.');
+    answer(ivo.runner, 'Thanks, Dee.');
+    await settle();
+    assert.equal(dee.runner.prompts.length, 1);
+  });
+
   it('is passed back after the turn that read the message, when it was busy', async () => {
     const { ivo, dee, message } = office();
     dee.runner.send({ kind: 'text_delta', text: 'Working on the ticket.' });
