@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { RUNNER_CHOICES, SIGN_IN, newestFirst, sortTickets, sortWorkers, type Agent, type TicketSort, type WorkersSort } from './protocol.js';
+import { RUNNER_CHOICES, SIGN_IN, TICKET_SORT_FIELDS, TICKET_SORTS, newestFirst, sortTickets, sortWorkers, type Agent, type TicketSort, type WorkersSort } from './protocol.js';
 import { signInHint } from './agents/runner.js';
 
 describe('newest ticket first', () => {
@@ -36,6 +36,16 @@ describe('the Tickets order', () => {
 
   it('lists by status, newest first within each, and tickets with no status last', () => {
     assert.deepEqual(order('status'), ['jira:A-1', 'jira:A-7', 'jira:A-3', 'jira:A-10']);
+  });
+
+  it('lists Z–A by title or status, still newest first among ties and with no status last', () => {
+    assert.deepEqual(order('title-desc'), ['jira:A-7', 'jira:A-3', 'jira:A-10', 'jira:A-1']);
+    assert.deepEqual(order('status-desc'), ['jira:A-7', 'jira:A-3', 'jira:A-1', 'jira:A-10']);
+  });
+
+  it('gives each field two directions, the default first', () => {
+    for (const { id } of TICKET_SORT_FIELDS) assert.equal(TICKET_SORTS.filter((s) => s.field === id).length, 2, id);
+    assert.equal(TICKET_SORTS[0]?.value, 'newest');
   });
 
   it('leaves the list it was given alone', () => {

@@ -203,15 +203,16 @@ describe('the how-to-add-an-MCP-server box', () => {
   });
 });
 
-/** Just enough of an element for the box: its classes, text, children and a click. */
+/** Just enough of an element for the panel: its classes, text, children and its events. */
 class FakeNode {
   className = '';
   textContent = '';
   type = '';
+  open = false;
   innerHTML = '';
   readonly children: FakeNode[] = [];
   private readonly attributes = new Map<string, string>();
-  private readonly listeners = new Map<string, () => void>();
+  readonly listeners = new Map<string, () => void>();
   setAttribute(name: string, value: string): void { this.attributes.set(name, value); }
   getAttribute(name: string): string | undefined { return this.attributes.get(name); }
   addEventListener(type: string, fn: () => void): void { this.listeners.set(type, fn); }
@@ -221,7 +222,7 @@ class FakeNode {
   text(): string { return [this.textContent, ...this.children.map((c) => c.text())].join(' '); }
 }
 
-describe('pressing the how-to-add-an-MCP-server box', () => {
+describe('folding the how-to-add-an-MCP-server panel', () => {
   const stored = new Map<string, string>();
   const reach = (blocked: boolean) => {
     (globalThis as { document?: unknown }).document = { createElement: () => new FakeNode() };
@@ -231,31 +232,39 @@ describe('pressing the how-to-add-an-MCP-server box', () => {
     };
   };
   const node = (n: unknown) => n as FakeNode;
-  const hideButton = (box: FakeNode) => box.children.find((c) => c.getAttribute('aria-label') === 'Hide how to add a server')!;
+  /** What the browser does when the summary is pressed: flips open, then fires toggle. */
+  const press = (box: FakeNode) => { box.open = !box.open; box.listeners.get('toggle')?.(); };
 
-  it('hides with ×, leaves the link, and the link brings the box back', () => {
+  // Runs first: once a fold is chosen in this page, it outranks what storage holds.
+  it('starts folded for anyone who hid the old box', () => {
     reach(false);
-    let redraws = 0;
-    const box = node(mcpHelp('acme/app', () => { redraws++; }));
-    assert.equal(box.className, 'library-mcp-help');
-    assert.match(box.text(), /How to add an MCP server/);
-    assert.match(box.text(), /\.codex\/config\.toml/);
-    hideButton(box).click();
-    assert.equal(redraws, 1);
-
-    const link = node(mcpHelp('acme/app', () => { redraws++; }));
-    assert.equal(link.className, 'library-mcp-help-link');
-    assert.equal(link.textContent, 'How do I add a server?');
-    link.click();
-    assert.equal(redraws, 2);
-    assert.equal(node(mcpHelp(null)).className, 'library-mcp-help');
+    stored.set('agent-office.mcp-help-hidden', 'true');
+    assert.equal(node(mcpHelp(null)).open, false);
   });
 
-  it('still hides for the session when storage is blocked', () => {
+  it('starts open with the steps, and folding it is kept for the next one', () => {
+    reach(false);
+    stored.clear();
+    const box = node(mcpHelp('acme/app'));
+    assert.equal(box.className, 'library-mcp-help');
+    assert.equal(box.open, true);
+    assert.match(box.text(), /How to add an MCP server/);
+    assert.match(box.text(), /\.codex\/config\.toml/);
+    press(box);
+    assert.equal(stored.get('agent-office.mcp-help-hidden'), 'true');
+    const folded = node(mcpHelp(null));
+    assert.equal(folded.open, false);
+    press(folded);
+    assert.equal(stored.get('agent-office.mcp-help-hidden'), 'false');
+    assert.equal(node(mcpHelp(null)).open, true);
+  });
+
+  it('still folds for the session when storage is blocked', () => {
     reach(true);
-    hideButton(node(mcpHelp(null, () => {}))).click();
-    assert.equal(node(mcpHelp(null)).className, 'library-mcp-help-link');
-    node(mcpHelp(null)).click();
-    assert.equal(node(mcpHelp(null)).className, 'library-mcp-help');
+    stored.clear();
+    press(node(mcpHelp(null)));
+    assert.equal(node(mcpHelp(null)).open, false);
+    press(node(mcpHelp(null)));
+    assert.equal(node(mcpHelp(null)).open, true);
   });
 });

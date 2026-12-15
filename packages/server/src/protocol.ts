@@ -662,13 +662,23 @@ export function newestFirst<T extends Pick<Ticket, 'key'>>(tickets: T[]): T[] {
 }
 
 /** The order of Hire's Tickets list, and Home's, picked under Sort. Each space keeps its own. */
-export type TicketSort = 'newest' | 'oldest' | 'title' | 'status';
+export type TicketSort = 'newest' | 'oldest' | 'title' | 'title-desc' | 'status' | 'status-desc';
 
-export const TICKET_SORTS: ReadonlyArray<{ value: TicketSort; label: string }> = [
-  { value: 'newest', label: 'Newest' },
-  { value: 'oldest', label: 'Oldest' },
-  { value: 'title', label: 'Title A–Z' },
-  { value: 'status', label: 'Status' },
+/** What Sort's first section picks the tickets by. */
+export const TICKET_SORT_FIELDS: ReadonlyArray<{ id: 'date' | 'title' | 'status'; label: string }> = [
+  { id: 'date', label: 'Date' },
+  { id: 'title', label: 'Title' },
+  { id: 'status', label: 'Status' },
+];
+
+/** Every order: `label` names it on the Sort button, `field` is its section-one pick and `direction` its section-two pick. The default, newest, is first. */
+export const TICKET_SORTS: ReadonlyArray<{ value: TicketSort; label: string; field: 'date' | 'title' | 'status'; direction: string }> = [
+  { value: 'newest', label: 'Newest', field: 'date', direction: 'Newest first' },
+  { value: 'oldest', label: 'Oldest', field: 'date', direction: 'Oldest first' },
+  { value: 'title', label: 'Title A–Z', field: 'title', direction: 'A–Z' },
+  { value: 'title-desc', label: 'Title Z–A', field: 'title', direction: 'Z–A' },
+  { value: 'status', label: 'Status A–Z', field: 'status', direction: 'A–Z' },
+  { value: 'status-desc', label: 'Status Z–A', field: 'status', direction: 'Z–A' },
 ];
 
 const byText = (a: string, b: string): number => a.localeCompare(b, undefined, { sensitivity: 'base' });
@@ -678,7 +688,9 @@ export function sortTickets<T extends Pick<Ticket, 'key' | 'summary' | 'status'>
   const newest = newestFirst(tickets);
   if (sort === 'oldest') return newest.sort((a, b) => ticketNumber(a.key) - ticketNumber(b.key));
   if (sort === 'title') return newest.sort((a, b) => byText(a.summary, b.summary));
+  if (sort === 'title-desc') return newest.sort((a, b) => byText(b.summary, a.summary));
   if (sort === 'status') return newest.sort((a, b) => Number(!a.status) - Number(!b.status) || byText(a.status ?? '', b.status ?? ''));
+  if (sort === 'status-desc') return newest.sort((a, b) => Number(!a.status) - Number(!b.status) || byText(b.status ?? '', a.status ?? ''));
   return newest;
 }
 
