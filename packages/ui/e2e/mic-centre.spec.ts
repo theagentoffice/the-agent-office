@@ -84,8 +84,6 @@ async function started(page: Page): Promise<void> {
   await expect(page.locator('#guide')).toBeHidden();
 }
 
-const box = async (page: Page, sel: string) => (await page.locator(sel).boundingBox())!;
-
 async function chatWith(page: Page, name: string): Promise<void> {
   if (await page.locator('#workersPanel').isHidden()) await page.locator('#openWorkers').dispatchEvent('click');
   await page.locator('#workersPanel .worker-row', { hasText: name }).click();
