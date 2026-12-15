@@ -2302,6 +2302,10 @@ dialog.message-dialog[open] { display: flex; }
 .search-line { display: flex; gap: 8px; align-items: stretch; }
 .search-line .ticket-search { flex: 1 1 auto; min-width: 0; width: auto; }
 .search-line > .dropdown { flex: none; }
+/* Filter and Sort share a row below the search, half each; Filter's menu opens from its left edge and Sort's from its right, so both stay on screen. */
+.filter-line { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.filter-line .filter-btn { justify-content: center; min-height: 36px; }
+.filter-line .filter-menu:first-child .filter-pop { left: 0; right: auto; }
 .filter-menu { position: relative; flex: none; }
 .filter-btn {
   list-style: none; display: flex; align-items: center; gap: 6px;
@@ -3076,13 +3080,11 @@ dialog.message-dialog[open] { display: flex; }
 .library-intro { margin-bottom: 12px; }
 .library-intro p { margin: 0; line-height: 1.5; }
 .library-empty { padding: 24px; text-align: center; }
-.library-mcp-help { position: relative; margin-bottom: 12px; padding: 10px 40px 10px 12px; border-radius: 8px; background: var(--panel-2); }
+.library-mcp-help { margin-bottom: 12px; padding: 8px 10px; border-radius: 8px; border: 2px solid var(--line); background: var(--panel-2); font-size: 13px; }
+.library-mcp-help summary { cursor: pointer; font-weight: 700; }
+.library-mcp-help summary:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 .library-mcp-help ol { margin: 6px 0; padding-left: 20px; line-height: 1.5; }
 .library-mcp-help p { margin: 0; }
-.library-mcp-help-close { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
-.library-mcp-help-close:hover { color: var(--ink); background: var(--panel); }
-.library-mcp-help-link { margin-bottom: 12px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: 13px; text-decoration: underline; cursor: pointer; }
-.library-mcp-help-link:hover { color: var(--ink); }
 .library-actions { display: flex; gap: 8px; margin-top: 12px; justify-content: center; }
 .library-matrix {
   width: 100%; border-collapse: collapse;
@@ -4819,8 +4821,8 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar {
 }
 html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { display: none; }
 /* Dragged in to 200px, the pane's search and sort wrap, and a worker's name and status stack. */
-#app[data-view='classic'] :is(#ticketPanel, #workersPanel, #goalsPanel) .search-line { flex-wrap: wrap; }
-#app[data-view='classic'] :is(#ticketPanel, #workersPanel, #goalsPanel) .search-line > :is(.search-box, .ticket-search) { min-width: 140px; }
+#app[data-view='classic'] :is(#workersPanel, #goalsPanel) .search-line { flex-wrap: wrap; }
+#app[data-view='classic'] :is(#workersPanel, #goalsPanel) .search-line > :is(.search-box, .ticket-search) { min-width: 140px; }
 #app[data-view='classic'] #workersPanel .worker-row .row { flex-wrap: wrap; }
 /* With no pane open on the left, nor a diff, the files or a preview on the right, the middle pane takes the whole width; the width dragged for it comes back with the pane. */
 @media (min-width: 761px) {

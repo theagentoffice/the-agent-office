@@ -35,7 +35,7 @@ import {
 } from '@shared';
 import { api } from '../net/client.js';
 import type { Store } from '../state/store.js';
-import { ACTION_ICONS, actionIcon, clear, closeButton, dropdown, el, iconText, setRichText, TEXT_ICONS } from './dom.js';
+import { ACTION_ICONS, actionIcon, clear, dropdown, el, iconText, setRichText, TEXT_ICONS } from './dom.js';
 import { personaPicture, showPortrait } from './personas.js';
 import { isPrinciplesSkill, markSeen } from './home-logic.js';
 import { filledSetup, lookControls, setupControls, setupSummary } from './setup.js';
@@ -833,7 +833,7 @@ const MCP_HELP_HIDDEN_KEY = 'agent-office.mcp-help-hidden';
 /** What this page was told to do, so a hide still holds for the session when storage is blocked. */
 let mcpHelpHiddenNow: boolean | null = null;
 
-/** The "How to add an MCP server" box: shown until hidden, for every scope. */
+/** Whether the "How to add an MCP server" panel is folded: open until folded, for every scope. */
 export function mcpHelpHidden(): boolean {
   if (mcpHelpHiddenNow !== null) return mcpHelpHiddenNow;
   try {
@@ -863,25 +863,15 @@ export function mcpSetupSteps(repo: string | null): string[] {
   ];
 }
 
-/** The box, or the link that brings it back; `redraw` repaints the view after either is pressed. */
-export function mcpHelp(repo: string | null, redraw: () => void = rerender): HTMLElement {
-  if (mcpHelpHidden()) {
-    const show = el('button', 'library-mcp-help-link', 'How do I add a server?');
-    show.type = 'button';
-    show.addEventListener('click', () => { setMcpHelpHidden(false); redraw(); });
-    return show;
-  }
-  const box = el('div', 'library-mcp-help');
-  const hide = closeButton('library-mcp-help-close', 'Hide how to add a server');
-  hide.addEventListener('click', () => { setMcpHelpHidden(true); redraw(); });
+/** The "How to add an MCP server" panel, open until the user folds it, like What's a mission?; the fold is kept in this browser. */
+export function mcpHelp(repo: string | null): HTMLDetailsElement {
+  const box = el('details', 'library-mcp-help');
+  box.open = !mcpHelpHidden();
+  box.appendChild(el('summary', null, 'How to add an MCP server'));
   const steps = el('ol');
   for (const step of mcpSetupSteps(repo)) steps.appendChild(el('li', null, step));
-  box.append(
-    hide,
-    el('b', 'library-section-title', 'How to add an MCP server'),
-    steps,
-    el('p', 'm', 'The office reads servers from Claude Code, Cursor, Codex and Copilot.'),
-  );
+  box.append(steps, el('p', 'm', 'The office reads servers from Claude Code, Cursor, Codex and Copilot.'));
+  box.addEventListener('toggle', () => { if (box.open === mcpHelpHidden()) setMcpHelpHidden(!box.open); });
   return box;
 }
 
