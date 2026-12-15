@@ -53,6 +53,7 @@ type LibraryForm =
   /** A persona being made or edited; `id` is empty for a new one. */
   | { kind: 'persona'; draft: Persona; error: string | null }
   | ImportForm
+  | McpForm
   | {
       kind: 'edit';
       skillKey: string;
@@ -77,6 +78,20 @@ export interface ImportForm {
   /** Counts the scans started, so an answer that comes back after a later one's is dropped. */
   scans: number;
   scanning: boolean;
+  error: string | null;
+}
+
+/** A web MCP server being added by hand, or one added so being edited. */
+export interface McpForm {
+  kind: 'mcp';
+  /** The server edited, by key; null for a new one. */
+  key: string | null;
+  name: string;
+  url: string;
+  /** The URL as the list showed it, secrets masked, so an unchanged one is not sent back masked. */
+  shownUrl: string | null;
+  /** `saved` marks a header whose value is kept on the Mac and hidden here: left empty, it stays as saved. */
+  headers: Array<{ name: string; value: string; saved: boolean }>;
   error: string | null;
 }
 
@@ -852,13 +867,15 @@ function setMcpHelpHidden(hidden: boolean): void {
   }
 }
 
-/** The three steps for adding a server; a repo's own config files in a repo, the tools' own settings in General. */
+/** The three steps for adding a server; a repo's own config files in a repo, Add server or the tools' own settings in General. */
 export function mcpSetupSteps(repo: string | null): string[] {
   return [
     repo
       ? `Add the server to ${repo}'s own settings: .mcp.json, .cursor/mcp.json, .codex/config.toml or .github/mcp.json.`
-      : "Add the server in the tool's own settings, as you would for that tool.",
-    'Press Sync, so the office reads it. It shows up in the list below, turned off.',
+      : "Press Add server and give its name and web address. Or add the server in the tool's own settings, as you would for that tool.",
+    repo
+      ? 'Press Sync, so the office reads it. It shows up in the list below, turned off.'
+      : 'Press Sync for one added in a tool, so the office reads it. It shows up in the list below, turned off.',
     'Turn it on to give it to workers, from their next session.',
   ];
 }
@@ -884,9 +901,17 @@ function mcpView(): HTMLElement {
     el('b', 'library-section-title', repo ? `MCPs in ${repo}` : 'General MCPs'),
     el('p', 'm', repo
       ? `Servers ${repo}'s own configs set up, for workers in ${repo} only, on every runner. They get the general ones that are on as well; a ${repo} server replaces a general one of the same name.`
-      : "Servers set up in Claude Code, Codex, Cursor and Copilot's own settings. Turn one on to give it to every worker, on every runner. New servers start off, and nothing changes until you press Sync."),
+      : "Servers you add here, or set up in Claude Code, Codex, Cursor and Copilot's own settings. Turn one on to give it to every worker, on every runner. New servers start off, and nothing from the tools changes until you press Sync."),
   );
   container.append(intro, mcpHelp(repo));
+  if (!repo) {
+    const actions = el('div', 'library-actions');
+    const add = el('button', 'btn primary', 'Add server');
+    add.type = 'button';
+    add.addEventListener('click', () => openMcpForm(null));
+    actions.appendChild(add);
+    container.appendChild(actions);
+  }
 
   const info = mcpOf(repo);
   if (state.mcp?.error) {
@@ -921,6 +946,7 @@ function mcpView(): HTMLElement {
     link.type = 'button';
     link.addEventListener('click', () => openMcp(server.key));
     nameCell.appendChild(link);
+    if (server.url) nameCell.appendChild(el('div', 'library-mcp-url m mono', server.url));
     if (server.updated) {
       const dot = el('span', 'library-out-of-date-dot');
       dot.title = 'New or changed in the last Sync';
@@ -940,12 +966,12 @@ function mcpView(): HTMLElement {
     const from = el('td', 'm', server.from);
     if (server.alsoIn.length) from.title = `Also in ${server.alsoIn.join(', ')}`;
     row.appendChild(from);
-    const kind = el('td', 'm', MCP_KINDS[server.kind].label);
-    kind.title = MCP_KINDS[server.kind].title;
+    const kind = el('td', 'm', mcpKind(server).label);
+    kind.title = mcpKind(server).title;
     row.appendChild(kind);
 
     const toggles = el('td');
-    if (server.kind === 'signin') toggles.appendChild(el('span', 'm', `Sign-in stays in ${toolOf(server)}`));
+    if (signsInElsewhere(server)) toggles.appendChild(el('span', 'm', `Sign-in stays in ${toolOf(server)}`));
     else toggles.appendChild(mcpToggles(server));
     row.appendChild(toggles);
 
@@ -954,6 +980,7 @@ function mcpView(): HTMLElement {
     details.type = 'button';
     details.addEventListener('click', () => openMcp(server.key));
     actions.appendChild(details);
+    if (server.added) actions.append(...addedMcpButtons(server));
     row.appendChild(actions);
     tbody.appendChild(row);
   }
@@ -981,12 +1008,12 @@ function mcpDetail(): HTMLElement {
   }
   const container = el('div', 'library-skill-detail');
   const header = el('div', 'library-skill-header');
-  header.append(el('h2', null, server.name), el('span', 'library-badge readonly', MCP_KINDS[server.kind].label));
+  header.append(el('h2', null, server.name), el('span', 'library-badge readonly', mcpKind(server).label));
   container.appendChild(header);
 
   const meta = el('div', 'library-skill-info');
   meta.append(
-    el('span', 'm', `From ${server.from}, in ${server.file}`),
+    el('span', 'm', server.added ? 'Added in the office' : `From ${server.from}, in ${server.file}`),
     el('span', 'm', server.scope === 'repo' ? `For workers in ${server.repo}` : 'For workers in any repo'),
   );
   if (server.alsoIn.length) meta.appendChild(el('span', 'm', `Also set up in ${server.alsoIn.join(', ')}; this one is used.`));
@@ -994,7 +1021,7 @@ function mcpDetail(): HTMLElement {
   if (server.note) meta.appendChild(el('span', 'm', server.note));
   container.appendChild(meta);
 
-  if (server.kind === 'signin') {
+  if (signsInElsewhere(server)) {
     container.appendChild(el('p', 'm', `It signs in inside ${toolOf(server)}, which keeps the sign-in, so workers cannot share it.`));
   } else {
     container.appendChild(mcpToggles(server));
@@ -1013,9 +1040,193 @@ function mcpDetail(): HTMLElement {
   };
   values('Environment', server.env);
   values('Headers', server.headers);
-  config.appendChild(el('span', 'm', 'Secret values are masked. Edit the server in its tool, then press Sync.'));
+  config.appendChild(el('span', 'm', server.added ? 'Secret values are masked.' : 'Secret values are masked. Edit the server in its tool, then press Sync.'));
   container.appendChild(config);
+  if (server.added) {
+    const actions = el('div', 'library-actions');
+    actions.append(...addedMcpButtons(server));
+    container.appendChild(actions);
+  }
   return container;
+}
+
+/** Signed in inside its tool, so workers cannot share it. One added in the office is the user's to judge. */
+function signsInElsewhere(server: McpServerInfo): boolean {
+  return server.kind === 'signin' && !server.added;
+}
+
+function mcpKind(server: McpServerInfo): { label: string; title: string } {
+  if (server.added && server.kind === 'signin') return { label: 'No key', title: 'A web server added in the office, with no key in its headers' };
+  return MCP_KINDS[server.kind];
+}
+
+/** Edit and Remove, for a server added in the office. */
+function addedMcpButtons(server: McpServerInfo): HTMLButtonElement[] {
+  const edit = el('button', 'btn small ghost', 'Edit');
+  edit.type = 'button';
+  edit.setAttribute('aria-label', `Edit ${server.name}`);
+  edit.addEventListener('click', () => openMcpForm(server));
+  const remove = el('button', 'btn small danger', 'Remove');
+  remove.type = 'button';
+  remove.setAttribute('aria-label', `Remove ${server.name}`);
+  remove.addEventListener('click', async () => {
+    if (!confirm(`Remove ${server.name}? Workers stop getting it from their next session.`)) return;
+    remove.disabled = true;
+    try {
+      await api.mcpServerRemove(server.key);
+      state.note = `Removed ${server.name}.`;
+      if (state.selectedMcpKey === server.key) state.selectedMcpKey = null;
+    } catch (err) {
+      state.note = (err as Error).message;
+    }
+    await loadMcp(state.mcp?.repo ?? null);
+  });
+  return [edit, remove];
+}
+
+/** As the office masks a saved secret when it lists a server. */
+const MASKED = '••••••';
+
+/** The form for a new server, or for editing one added in the office, its hidden header values left empty. */
+export function newMcpForm(server: McpServerInfo | null): McpForm {
+  return {
+    kind: 'mcp',
+    key: server?.key ?? null,
+    name: server?.name ?? '',
+    url: server?.url ?? '',
+    shownUrl: server?.url ?? null,
+    headers: (server?.headers ?? []).map((h) => (h.value === MASKED ? { name: h.name, value: '', saved: true } : { ...h, saved: false })),
+    error: null,
+  };
+}
+
+function openMcpForm(server: McpServerInfo | null): void {
+  state.form = newMcpForm(server);
+  state.note = null;
+  rerender();
+}
+
+/** What is missing from the form, before it is sent; the office checks the rest on saving. */
+export function mcpFormProblem(form: McpForm): string | null {
+  if (!form.name.trim()) return 'Give the server a name.';
+  if (!/^https?:\/\/\S/i.test(form.url.trim())) return 'Give the server a web address, starting with https://.';
+  // Changed around a masked key, the dots would be saved in its place.
+  if (form.url.trim() !== form.shownUrl && form.url.includes(MASKED)) return 'Type the whole address again, with its key: the dots only stand for it.';
+  for (const h of form.headers) {
+    if (!h.name.trim() && (h.value.trim() || h.saved)) return 'Give each header a name, or remove the row.';
+    if (h.name.trim() && !h.value.trim() && !h.saved) return `Give ${h.name.trim()} a value.`;
+  }
+  return null;
+}
+
+/**
+ * What the form sends: rows left empty dropped, a hidden value left empty sent
+ * back masked so it stays as saved, and on an edit the URL only once changed,
+ * as the one shown may have its secrets masked.
+ */
+export function mcpFormBody(form: McpForm): { name: string; url?: string; headers: Array<{ name: string; value: string }> } {
+  const headers = form.headers
+    .filter((h) => h.name.trim())
+    .map((h) => ({ name: h.name.trim(), value: h.saved && !h.value.trim() ? MASKED : h.value.trim() }));
+  const url = form.url.trim();
+  return { name: form.name.trim(), ...(form.key && url === form.shownUrl ? {} : { url }), headers };
+}
+
+function mcpForm(form: McpForm): HTMLElement {
+  const isNew = !form.key;
+  const name = el('input', 'setup-name');
+  name.type = 'text';
+  name.value = form.name;
+  name.maxLength = 64;
+  name.placeholder = 'e.g. docs';
+  name.spellcheck = false;
+  name.autocomplete = 'off';
+  name.addEventListener('input', () => (form.name = name.value));
+
+  const url = el('input', 'setup-name');
+  url.type = 'url';
+  url.value = form.url;
+  url.placeholder = 'https://mcp.example.com/mcp';
+  url.spellcheck = false;
+  url.autocomplete = 'off';
+  url.addEventListener('input', () => (form.url = url.value));
+
+  const headersBox = el('div', 'library-form-field');
+  headersBox.appendChild(el('b', null, 'Headers'));
+  form.headers.forEach((h, i) => {
+    const row = el('div', 'library-mcp-header');
+    const hName = el('input', 'setup-name');
+    hName.type = 'text';
+    hName.value = h.name;
+    hName.placeholder = 'Authorization';
+    hName.spellcheck = false;
+    hName.autocomplete = 'off';
+    hName.setAttribute('aria-label', `Header ${i + 1} name`);
+    hName.addEventListener('input', () => (h.name = hName.value));
+    const hValue = el('input', 'setup-name');
+    hValue.type = 'password';
+    hValue.value = h.value;
+    hValue.placeholder = h.saved ? 'Saved; type to change it' : 'Bearer …';
+    hValue.autocomplete = 'off';
+    hValue.setAttribute('aria-label', `Header ${i + 1} value`);
+    hValue.addEventListener('input', () => (h.value = hValue.value));
+    const drop = el('button', 'btn small ghost', 'Remove');
+    drop.type = 'button';
+    drop.setAttribute('aria-label', `Remove header ${i + 1}`);
+    drop.addEventListener('click', () => {
+      form.headers.splice(i, 1);
+      rerender();
+    });
+    row.append(hName, hValue, drop);
+    headersBox.appendChild(row);
+  });
+  const addHeader = el('button', 'btn small ghost', 'Add header');
+  addHeader.type = 'button';
+  addHeader.addEventListener('click', () => {
+    form.headers.push({ name: '', value: '', saved: false });
+    rerender();
+  });
+  headersBox.append(addHeader, el('span', 'm', 'Optional: sent with every request, such as an API key. Values stay on this Mac, and the office never shows them again.'));
+
+  const save = el('button', 'btn primary', isNew ? 'Add server' : 'Save');
+  save.type = 'submit';
+  const box = formBox(
+    isNew ? 'Add an MCP server' : `Edit ${form.name}`,
+    isNew
+      ? 'A web MCP server for workers in any repo, on every runner. It starts off: turn it on in the list to give it to workers.'
+      : 'A web MCP server for workers in any repo, on every runner. Saving keeps it on or off as it is.',
+    [
+      formField('Name', name, 'What workers see it as. Up to 64 characters.'),
+      formField('URL', url, 'Its web address. Use https://, or http:// only for a server on this Mac.'),
+      headersBox,
+    ],
+    form.error,
+    [save, cancelButton()],
+  );
+  box.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const problem = mcpFormProblem(form);
+    if (problem) {
+      form.error = problem;
+      rerender();
+      return;
+    }
+    const body = mcpFormBody(form);
+    void submitForm(form, save, async () => {
+      if (form.key) {
+        const { key } = await api.mcpServerEdit(form.key, body);
+        if (state.selectedMcpKey === form.key) state.selectedMcpKey = key;
+      } else {
+        await api.mcpServerAdd({ ...body, url: body.url ?? '' });
+      }
+      state.note = `${isNew ? 'Added' : 'Saved'} ${body.name}.${isNew ? ' Turn it on to give it to workers.' : ''}`;
+      state.mcp = null;
+    });
+  });
+  setTimeout(() => {
+    if (isNew && !name.value) name.focus();
+  });
+  return box;
 }
 
 /* ---------- general agents: the personas ---------- */
@@ -1979,6 +2190,7 @@ function formView(form: LibraryForm): HTMLElement {
     case 'repos': return reposForm(form);
     case 'persona': return personaForm(form);
     case 'import': return importForm(form);
+    case 'mcp': return mcpForm(form);
   }
 }
 

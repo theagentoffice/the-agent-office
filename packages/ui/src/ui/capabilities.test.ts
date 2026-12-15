@@ -66,6 +66,12 @@ describe('capabilities', () => {
     assert.equal(findCapabilities('where do I connect Linear?')[0]?.id, 'ticket-source');
   });
 
+  it('finds Add server for adding an MCP server by hand, and the MCPs list for the servers', () => {
+    assert.equal(findCapabilities('add MCP server')[0]?.id, 'add-mcp-server');
+    assert.equal(findCapabilities('how do I add a remote MCP with an API key header?')[0]?.id, 'add-mcp-server');
+    assert.equal(findCapabilities('which MCP servers do my workers have?')[0]?.id, 'mcps');
+  });
+
   it('finds the permissions card for auto-approve', () => {
     assert.equal(findCapabilities('turn on auto-approve')[0]?.id, 'auto-approve');
   });

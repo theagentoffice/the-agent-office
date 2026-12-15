@@ -3153,6 +3153,9 @@ dialog.message-dialog[open] { display: flex; }
 .library-mcp-toggle { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .library-mcp-toggle input { margin: 0; accent-color: var(--amber); cursor: pointer; }
 .library-mcp-error { margin: 4px 0 0 !important; font-size: 11px; color: var(--red); }
+.library-mcp-url { margin-top: 2px; font-size: 11px; overflow-wrap: anywhere; }
+.library-mcp-header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 6px; align-items: center; }
+.library-form-field > .btn.small { width: fit-content; }
 /* How often workers used an item lately, under its name, and the Sort and Unused controls above a table. */
 .library-matrix .library-usage { margin: 3px 0 0 !important; font-size: 11px; }
 .library-usage-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-bottom: 8px; }
