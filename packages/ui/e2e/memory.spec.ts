@@ -92,7 +92,9 @@ test.afterEach(async () => {
 // What the tab does: memory.ts says it holds "the lessons Office Memory keeps for a repo, or the global ones ... to read, search, add to,
 // correct, delete and export." The exact wording of its messages ("Lesson saved.", "Lesson deleted.", "Write the lesson first.", and
 // "Delete this lesson? Workers will no longer be briefed with it.") is not written down anywhere else. gt3240 confirmed in the ASK-372 job
-// that the current wording is the intended wording, so these assertions hold it to that.
+// that the current wording is the intended wording, so these assertions hold it to that. His answer was about the Memory tab's wording as a
+// whole, so it covers the Export button's messages too: "Exported global-memories.md." and "Could not export:". The same goes for the
+// messages when the office refuses a change: "Could not load memories:", "Could not save:" and "Could not delete:".
 test.describe('Memory tab', () => {
   test('correct: editing a lesson saves the new words, kind and related files, and says "Lesson saved."', async ({ page }) => {
     const id = await seed('QA memory before');
@@ -189,5 +191,45 @@ test.describe('Memory tab', () => {
     await page.locator('#memoryExport').click();
     await expect(page.locator('#memoryStatus')).toContainText('Could not export:');
     await expect(page.locator('#memoryExport')).toBeEnabled();
+  });
+
+  test('load error: when the lessons cannot be loaded it says "Could not load memories:" and Try again shows them', async ({ page }) => {
+    await seed('QA memory behind a failed load');
+    const list = (url: URL) => url.pathname === '/api/memories';
+    await page.route(list, (route) => (route.request().method() === 'GET' ? route.fulfill({ status: 500, json: { error: 'disk full' } }) : route.fallback()));
+    await openGlobalMemory(page);
+    await expect(page.getByRole('alert').filter({ hasText: 'Could not load memories:' })).toBeVisible();
+    await page.unroute(list);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await expect(page.getByText('QA memory behind a failed load')).toBeVisible();
+  });
+
+  test('save error: when the office refuses a lesson it says "Could not save:", keeps what was typed, and Add lesson works again', async ({ page }) => {
+    await openGlobalMemory(page);
+    const refuse = (route: { fulfill(options: { status: number; json: unknown }): Promise<void> }) => route.fulfill({ status: 500, json: { error: 'disk full' } });
+    await page.route((url) => url.pathname === '/api/memories', refuse, { times: 1 });
+    await page.locator('#memoryAdd').click();
+    const form = page.getByRole('form', { name: 'Add a lesson' });
+    await form.getByLabel('Lesson').fill('QA memory refused once');
+    await form.getByRole('button', { name: 'Add lesson' }).click();
+    await expect(form.getByRole('alert')).toContainText('Could not save:');
+    await expect(form.getByLabel('Lesson')).toHaveValue('QA memory refused once');
+    await form.getByRole('button', { name: 'Add lesson' }).click();
+    await expect(page.locator('#memoryStatus')).toHaveText('Lesson added.');
+  });
+
+  test('delete error: when the office refuses a delete it says "Could not delete:", keeps the lesson, and Delete works again', async ({ page }) => {
+    const id = await seed('QA memory that cannot be deleted yet');
+    await openGlobalMemory(page);
+    const card = page.locator(`.memory-card[data-memory-id="${id}"]`);
+    await page.route((url) => url.pathname === `/api/memories/${id}`, (route) => route.fulfill({ status: 500, json: { error: 'disk full' } }), { times: 1 });
+    await card.getByRole('button', { name: 'Delete lesson' }).click();
+    const confirm = card.getByRole('group', { name: 'Confirm delete' });
+    await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(confirm).toContainText('Could not delete:');
+    await expect(card).toBeVisible();
+    await confirm.getByRole('button', { name: 'Delete', exact: true }).click();
+    await expect(page.locator('#memoryStatus')).toHaveText('Lesson deleted.');
+    await expect(card).toBeHidden();
   });
 });
