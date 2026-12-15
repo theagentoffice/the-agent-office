@@ -830,11 +830,6 @@ export const ASKS_FOR_GOAL = new RegExp(
 /** The meta key holding the chat Pam was last told pamGoalsBrief in. */
 const PAM_GOALS_CHAT_KEY = 'pam_goals_chat';
 
-interface ReplyTo {
-  id: string;
-  name: string;
-}
-
 interface LiveAgent {
   record: Agent;
   runner: AgentRunner;
@@ -844,7 +839,7 @@ interface LiveAgent {
    * none for the office's and teammates' messages, already in the chat and
    * with no Send now.
    */
-  queued: Array<{ text: string; files: PromptFile[]; channels?: SlackChannel[]; waiting?: WaitingMessage; replyTo?: ReplyTo }>;
+  queued: Array<{ text: string; files: PromptFile[]; channels?: SlackChannel[]; waiting?: WaitingMessage; replyTo?: string }>;
   /**
    * The Slack channels the owner picked in the message that started this
    * turn, the only ones post_to_slack may post in (issue #564). None for a
@@ -932,7 +927,7 @@ interface LiveAgent {
   reviewOutcome?: 'approved' | 'needs_user';
   /** A helper reported back with helper_done, so it leaves once its turn ends. */
   helperDone?: boolean;
-  replyTo?: ReplyTo | null;
+  replyTo?: string | null;
   /** A helper: every message it and its lead have sent each other. In memory only. */
   helperMessages?: number;
   /** A helper: how many messages the pair may reach before the user is asked; the cap, raised by each Allow more. */
@@ -3416,6 +3411,18 @@ export class AgentManager {
     return null;
   }
 
+  private heldAtHelperCap(from: LiveAgent, to: LiveAgent, message: string): { helper: LiveAgent; sent: number } | null {
+    const helper = this.helperPair(from, to);
+    if (!helper) return null;
+    const sent = helper.helperMessages ?? 0;
+    if (sent >= this.helperAllowance(helper)) {
+      this.askAboutHelperCap(helper, from, message);
+      return { helper, sent };
+    }
+    helper.helperMessages = sent + 1;
+    return null;
+  }
+
   /** How many messages a lead and its helper may reach before the user is asked. */
   private helperAllowance(helper: LiveAgent): number {
     return helper.helperAllowance ?? helperMessageCap(helper.record.helperMode ?? 'consult');
@@ -3940,7 +3947,7 @@ export class AgentManager {
     const recipient = this.live.get(message.toId);
     if (!recipient) return;
     const from = this.live.get(message.fromId);
-    if (from?.replyTo?.id === message.toId) from.replyTo = null;
+    if (from?.replyTo === message.toId) from.replyTo = null;
 
     // Format the message for the recipient
     let text: string;
@@ -4041,7 +4048,7 @@ export class AgentManager {
     // A decision that ends the review is for the record, not something to act on.
     if (message.kind === 'findings' && message.outcome !== 'changes_requested') return;
 
-    const replyTo = message.kind === 'handoff' && !forwarded ? { id: message.fromId, name: message.fromName } : undefined;
+    const replyTo = message.kind === 'handoff' && !forwarded ? message.fromId : undefined;
     void this.promptWith(recipient, text, replyTo)
       .then(() => {
         if (message.kind === 'findings' && recipient.record.status === 'working') {
@@ -4092,7 +4099,7 @@ export class AgentManager {
    * Hands an office message to the recipient's agent, already recorded in its
    * chat: a sleeping worker is woken, a busy or starting one reads it next turn.
    */
-  private async promptWith(l: LiveAgent, text: string, replyTo?: ReplyTo): Promise<void> {
+  private async promptWith(l: LiveAgent, text: string, replyTo?: string): Promise<void> {
     this.refuseIfClosing(l);
     await this.settled(l);
     this.refuseIfClosing(l);
@@ -5364,15 +5371,10 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         const workerId = target.record.id;
         if (this.isRateLimited(l)) return err('Rate limit reached. Wait a moment before sending more messages.');
         // A lead and its helper have a cap on top of the rate limit, so the two never talk for ever.
-        const helper = this.helperPair(l, target);
-        if (helper) {
-          const sent = helper.helperMessages ?? 0;
-          if (sent >= this.helperAllowance(helper)) {
-            this.askAboutHelperCap(helper, l, message);
-            const lead = helper === l ? target : l;
-            return err(`You and ${target.record.name} have sent each other ${sent} messages, the most a lead and helper may without the user. ${lead.record.name} has raised a hand for the user to allow more or end the helper. This message was not sent; carry on with what you can on your own.`);
-          }
-          helper.helperMessages = (helper.helperMessages ?? 0) + 1;
+        const held = this.heldAtHelperCap(l, target, message);
+        if (held) {
+          const lead = held.helper === l ? target : l;
+          return err(`You and ${target.record.name} have sent each other ${held.sent} messages, the most a lead and helper may without the user. ${lead.record.name} has raised a hand for the user to allow more or end the helper. This message was not sent; carry on with what you can on your own.`);
         }
 
         this.recordInterWorkerMessage(l);
@@ -5976,8 +5978,6 @@ Do NOT save facts specific to this one ticket. The office will show you related 
 
   private onTurnEnd(l: LiveAgent, stop = ''): void {
     const text = this.endTurn(l);
-    const replyTo = l.replyTo;
-    l.replyTo = null;
     l.carriedOn = false;
 
     // The CLI can end a turn on its own failed request, after whatever the
@@ -5993,13 +5993,15 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       this.fail(l, failed.error);
       return;
     }
-    if (replyTo && shown && !l.cancelling) {
+    const replyTo = l.replyTo ? this.live.get(l.replyTo) : undefined;
+    l.replyTo = null;
+    if (replyTo && shown && !l.cancelling && !this.heldAtHelperCap(l, replyTo, shown)) {
       this.deliverInterWorkerMessage({
         kind: 'handoff',
         fromId: l.record.id,
         fromName: l.record.name,
-        toId: replyTo.id,
-        toName: replyTo.name,
+        toId: replyTo.record.id,
+        toName: replyTo.record.name,
         note: shown,
         createdAt: new Date().toISOString(),
       }, true);
@@ -6489,7 +6491,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     l.carriedOn = true;
     this.setBubble(l, 'Carrying on after a tool did not return');
     // Next microtask: the runner marks itself idle just after the error, which would clear the new turn's busy flag.
-    queueMicrotask(() => void this.startTurn(l, UNFINISHED_TOOL_NOTE).catch((err: Error) => this.fail(l, err.message)));
+    const replyTo = l.replyTo ?? undefined;
+    queueMicrotask(() => void this.startTurn(l, UNFINISHED_TOOL_NOTE, [], [], replyTo).catch((err: Error) => this.fail(l, err.message)));
     return true;
   }
 
@@ -7276,7 +7279,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   }
 
   /** Starts a turn, which may post only in the Slack channels given: none, unless the owner's own message picked them. */
-  private startTurn(l: LiveAgent, text: string, files?: PromptFile[], channels: SlackChannel[] = [], replyTo?: ReplyTo): Promise<void> {
+  private startTurn(l: LiveAgent, text: string, files?: PromptFile[], channels: SlackChannel[] = [], replyTo?: string): Promise<void> {
     l.turnChannels = channels;
     l.replyTo = replyTo ?? null;
     return l.runner.prompt(text, files);
@@ -7310,7 +7313,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     files: PromptFile[] = [],
     shown: string | null = text,
     channels: SlackChannel[] = [],
-    replyTo?: ReplyTo,
+    replyTo?: string,
   ): Promise<void> {
     const needsBrief = (l.record.adopted || l.record.builtInPam || !!l.record.needsBrief) && !l.record.chatId;
     let said!: () => void;
