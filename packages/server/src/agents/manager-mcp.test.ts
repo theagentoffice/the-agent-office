@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { PreviewState } from '../protocol.js';
 import type { PrRun } from '../preview-pr.js';
 
@@ -14,7 +18,7 @@ process.env.HOME = home;
 const { EventBus } = await import('../bus.js');
 const { DEFAULT_CONFIG } = await import('../config.js');
 const { openDb, Repositories } = await import('../db/index.js');
-const { listMcpServers, recordMcpError, setMcpServerSetting, syncMcpServers } = await import('../skills/mcp.js');
+const { addMcpServer, listMcpServers, recordMcpError, removeMcpServer, setMcpServerSetting, syncMcpServers } = await import('../skills/mcp.js');
 const { getGlobalSkillsDir, setLibraryRepos, setSkillRequired } = await import('../skills/library.js');
 const { makePermissionRequest } = await import('./events.js');
 const { AgentManager, PAM_ID } = await import('./manager.js');
@@ -300,6 +304,52 @@ describe("The user's MCP servers for workers", () => {
     assert.equal(manager.userTools('a-ada', 'echo'), null);
     setMcpServerSetting('global/echo', { on: true });
     await manager.shutdown();
+  });
+
+  it('gives a session a web server added in the office, with its headers, beside the synced ones, until it is turned off', async () => {
+    const auth: Array<string | undefined> = [];
+    const web = createServer((req, res) => {
+      auth.push(req.headers.authorization);
+      const server = new Server({ name: 'notes', version: '1.0.0' }, { capabilities: { tools: {} } });
+      server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{ name: 'note', inputSchema: { type: 'object' } }] }));
+      server.setRequestHandler(CallToolRequestSchema, async (r) => ({ content: [{ type: 'text', text: `noted ${String(r.params.arguments?.text)}` }] }));
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      res.on('close', () => void server.close());
+      void server.connect(transport).then(() => transport.handleRequest(req, res));
+    });
+    await new Promise<void>((r) => web.listen(0, '127.0.0.1', r));
+    const { port } = web.address() as AddressInfo;
+    const key = addMcpServer({ name: 'notes', url: `http://127.0.0.1:${port}/mcp`, headers: [{ name: 'Authorization', value: 'Bearer notes-key' }] });
+    const { manager, live } = office();
+    const sessionServers = async (record = live.record) => {
+      const runner = manager['makeRunner'](record, null) as unknown as { opts: RunnerOptions };
+      return (await runner.opts.mcpServers!()).map((s) => [s.name, new URL(s.url).pathname]);
+    };
+    try {
+      // Added off, as the MCPs tab adds it.
+      assert.ok(!(await sessionServers()).some(([name]) => name === 'notes'));
+
+      setMcpServerSetting(key, { on: true, askFirst: false });
+      const servers = await sessionServers();
+      assert.ok(servers.some(([name]) => name === 'office'));
+      assert.ok(servers.some(([name, path]) => name === 'echo' && path === '/api/mcp/user/a-ada/echo'));
+      assert.ok(servers.some(([name, path]) => name === 'notes' && path === '/api/mcp/user/a-ada/notes'));
+      const tools = manager.userTools('a-ada', 'notes')!;
+      assert.deepEqual((await tools.listTools()).map((t) => t.name), ['note']);
+      assert.equal(text(await tools.callTool('note', { text: 'hi' })), 'noted hi');
+      assert.ok(auth.length > 0 && auth.every((a) => a === 'Bearer notes-key'), auth.join(', '));
+
+      assert.ok(!(await sessionServers({ ...live.record, id: PAM_ID, builtInPam: true })).some(([name]) => name === 'notes'));
+
+      setMcpServerSetting(key, { on: false });
+      assert.ok(!(await sessionServers()).some(([name]) => name === 'notes'));
+      assert.equal(manager.userTools('a-ada', 'notes'), null);
+    } finally {
+      await manager.shutdown();
+      removeMcpServer(key);
+      web.closeAllConnections();
+      await new Promise((r) => web.close(r));
+    }
   });
 });
 
