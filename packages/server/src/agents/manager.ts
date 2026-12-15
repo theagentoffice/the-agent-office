@@ -830,6 +830,11 @@ export const ASKS_FOR_GOAL = new RegExp(
 /** The meta key holding the chat Pam was last told pamGoalsBrief in. */
 const PAM_GOALS_CHAT_KEY = 'pam_goals_chat';
 
+interface ReplyTo {
+  id: string;
+  name: string;
+}
+
 interface LiveAgent {
   record: Agent;
   runner: AgentRunner;
@@ -839,7 +844,7 @@ interface LiveAgent {
    * none for the office's and teammates' messages, already in the chat and
    * with no Send now.
    */
-  queued: Array<{ text: string; files: PromptFile[]; channels?: SlackChannel[]; waiting?: WaitingMessage }>;
+  queued: Array<{ text: string; files: PromptFile[]; channels?: SlackChannel[]; waiting?: WaitingMessage; replyTo?: ReplyTo }>;
   /**
    * The Slack channels the owner picked in the message that started this
    * turn, the only ones post_to_slack may post in (issue #564). None for a
@@ -927,6 +932,7 @@ interface LiveAgent {
   reviewOutcome?: 'approved' | 'needs_user';
   /** A helper reported back with helper_done, so it leaves once its turn ends. */
   helperDone?: boolean;
+  replyTo?: ReplyTo | null;
   /** A helper: every message it and its lead have sent each other. In memory only. */
   helperMessages?: number;
   /** A helper: how many messages the pair may reach before the user is asked; the cap, raised by each Allow more. */
@@ -3930,9 +3936,11 @@ export class AgentManager {
    * Deliver an inter-worker message to the recipient.
    * The message appears in the recipient's chat with a sender label.
    */
-  private deliverInterWorkerMessage(message: InterWorkerMessage): void {
+  private deliverInterWorkerMessage(message: InterWorkerMessage, forwarded = false): void {
     const recipient = this.live.get(message.toId);
     if (!recipient) return;
+    const from = this.live.get(message.fromId);
+    if (from?.replyTo?.id === message.toId) from.replyTo = null;
 
     // Format the message for the recipient
     let text: string;
@@ -3972,9 +3980,16 @@ export class AgentManager {
         break;
 
       case 'handoff':
-        text = `**From ${message.fromName}:**\n\n${message.note || ''}`;
+        text = forwarded
+          ? `**From ${message.fromName} (their reply, passed on by the office):**\n\n${message.note || ''}`
+          : `**From ${message.fromName}:**\n\n${message.note || ''}`;
         if (message.files?.length) {
           text += `\n\nAttached files: ${message.files.join(', ')}`;
+        }
+        if (!forwarded) {
+          text += message.fromId === PAM_ID
+            ? '\n\nTo reply, use the office tell_pam tool.'
+            : `\n\nTo reply, use the office message_worker tool with worker_id ${message.fromId}.`;
         }
         break;
 
@@ -4009,7 +4024,9 @@ export class AgentManager {
             ? `Told Pam: "${truncate(message.note || '', 60)}"`
             : message.kind === 'helper_done'
               ? `Reported back to ${message.toName}.`
-              : `Sent message to ${message.toName}.`;
+              : forwarded
+                ? `Passed your reply on to ${message.toName}.`
+                : `Sent message to ${message.toName}.`;
       this.say(sender.record.id, 'tool', ack);
     }
 
@@ -4024,7 +4041,8 @@ export class AgentManager {
     // A decision that ends the review is for the record, not something to act on.
     if (message.kind === 'findings' && message.outcome !== 'changes_requested') return;
 
-    void this.promptWith(recipient, text)
+    const replyTo = message.kind === 'handoff' && !forwarded ? { id: message.fromId, name: message.fromName } : undefined;
+    void this.promptWith(recipient, text, replyTo)
       .then(() => {
         if (message.kind === 'findings' && recipient.record.status === 'working') {
           this.setStatus(recipient, 'fixing_findings', 'Fixing review findings');
@@ -4074,19 +4092,19 @@ export class AgentManager {
    * Hands an office message to the recipient's agent, already recorded in its
    * chat: a sleeping worker is woken, a busy or starting one reads it next turn.
    */
-  private async promptWith(l: LiveAgent, text: string): Promise<void> {
+  private async promptWith(l: LiveAgent, text: string, replyTo?: ReplyTo): Promise<void> {
     this.refuseIfClosing(l);
     await this.settled(l);
     this.refuseIfClosing(l);
     text = this.takeIdentityNote(l) + this.takeWorktreeNote(l) + text;
     if (l.runner.isBusy || l.waking || l.record.status === 'starting') {
-      l.queued.push({ text, files: [] });
+      l.queued.push({ text, files: [], replyTo });
       this.bus.emit({ type: 'agent.updated', agent: this.view(l) });
       return;
     }
-    if (!l.runner.isStarted) return this.wake(l, text, [], [], null);
+    if (!l.runner.isStarted) return this.wake(l, text, [], [], null, [], replyTo);
     l.turnText = '';
-    await this.startTurn(l, text);
+    await this.startTurn(l, text, [], [], replyTo);
     this.setStatus(l, l.record.reviewingId ? 'reviewing' : 'working', 'Reading a message');
   }
 
@@ -5958,6 +5976,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
 
   private onTurnEnd(l: LiveAgent, stop = ''): void {
     const text = this.endTurn(l);
+    const replyTo = l.replyTo;
+    l.replyTo = null;
     l.carriedOn = false;
 
     // The CLI can end a turn on its own failed request, after whatever the
@@ -5972,6 +5992,17 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     if (failed && !l.reviewOutcome && !l.helperDone) {
       this.fail(l, failed.error);
       return;
+    }
+    if (replyTo && shown && !l.cancelling) {
+      this.deliverInterWorkerMessage({
+        kind: 'handoff',
+        fromId: l.record.id,
+        fromName: l.record.name,
+        toId: replyTo.id,
+        toName: replyTo.name,
+        note: shown,
+        createdAt: new Date().toISOString(),
+      }, true);
     }
 
     this.maybeRetitle(l);
@@ -6001,7 +6032,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         return;
       }
       const from = l.record.conversationId;
-      void this.startTurn(l, this.takeWorktreeNote(l) + next.text, next.files, next.channels).then(() => this.delivered(l, next, from), (err: Error) => this.undelivered(l, next, from, err));
+      void this.startTurn(l, this.takeWorktreeNote(l) + next.text, next.files, next.channels, next.replyTo).then(() => this.delivered(l, next, from), (err: Error) => this.undelivered(l, next, from, err));
       this.setStatus(l, l.record.status === 'fixing_findings' ? 'fixing_findings' : 'working', 'Picking up your note');
       return;
     }
@@ -6270,7 +6301,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     if (finished) l.compacted = true;
     if (next !== undefined) {
       const from = l.record.conversationId;
-      void this.startTurn(l, next.text, next.files, next.channels).then(() => this.delivered(l, next, from), (err: Error) => this.undelivered(l, next, from, err));
+      void this.startTurn(l, next.text, next.files, next.channels, next.replyTo).then(() => this.delivered(l, next, from), (err: Error) => this.undelivered(l, next, from, err));
       this.setStatus(l, 'working', 'Picking up your note');
       return;
     }
@@ -7245,8 +7276,9 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   }
 
   /** Starts a turn, which may post only in the Slack channels given: none, unless the owner's own message picked them. */
-  private startTurn(l: LiveAgent, text: string, files?: PromptFile[], channels: SlackChannel[] = []): Promise<void> {
+  private startTurn(l: LiveAgent, text: string, files?: PromptFile[], channels: SlackChannel[] = [], replyTo?: ReplyTo): Promise<void> {
     l.turnChannels = channels;
+    l.replyTo = replyTo ?? null;
     return l.runner.prompt(text, files);
   }
 
@@ -7278,6 +7310,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     files: PromptFile[] = [],
     shown: string | null = text,
     channels: SlackChannel[] = [],
+    replyTo?: ReplyTo,
   ): Promise<void> {
     const needsBrief = (l.record.adopted || l.record.builtInPam || !!l.record.needsBrief) && !l.record.chatId;
     let said!: () => void;
@@ -7314,11 +7347,11 @@ Do NOT save facts specific to this one ticket. The office will show you related 
           // Queued rather than sent: onTurnEnd delivers it once the brief lands.
           // Ahead of anything sent while the worker was waking. Already in the
           // chat, so it does not wait above the input.
-          l.queued.unshift({ text, files, channels });
+          l.queued.unshift({ text, files, channels, replyTo });
           await this.startTurn(l, brief);
           this.setStatus(l, 'working', 'Reading the ticket');
         } else {
-          await this.startTurn(l, text, files, channels);
+          await this.startTurn(l, text, files, channels, replyTo);
           this.setStatus(l, 'working', 'Reading your message');
         }
         this.bus.emit({ type: 'agent.updated', agent: this.view(l) });
@@ -9853,7 +9886,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
 
   /** A message that waited for Pam's turn to end, read by a fresh session on the same chat that lists her goal tools. */
   private async rewakePam(l: LiveAgent, next: LiveAgent['queued'][number]): Promise<void> {
-    await this.wake(l, next.text, next.waiting?.attachments ?? [], next.files, next.waiting?.text ?? null, next.channels ?? []);
+    await this.wake(l, next.text, next.waiting?.attachments ?? [], next.files, next.waiting?.text ?? null, next.channels ?? [], next.replyTo);
   }
 
   /** Adds to what Pam is told with the user's next message. */

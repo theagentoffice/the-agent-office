@@ -5159,6 +5159,68 @@ describe('Pam, the built-in secretary', () => {
     assert.doesNotMatch(bo!.runner.prompts[0]!, /at your request/);
   });
 
+  it('tells the recipient how to reply to the sender', async () => {
+    const { manager, workers } = office(['Ivo', 'Dee']);
+    const [ivo, dee] = workers;
+    await dee!.runner.start();
+    await manager.officeTools(ivo!.id)!.callTool('message_worker', { worker_id: 'Dee', message: 'Which port?' });
+    assert.match(dee!.runner.prompts[0]!, /message_worker[\s\S]*a-ivo/);
+    await manager.officeTools(ivo!.id)!.callTool('message_worker', { worker_id: 'Dee', message: 'Which port?' });
+    await manager.officeTools(PAM_ID)!.callTool('message_worker', { worker_id: 'Dee', message: 'Which port?' });
+    assert.match(dee!.runner.prompts[2]!, /tell_pam/);
+  });
+
+  it('forwards a reply given only in chat to the sender, once', async () => {
+    const { manager, workers } = office(['Ivo', 'Dee']);
+    const [ivo, dee] = workers;
+    await ivo!.runner.start();
+    await dee!.runner.start();
+    await manager.officeTools(ivo!.id)!.callTool('message_worker', { worker_id: 'Dee', message: 'Which port?' });
+    dee!.runner.send({ kind: 'text_delta', text: 'Port 4318.' });
+    dee!.runner.send({ kind: 'turn_end', text: 'end_turn' });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(ivo!.runner.prompts.length, 1);
+    assert.match(ivo!.runner.prompts[0]!, /From Dee[\s\S]*Port 4318\./);
+
+    ivo!.runner.send({ kind: 'text_delta', text: 'Thanks.' });
+    ivo!.runner.send({ kind: 'turn_end', text: 'end_turn' });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(dee!.runner.prompts.length, 1);
+  });
+
+  it('does not forward when the recipient replied with a tool', async () => {
+    const { manager, workers } = office(['Ivo', 'Dee']);
+    const [ivo, dee] = workers;
+    await ivo!.runner.start();
+    await dee!.runner.start();
+    await manager.officeTools(ivo!.id)!.callTool('message_worker', { worker_id: 'Dee', message: 'Which port?' });
+    await manager.officeTools(dee!.id)!.callTool('message_worker', { worker_id: 'Ivo', message: 'Port 4318.' });
+    dee!.runner.send({ kind: 'text_delta', text: 'Told Ivo.' });
+    dee!.runner.send({ kind: 'turn_end', text: 'end_turn' });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(ivo!.runner.prompts.length, 1);
+    assert.match(ivo!.runner.prompts[0]!, /Port 4318\./);
+  });
+
+  it('forwards the reply of a busy recipient after the turn that read the message', async () => {
+    const { manager, workers } = office(['Ivo', 'Dee']);
+    const [ivo, dee] = workers;
+    await ivo!.runner.start();
+    await dee!.runner.start();
+    dee!.runner.send({ kind: 'text_delta', text: 'Working on the ticket.' });
+    await manager.officeTools(ivo!.id)!.callTool('message_worker', { worker_id: 'Dee', message: 'Which port?' });
+    dee!.runner.send({ kind: 'turn_end', text: 'end_turn' });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(ivo!.runner.prompts.length, 0);
+    assert.equal(dee!.runner.prompts.length, 1);
+
+    dee!.runner.send({ kind: 'text_delta', text: 'Port 4318.' });
+    dee!.runner.send({ kind: 'turn_end', text: 'end_turn' });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(ivo!.runner.prompts.length, 1);
+    assert.match(ivo!.runner.prompts[0]!, /Port 4318\./);
+  });
+
   it('still rate-limits a worker messaging other workers', async () => {
     const { manager, workers } = office(['Ada', 'Bo']);
     const [ada, bo] = workers;
