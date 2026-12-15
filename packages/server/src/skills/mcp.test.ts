@@ -263,6 +263,9 @@ describe('MCP servers added in the office', () => {
     bad({ name: 'x', url: 'not a url' }, /web address/);
     bad({ name: 'x', url: 'ftp://x.dev/mcp' }, /https:\/\/ or http:\/\//);
     bad({ name: 'x', url: 'http://mcp.example.com', headers: [{ name: 'Authorization', value: 'Bearer t' }] }, /Use https:\/\//);
+    bad({ name: 'x', url: 'https://ghp_secret@mcp.example.com/mcp' }, /Leave the key out of the address/);
+    bad({ name: 'x', url: 'https://user:pass@mcp.example.com/mcp' }, /Leave the key out of the address/);
+    assert.throws(() => updateMcpServer('global/acme', { url: 'https://ghp_secret@mcp.acme.dev/mcp' }), /Leave the key out of the address/);
     bad({ name: 'x', url: 'https://x.dev/mcp', headers: 'Authorization: x' }, /list of names and values/);
     bad({ name: 'x', url: 'https://x.dev/mcp', headers: [{ name: 'Bad Name', value: 'v' }] }, /not a header name/);
     bad({ name: 'x', url: 'https://x.dev/mcp', headers: [{ name: 'A', value: 'v\nB: w' }] }, /on one line/);

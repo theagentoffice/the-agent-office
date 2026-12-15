@@ -80,6 +80,7 @@ describe('MCP servers added in the office, over HTTP', () => {
     await bad('POST', { name: 'x', url: 'https://x.test/mcp', headers: { A: '1' } }, /headers must be a list/);
     await bad('POST', { name: 'x', url: 'https://x.test/mcp', headers: [{ name: 'A', value: 1 }] }, /headers must be a list/);
     await bad('POST', { name: 'x', url: 'http://mcp.example.com', headers: [{ name: 'Authorization', value: 'Bearer t' }] }, /Use https:\/\//);
+    await bad('POST', { name: 'x', url: 'https://ghp_secret@x.test/mcp' }, /Leave the key out of the address/);
     await bad('PATCH', { name: 'y' }, /key is required/);
     await bad('PATCH', { key: 'global/x', on: true }, /Unknown field: on/);
     assert.equal((await call('GET', '/api/user-mcp')).json().servers.length, 0);

@@ -552,6 +552,8 @@ function addedServer(input: AddedMcpServerInput, state: McpState, saved: McpServ
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new McpInputError('The address must start with https:// or http://.');
   // Over plain http its headers, keys and all, would cross the network unencrypted. Only this Mac may use it.
   if (parsed.protocol === 'http:' && !LOOPBACK.test(parsed.hostname)) throw new McpInputError('Use https:// for a server that is not on this Mac.');
+  // A key before the @, such as https://ghp_…@host, would be shown in the list as it is; headers are masked.
+  if (parsed.username || parsed.password) throw new McpInputError('Leave the key out of the address, before the @, and add it as a header instead, such as Authorization.');
 
   let headers: Record<string, string> = saved?.headers ?? {};
   if (input.headers !== undefined) {
