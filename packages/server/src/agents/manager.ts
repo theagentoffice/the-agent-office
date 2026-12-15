@@ -3943,13 +3943,13 @@ export class AgentManager {
    * Deliver an inter-worker message to the recipient.
    * The message appears in the recipient's chat with a sender label.
    */
-  private deliverInterWorkerMessage(message: InterWorkerMessage, forwarded = false, wantsReply = !forwarded && (message.kind === 'handoff' || message.kind === 'tell_pam')): void {
+  private deliverInterWorkerMessage(message: InterWorkerMessage, forwarded = false, hireAsk = false): void {
     const recipient = this.live.get(message.toId);
     if (!recipient) return;
     const from = this.live.get(message.fromId);
-    const replying = from?.replyTo === message.toId;
+    const replying = !hireAsk && from?.replyTo === message.toId;
     if (from && replying) from.replyTo = null;
-    const asks = wantsReply && !replying;
+    const asks = !forwarded && !hireAsk && !replying && (message.kind === 'handoff' || message.kind === 'tell_pam');
 
     // Format the message for the recipient
     let text: string;
@@ -5141,7 +5141,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
           toName: 'Pam',
           note: hireAskNote(id, ask),
           createdAt: new Date().toISOString(),
-        }, false, false);
+        }, false, true);
         return ok(`Asked Pam to hire someone (request ${id}). Pam asks the user which repo to start in, with yours as her suggestion; the task, model and effort reach the hire as you gave them.`);
       }
 

@@ -248,6 +248,17 @@ describe('a worker answering a message from another worker', () => {
     assert.equal(ivo.runner.prompts.length, 0);
   });
 
+  it('still passes the answer on when the worker asks for a hire first', async () => {
+    const { manager, pam, ivo, message } = office();
+    await message(PAM_ID, 'Ivo', 'How is it going?');
+    await manager.officeTools('a-ivo')!.callTool('request_hire', { task: 'Fix the API' });
+    const asked = pam.runner.prompts.length;
+    answer(ivo.runner, 'Nearly done.');
+    await settle();
+    assert.equal(pam.runner.prompts.length, asked + 1);
+    assert.match(pam.runner.prompts.at(-1)!, /From Ivo \(their reply, passed on by the office\)[\s\S]*Nearly done\./);
+  });
+
   it('is held back past a lead and helper’s cap, and the lead raises a hand', async () => {
     const { ivo, dee, message } = office();
     dee.live.record.helpingId = 'a-ivo';
