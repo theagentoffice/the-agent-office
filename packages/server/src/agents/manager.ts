@@ -5995,7 +5995,10 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     }
     const replyTo = l.replyTo ? this.live.get(l.replyTo) : undefined;
     l.replyTo = null;
-    if (replyTo && shown && !l.cancelling && !this.heldAtHelperCap(l, replyTo, shown)) {
+    if (replyTo && shown && !l.cancelling && this.isRateLimited(l)) {
+      this.say(l.record.id, 'tool', `Could not pass your reply on to ${replyTo.record.name}: rate limit reached.`);
+    } else if (replyTo && shown && !l.cancelling && !this.heldAtHelperCap(l, replyTo, shown)) {
+      this.recordInterWorkerMessage(l);
       this.deliverInterWorkerMessage({
         kind: 'handoff',
         fromId: l.record.id,

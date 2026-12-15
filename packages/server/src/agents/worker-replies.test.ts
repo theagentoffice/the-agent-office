@@ -17,6 +17,7 @@ const { DEFAULT_CONFIG } = await import('../config.js');
 const { openDb, Repositories } = await import('../db/index.js');
 const { AgentManager, PAM_ID } = await import('./manager.js');
 const { BaseRunner } = await import('./runner.js');
+const { INTER_WORKER_LIMITS } = await import('../protocol.js');
 
 after(() => rmSync(home, { recursive: true, force: true }));
 
@@ -171,6 +172,23 @@ describe('a worker answering a message from another worker', () => {
     await settle();
     assert.equal(ivo.runner.prompts.length, 1);
     assert.match(ivo.runner.prompts[0]!, /Port 4318\./);
+  });
+
+  it('is held back when the worker is at its message rate limit, and counts toward it', async () => {
+    const { manager, ivo, dee, message } = office();
+    await message('a-ivo', 'Dee', 'Which port?');
+    dee.live.interWorkerMessages = Array.from({ length: INTER_WORKER_LIMITS.rateLimit }, () => Date.now());
+    answer(dee.runner, 'Port 4318.');
+    await settle();
+    assert.equal(ivo.runner.prompts.length, 0);
+    assert.ok(manager['repos'].listMessages(0).some((m) => m.text === 'Could not pass your reply on to Ivo: rate limit reached.'));
+
+    dee.live.interWorkerMessages = [];
+    await message('a-ivo', 'Dee', 'And the host?');
+    answer(dee.runner, 'localhost.');
+    await settle();
+    assert.equal(ivo.runner.prompts.length, 1);
+    assert.equal(dee.live.interWorkerMessages.length, 1);
   });
 
   it('is held back past a lead and helper’s cap, and the lead raises a hand', async () => {
