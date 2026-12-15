@@ -64,6 +64,16 @@ const gitRepo = (name: string, origin: string | null = null): string => {
   return path;
 };
 
+/** What GitHub and the clone leave on this Mac for a repo a mission makes: a README on main, its origin on GitHub. */
+const madeRepo = (path: string, github: string): void => {
+  execFileSync('git', ['init', '-q', '-b', 'main', path]);
+  writeFileSync(join(path, 'README.md'), `# ${basename(path)}\n`);
+  execFileSync('git', ['-C', path, 'add', '.']);
+  execFileSync('git', ['-C', path, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'Initial commit']);
+  execFileSync('git', ['-C', path, 'update-ref', 'refs/remotes/origin/main', 'main']);
+  execFileSync('git', ['-C', path, 'remote', 'add', 'origin', `https://github.com/${github}.git`]);
+};
+
 const text = (r: CallToolResult) => (r.content as Array<{ text: string }>)[0]!.text;
 const settle = () => new Promise((r) => setTimeout(r, 20));
 /** Waits for a hire, which makes a worktree, to land: up to a minute, as a busy machine's git can be slow. */
@@ -187,6 +197,10 @@ describe('Pam as office manager (issue #72)', () => {
       const loop = await propose({ title: 'Loop', tasks: [t('A', [2]), t('B', [1])] });
       assert.equal(loop.isError, true);
       assert.match(text(loop), /Tasks #1 and #2 wait on each other in a loop/);
+      // #1 waits on #2, which runs after it in web: named once by its name and once by its path, it is one repo.
+      const back = await propose({ title: 'Back', tasks: [t('A', [2]), t('B', [], web)] });
+      assert.equal(back.isError, true);
+      assert.match(text(back), /Tasks #1 and #2 wait on each other in a loop, so none of them could start\. Tasks in one repo run in number order/);
       const big = await propose({ title: 'Big', tasks: [1, 2, 3, 4, 5, 6, 7].map((n) => t(`T${n}`)) });
       assert.equal(big.isError, true);
       assert.match(text(big), /at most 6 tasks, and this plan has 7/);
@@ -208,6 +222,99 @@ describe('Pam as office manager (issue #72)', () => {
       assert.match(text(await pam().callTool('goal_status', {})), /Dark mode \(Waiting for approval, 0 of 2 finished\)/);
     } finally {
       await manager.shutdown();
+    }
+  });
+
+  it("makes a plan's new repo as the user approves it, private on GitHub and on this Mac, and its task starts there", async () => {
+    const into = join(home, 'made-1');
+    const o = office((cfg) => {
+      cfg.repos.cloneInto = into;
+    });
+    o.repos.setMeta('pam_goals', '1');
+    // GitHub as gh would be, signed in as acme with no sitekit-api yet. A folder already there is what cloneRepo keeps, so making it here stands in for the clone too.
+    const made: string[] = [];
+    o.manager.repoMaker = {
+      login: async () => 'acme',
+      exists: async () => false,
+      create: async (github) => {
+        made.push(github);
+        madeRepo(join(into, 'sitekit-api'), github);
+      },
+    };
+    try {
+      const hire = o.manager.hire.bind(o.manager);
+      o.manager.hire = (req, hireOpts = {}) => hire(req, { ...hireOpts, worktree: true });
+      const proposed = await o.pam().callTool('propose_plan', { title: 'API', tasks: [{ title: 'Start the API', repo: 'sitekit-api', brief: 'Set it up', size: 'S' }], new_repos: [{ name: 'sitekit-api' }] });
+      assert.equal(proposed.isError, undefined, text(proposed));
+      assert.match(text(proposed), /Approving it makes acme\/sitekit-api, private on GitHub\./);
+      const [goal] = o.manager.goals.list();
+      const path = join(into, 'sitekit-api');
+      assert.deepEqual(goal!.newRepos, [{ github: 'acme/sitekit-api', path }]);
+      assert.equal(goal!.tasks[0]!.repo, path);
+      assert.ok(goal!.warnings.includes('sitekit-api is new, with no CI checks yet, so its PR needs a person to merge it.'));
+      assert.deepEqual(made, [], 'nothing is made before the user approves');
+
+      assert.equal((await o.manager.goalMessage({ type: 'goal.approve', goalId: goal!.id })).state, 'running');
+      assert.deepEqual(made, ['acme/sitekit-api']);
+      assert.ok(o.cfg.repos.known.some((r) => basename(r.path) === 'sitekit-api'), "it is among the office's repos");
+      await until(() => o.manager.listAgents().some((a) => a.goalId === goal!.id));
+      const worker = o.manager.listAgents().find((a) => a.goalId === goal!.id)!;
+      assert.equal(basename(worker.repoPath!), 'sitekit-api');
+      const runner = o.runners.find((r) => r === o.manager['live'].get(worker.id)!.runner)!;
+      assert.match(runner.prompts.join('\n'), /sitekit-api is new, made for this mission: it has only a README so far\./);
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+
+  it('refuses a new repo the office or GitHub has already, or while gh is signed out, and starts nothing when GitHub refuses or the plan changes meanwhile', async () => {
+    const into = join(home, 'made-2');
+    const o = office((cfg) => {
+      cfg.repos.cloneInto = into;
+    });
+    o.repos.setMeta('pam_goals', '1');
+    let login: string | null = null;
+    let onGitHub = false;
+    const maker = {
+      login: async () => login,
+      exists: async () => onGitHub,
+      create: async (_github: string): Promise<void> => {
+        throw new Error('GitHub refused: the account gh is signed in as can\'t make repos in acme.');
+      },
+    };
+    o.manager.repoMaker = maker;
+    try {
+      const plan = (newRepo: Record<string, unknown>, repo = 'fresh', title = 'New') => ({ title, tasks: [{ title: 'A', repo, brief: 'Do A', size: 'S' }], new_repos: [newRepo] });
+      const propose = async (args: Record<string, unknown>) => text(await o.pam().callTool('propose_plan', args));
+      assert.match(await propose(plan({ name: 'fresh' })), /Making fresh needs GitHub, and the office's gh is not signed in\./);
+      login = 'acme';
+      assert.match(await propose(plan({ name: basename(o.web) }, basename(o.web))), /The office already has a repo called web-\d+\. Name it as its tasks' repo, and leave it out of new_repos\./);
+      onGitHub = true;
+      assert.match(await propose(plan({ name: 'fresh', owner: 'acme-labs' })), /acme-labs\/fresh is already on GitHub\./);
+      onGitHub = false;
+      assert.equal(o.manager.goals.list().length, 0, 'nothing refused was saved');
+
+      // GitHub refuses as the user approves: nothing starts, and the plan waits as it was.
+      await propose(plan({ name: 'fresh' }));
+      const [goal] = o.manager.goals.list();
+      const approve = () => o.manager.goalMessage({ type: 'goal.approve', goalId: goal!.id });
+      await assert.rejects(approve(), /^GoalError: acme\/fresh couldn't be made on GitHub: GitHub refused/);
+      assert.equal(o.repos.getGoal(goal!.id)!.state, 'proposed');
+
+      // Pam changes the plan while the repo is made: it isn't the plan the user approved, so it waits for them.
+      maker.create = async (github) => {
+        const changed = await o.pam().callTool('update_plan', { goal_id: goal!.id, ...plan({ name: 'fresh' }, 'fresh', 'New, changed') });
+        assert.equal(changed.isError, undefined, text(changed));
+        madeRepo(join(into, 'fresh'), github);
+      };
+      await assert.rejects(approve(), /^GoalError: Mission \d+'s plan changed as you approved it\. Look over its card, and approve it again\./);
+      assert.equal(o.repos.getGoal(goal!.id)!.state, 'proposed');
+      assert.ok(!o.manager.listAgents().some((a) => a.goalId === goal!.id), 'nobody was hired');
+      // Approved again, the repo made the first time is used as it is.
+      maker.create = async () => assert.fail('made twice');
+      assert.equal((await approve()).state, 'running');
+    } finally {
+      await o.manager.shutdown();
     }
   });
 

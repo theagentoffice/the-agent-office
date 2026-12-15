@@ -497,7 +497,7 @@ describe('asking anything', () => {
     // This workspace covers web; the vault repo is kept out of Slack.
     cfg.slack.repos = { '/code/vault': NO_SLACK };
     const t = (n: number, title: string, repo: string, state: GoalTask['state']): GoalTask => ({ n, title, repo, brief: `Do ${title}`, after: [], size: 'M', state, reason: null, agentId: null, prUrl: null });
-    const goal = (id: number, title: string, tasks: GoalTask[]): Goal => ({ id, title, state: 'running', tasks, warnings: [], createdAt: '', updatedAt: '' });
+    const goal = (id: number, title: string, tasks: GoalTask[]): Goal => ({ id, title, state: 'running', tasks, warnings: [], newRepos: [], createdAt: '', updatedAt: '' });
     svc.attach({
       ideas,
       target: () => ({ project: 'RPT', issueType: 'User Story' }),

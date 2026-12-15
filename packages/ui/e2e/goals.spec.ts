@@ -94,7 +94,7 @@ async function open(page: Page, view: string, fill: (snapshot: { agents: Row[]; 
 
 /** A goal mid-way, with Ava and Ben on two of its tasks, for the worker tags. */
 const fakeGoal = {
-  id: 90, title: 'Search page', state: 'running', warnings: [], createdAt: '2026-12-12T09:00:00Z', updatedAt: '2026-12-12T10:00:00Z',
+  id: 90, title: 'Search page', state: 'running', warnings: [], newRepos: [], createdAt: '2026-12-12T09:00:00Z', updatedAt: '2026-12-12T10:00:00Z',
   tasks: [
     { n: 1, title: 'Search index', repo: '/code/sitekit', brief: 'x', after: [], size: 'S', state: 'done', reason: null, agentId: 'cara', prUrl: null },
     { n: 2, title: 'Search box', repo: '/code/sitekit', brief: 'x', after: [1], size: 'M', state: 'working', reason: null, agentId: 'ava', prUrl: null },
@@ -225,6 +225,37 @@ test.describe('Missions (goals)', () => {
     await expect(goals.locator('.goal-task').nth(1)).not.toContainText('opens the PR');
     await goals.locator('.goal-task').nth(1).getByRole('button', { name: 'Open chat' }).click();
     await expect(page.locator('#aName')).toHaveText('Ava');
+  });
+
+  test('explains what a mission is, open at first, and keeps it folded away once the user closes it', async ({ page }) => {
+    await open(page, 'classic', withGoalWorkers);
+    const goals = page.locator('#goalsPanel');
+    const showMissions = async () => {
+      if (await page.locator('#workersPanel').isHidden()) await page.locator('#openWorkers').dispatchEvent('click');
+      await page.locator('#workersPanel .side-tabs').getByRole('tab', { name: 'Missions' }).click();
+      await expect(goals).toBeVisible();
+    };
+    await showMissions();
+    const about = goals.locator('.goals-about');
+    await expect(about).toHaveJSProperty('open', true);
+    await expect(about).toContainText('Work bigger than one task');
+    // New mission spans the list, as wide as the missions under it.
+    const width = async (sel: string) => Math.round((await goals.locator(sel).first().boundingBox())!.width);
+    expect(await width('.goals-new')).toBe(await width('.goal-row'));
+
+    await about.locator('summary').click();
+    await expect(about).toHaveJSProperty('open', false);
+    await expect(about.getByText('Work bigger than one task')).toBeHidden();
+    await page.reload();
+    await expect(page.locator('#startup')).toHaveClass(/done/, { timeout: 30_000 });
+    for (const sel of ['.standup-close:visible', '.guide-skip:visible']) {
+      const button = page.locator(sel).first();
+      if (await button.isVisible()) await button.click();
+    }
+    await showMissions();
+    await expect(about).toHaveJSProperty('open', false);
+    await about.locator('summary').click();
+    await expect(about).toHaveJSProperty('open', true);
   });
 
   test('shows the goal tag over a goal worker in the Office view, and reads it out on its nameplate', async ({ page }) => {

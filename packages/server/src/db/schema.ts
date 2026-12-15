@@ -766,6 +766,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE agents ADD COLUMN goal_id INTEGER;
   ALTER TABLE messages ADD COLUMN goal_id INTEGER;
   `,
+
+  // 59 — A goal's plan can name repos to make as it is approved (issue #72):
+  // each one's owner/name on GitHub and where it goes on this Mac.
+  `ALTER TABLE goals ADD COLUMN new_repos TEXT NOT NULL DEFAULT '[]';`,
 ];
 
 export function migrate(db: Database): void {

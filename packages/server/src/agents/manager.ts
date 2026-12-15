@@ -16,6 +16,7 @@ import type {
   WaitingMessage,
   AgentKind,
   Goal,
+  GoalNewRepo,
   GoalStep,
   GoalTaskAction,
   BackgroundCommand,
@@ -135,7 +136,7 @@ import { enabledRunners, expandPath, notesRoot, rememberRepo, repoAutomation, re
 import { autoCompactFor, runnerDefault } from './runner-settings.js';
 import { belowCompact, CHECKPOINT_PROMPT, COMPACT_PROMPT, compactDue, isRestartPrompt, restartPrompt } from './compact.js';
 import { describeRepo, forgetRepoCache, listRepos } from '../git/repos.js';
-import { cloneRepo, findCloned, parseRepoRef } from '../git/clone.js';
+import { cloneRepo, cloneRoot, findCloned, ghRepoMaker, parseRepoRef, type RepoMaker } from '../git/clone.js';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../bus.js';
 import type { Game } from '../game/index.js';
@@ -198,7 +199,7 @@ import type { ReplayBrowser } from '../bug-report-replay.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { BUG_REPORT_TOOLS, callBugReportTool, fixPassed, reproduced } from './bug-report-tools.js';
 import { PrWatcher, describeProblem, parsePrUrl, reviewLessonNote, type GitHubApi, type MergeReadiness, type PrEvent, type PrClosedEvent, type PrPollReport, type PrProblem } from './pr-watcher.js';
-import { GoalError, GoalRunner, readPlan, taskBrief, type Plan } from './goals.js';
+import { GoalError, GoalRunner, readPlan, refuseLoop, taskBrief, type Plan } from './goals.js';
 
 /** Sixteen seats, matching the four pods of four desks in the scene. Each space has its own. */
 const DESK_COUNT = 16;
@@ -779,6 +780,18 @@ function planProperties(maxTasks: number): Record<string, object> {
         required: ['title', 'repo', 'brief', 'size'],
       },
     },
+    new_repos: {
+      type: 'array',
+      description: "Repos to make for the mission, only when the user wants a new repo or none of list_repos fits. Name each as its tasks' repo. When the user approves the plan, the office makes it private on GitHub with only a README, and puts it on this Mac among the office's repos. Give the whole list again with update_plan.",
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Its name on GitHub, such as sitekit-api' },
+          owner: { type: 'string', description: 'A GitHub organisation to make it in, only when the user names one. Otherwise it is made under the account the office pushes as.' },
+        },
+        required: ['name'],
+      },
+    },
   };
 }
 
@@ -788,7 +801,7 @@ function planProperties(maxTasks: number): Record<string, object> {
  * spends no tokens on them.
  */
 export function pamGoalsBrief(maxTasks: number): string {
-  return `As office manager, you run missions. Call them missions with the user, as the office does; your tools call them goals. When the user wants something bigger than one worker's task, plan it as a mission with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's part in one repo from list_repos, with a rough size (S, M or L). Tasks in the same repo run one after another in plan order, each building on the branch of the one before, with no PR of their own; the last one in each repo opens the mission's one PR there. Use after for tasks in other repos that must be finished first. Keep the tasks few. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks before it are finished, and merges each repo's PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where missions stand with goal_status. The office notes blockers, failures and finished missions in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
+  return `As office manager, you run missions. Call them missions with the user, as the office does; your tools call them goals. When the user wants something bigger than one worker's task, plan it as a mission with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's part in one repo from list_repos, with a rough size (S, M or L). Tasks in the same repo run one after another in plan order, each building on the branch of the one before, with no PR of their own; the last one in each repo opens the mission's one PR there. Use after for tasks in other repos that must be finished first. When the user wants a new repo, or none of list_repos fits the work, list it in new_repos and name it as its tasks' repo: approving the plan makes it, private on GitHub, and its PR needs the user to merge it, as it has no checks yet. Keep the tasks few. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks before it are finished, and merges each repo's PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where missions stand with goal_status. The office notes blockers, failures and finished missions in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
 }
 
 /** The meta key set once the user has asked Pam about goals, so her goal tools stay hers. */
@@ -1063,6 +1076,10 @@ export class AgentManager {
   private github: { api: GitHubApi; accounts: () => Promise<RepoGitHubAccounts[]> } | null = null;
   /** The goals Pam plans and the office runs (issue #72). */
   readonly goals: GoalRunner;
+  /** GitHub as a goal's new repos need it: gh's sign-in, by default. */
+  repoMaker: RepoMaker = ghRepoMaker;
+  /** A goal's new repos being made as it is approved, so a second click waits on the first rather than making them twice. */
+  private readonly makingRepos = new Map<number, Promise<void>>();
 
   constructor(
     private readonly cfg: Config,
@@ -4282,7 +4299,7 @@ export class AgentManager {
         const { maxTasks } = this.cfg.goals;
         tools.push({
           name: 'propose_plan',
-          description: `Propose a mission: work bigger than one task, as at most ${maxTasks} tasks, each one worker's part in one repo. Tasks in one repo run one after another, each building on the branch of the one before, with no PR of their own; the last one in each repo opens the mission's one PR there. The office shows the user the plan as a card with Approve and start, Edit and Discard, and warns about any repo whose PR can never merge itself. Nothing starts until they approve. A loop of tasks waiting on each other, too many tasks or an unknown repo is refused.`,
+          description: `Propose a mission: work bigger than one task, as at most ${maxTasks} tasks, each one worker's part in one repo. Tasks in one repo run one after another, each building on the branch of the one before, with no PR of their own; the last one in each repo opens the mission's one PR there. The office shows the user the plan as a card with Approve and start, Edit and Discard, and warns about any repo whose PR can never merge itself. Nothing starts until they approve, and the repos in new_repos are made only then. A loop of tasks waiting on each other, too many tasks or an unknown repo is refused.`,
           inputSchema: { type: 'object' as const, properties: planProperties(maxTasks), required: ['title', 'tasks'] },
         });
         tools.push({
@@ -9863,16 +9880,51 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     this.bus.emit({ type: 'agent.message', message });
   }
 
-  /** A plan Pam gave, read and with each task's repo found among the office's own, plus why any of them could never merge itself. */
-  private async checkPlan(args: Record<string, unknown>): Promise<{ plan: Plan; repos: string[]; warnings: string[] }> {
+  /**
+   * A plan Pam gave, read and with each task's repo found among the office's
+   * own or the plan's new ones, plus why any of them could never merge itself.
+   */
+  private async checkPlan(args: Record<string, unknown>): Promise<{ plan: Plan; repos: string[]; warnings: string[]; newRepos: GoalNewRepo[] }> {
     const plan = readPlan(args, this.cfg.goals.maxTasks);
+    const newRepos = await this.planNewRepos(plan);
     const repos: string[] = [];
     for (const [i, task] of plan.tasks.entries()) {
-      const found = task.repo === GLOBAL_REPO ? { error: 'Use list_repos to see them.' } : await this.memoryRepo(task.repo);
+      const made = newRepos.find((r) => basename(r.path).toLowerCase() === task.repo.toLowerCase());
+      const found = made ?? (task.repo === GLOBAL_REPO ? { error: 'Use list_repos to see them.' } : await this.memoryRepo(task.repo));
       if ('error' in found) throw new GoalError(`Task #${i + 1}'s repo ${task.repo} is not one of the office's repos. ${found.error}`);
       repos.push(found.path);
     }
-    return { plan, repos, warnings: await this.mergeReadiness([...new Set(repos)]) };
+    // Two names can be one repo, as its name and its path: its number order counts for both.
+    refuseLoop(plan.tasks.map((t, i) => ({ after: t.after, repo: repos[i]! })));
+    const fresh = newRepos.map((r) => r.path);
+    const warnings = await this.mergeReadiness([...new Set(repos)].filter((p) => !fresh.includes(p)));
+    for (const r of newRepos) warnings.push(`${basename(r.path)} is new, with no CI checks yet, so its PR needs a person to merge it.`);
+    return { plan, repos, warnings, newRepos };
+  }
+
+  /**
+   * The plan's new repos, each with its owner on GitHub and where it goes on
+   * this Mac. Refuses one the office has already, one whose folder is taken,
+   * or one GitHub has, and any while gh isn't signed in to make them.
+   */
+  private async planNewRepos(plan: Plan): Promise<GoalNewRepo[]> {
+    if (!plan.newRepos.length) return [];
+    const known = await listRepos(this.cfg);
+    const root = cloneRoot(this.cfg);
+    let login: string | null | undefined;
+    const made: GoalNewRepo[] = [];
+    for (const r of plan.newRepos) {
+      if (known.some((k) => k.name.toLowerCase() === r.name.toLowerCase())) throw new GoalError(`The office already has a repo called ${r.name}. Name it as its tasks' repo, and leave it out of new_repos.`);
+      const path = join(root, r.name);
+      if (existsSync(path)) throw new GoalError(`${path} is already on this Mac. Pick another name for the new repo, or ask the user to add that folder to the office.`);
+      if (login === undefined) login = r.owner ? null : await this.repoMaker.login();
+      const owner = r.owner ?? login;
+      if (!owner) throw new GoalError(`Making ${r.name} needs GitHub, and the office's gh is not signed in. Ask the user to sign in with gh, or use a repo the office has.`);
+      const github = `${owner}/${r.name}`;
+      if (await this.repoMaker.exists(github)) throw new GoalError(`${github} is already on GitHub. Pick another name, or ask the user to add that repo to the office first.`);
+      made.push({ github, path });
+    }
+    return made;
   }
 
   /**
@@ -9932,15 +9984,16 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     const id = typeof args.goal_id === 'string' ? Number(args.goal_id) : args.goal_id;
     switch (name) {
       case 'propose_plan': {
-        const { plan, repos, warnings } = await this.checkPlan(args);
-        const goal = this.goals.propose(plan, repos, warnings);
+        const { plan, repos, warnings, newRepos } = await this.checkPlan(args);
+        const goal = this.goals.propose(plan, repos, warnings, newRepos);
         this.showPlan(goal);
+        const making = newRepos.length ? ` Approving it makes ${newRepos.map((r) => r.github).join(' and ')}, private on GitHub.` : '';
         const warned = warnings.length ? ` Its card warns: ${warnings.join(' ')}` : '';
-        return `Mission ${goal.id} is proposed. Its plan is in your chat as a card with Approve and start, Edit and Discard, and nothing starts until the user approves it.${warned}`;
+        return `Mission ${goal.id} is proposed. Its plan is in your chat as a card with Approve and start, Edit and Discard, and nothing starts until the user approves it.${making}${warned}`;
       }
       case 'update_plan': {
-        const { plan, repos, warnings } = await this.checkPlan(args);
-        const goal = this.goals.update(id as number, plan, repos, warnings);
+        const { plan, repos, warnings, newRepos } = await this.checkPlan(args);
+        const goal = this.goals.update(id as number, plan, repos, warnings, newRepos);
         this.showPlan(goal);
         return `Mission ${goal.id}'s plan changed. Its card is in your chat again, waiting for the user to approve it.`;
       }
@@ -9969,6 +10022,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     const step = GOAL_STEPS.find((s) => m.type === `goal.${s}`);
     if (!step && m.type !== 'goal.task.action') throw new GoalError(`type must be ${GOAL_STEPS.map((s) => `goal.${s}`).join(', ')} or goal.task.action.`);
     if (!Number.isInteger(m.goalId)) throw new GoalError('goalId must be a goal number.');
+    if (step === 'approve') await this.makeNewRepos(m.goalId);
     if (step) return this.goalAction(m.goalId, step);
     if (!Number.isInteger(m.n)) throw new GoalError('n must be a task number.');
     return this.goalTaskAction(m.goalId, m.n, m.action);
@@ -9980,6 +10034,53 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     const did = { approve: 'approved', discard: 'discarded', pause: 'paused', resume: 'resumed', cancel: 'cancelled' }[action];
     this.addPamNote(`[Office note: the user ${did} mission ${goal.id}, "${goal.title}".]`);
     return goal;
+  }
+
+  /**
+   * Makes the new repos of a plan the user is approving (issue #72), before
+   * any task starts: each private on GitHub, with a README to branch from, and
+   * on this Mac among the office's repos. Nothing is made for a plan that
+   * can't be approved now, and one Pam changed meanwhile waits for the user to
+   * look at it again.
+   */
+  private async makeNewRepos(id: unknown): Promise<void> {
+    const goal = this.goals.approvable(id);
+    const planOf = (g: Goal) => JSON.stringify([g.title, g.newRepos, g.tasks.map((t) => [t.title, t.repo, t.brief, t.after, t.size])]);
+    const approved = planOf(goal);
+    const making = this.makingRepos.get(goal.id) ?? (async () => {
+      for (const repo of goal.newRepos) await this.makeNewRepo(repo);
+    })();
+    this.makingRepos.set(goal.id, making);
+    try {
+      await making;
+    } finally {
+      this.makingRepos.delete(goal.id);
+    }
+    if (planOf(this.goals.get(goal.id)) !== approved) throw new GoalError(`Mission ${goal.id}'s plan changed as you approved it. Look over its card, and approve it again.`);
+  }
+
+  /** One new repo, made on GitHub unless it is on this Mac already, cloned, and added to the office's repos. */
+  private async makeNewRepo(repo: GoalNewRepo): Promise<void> {
+    if (!existsSync(join(repo.path, '.git'))) {
+      if (join(cloneRoot(this.cfg), basename(repo.path)) !== repo.path) {
+        throw new GoalError(`New repos now go to ${cloneRoot(this.cfg)}, not where this plan put ${basename(repo.path)}. Ask Pam to update the plan, then approve it.`);
+      }
+      try {
+        await this.repoMaker.create(repo.github);
+      } catch (err) {
+        throw new GoalError(`${repo.github} couldn't be made on GitHub: ${(err as Error).message}`);
+      }
+      try {
+        await cloneRepo(this.cfg, repo.github);
+      } catch (err) {
+        throw new GoalError(`${repo.github} is made on GitHub, but couldn't be put on this Mac: ${(err as Error).message} Approve again to try once more.`);
+      }
+    }
+    const made = await describeRepo(repo.path);
+    const rule = { path: made.path, baseBranch: made.baseBranch };
+    rememberRepo(rule);
+    if (!this.cfg.repos.known.some((r) => expandPath(r.path) === made.path)) this.cfg.repos.known = [...this.cfg.repos.known, rule];
+    forgetRepoCache();
   }
 
   /** Retry or Skip on one of a goal's tasks, from the Goals tab. */

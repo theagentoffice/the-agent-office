@@ -1,4 +1,5 @@
-import { basename } from 'node:path';
+import { existsSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import type { EventBus } from '../bus.js';
 import type { Repositories } from '../db/index.js';
 import { READY_FOR_REVIEW } from '../sources/work-source.js';
@@ -15,6 +16,7 @@ import {
   taskWaitsOn,
   type Agent,
   type Goal,
+  type GoalNewRepo,
   type GoalTask,
   type GoalTaskSize,
 } from '../protocol.js';
@@ -40,19 +42,31 @@ export interface PlannedTask {
   size: GoalTaskSize;
 }
 
+/** A repo Pam plans to make for the mission, by its name on GitHub, under `owner` or the account the office pushes as. */
+export interface PlannedRepo {
+  name: string;
+  owner: string | null;
+}
+
 export interface Plan {
   title: string;
   tasks: PlannedTask[];
+  newRepos: PlannedRepo[];
 }
 
 const TITLE_MAX = 80;
 const BRIEF_MAX = 4000;
+/** What GitHub takes as a repo's name, and as an account's or organisation's. */
+const REPO_NAME = /^[A-Za-z0-9._-]{1,100}$/;
+const OWNER_NAME = /^[A-Za-z0-9-]{1,39}$/;
 
 /**
  * Reads propose_plan's or update_plan's arguments as a plan, refusing one the
  * office can't run: no title, no tasks or more than `maxTasks`, a task with no
  * title, repo or brief, or one waiting on a task that isn't in the plan, on
- * itself, or round in a loop, where none of them could ever start.
+ * itself, or round in a loop, where none of them could ever start. A repo's
+ * tasks run in number order, so one waiting on a later one there is a loop.
+ * A new repo needs a name GitHub takes, and a task to work in it.
  */
 export function readPlan(args: Record<string, unknown>, maxTasks: number): Plan {
   const title = typeof args.title === 'string' ? args.title.replace(/\s+/g, ' ').trim() : '';
@@ -84,19 +98,52 @@ export function readPlan(args: Record<string, unknown>, maxTasks: number): Plan 
     if (!(GOAL_TASK_SIZES as readonly string[]).includes(size)) throw new GoalError(`Task #${n} needs a rough size: S, M or L.`);
     return { title: taskTitle, repo, brief, after: [...new Set(after as number[])].sort((a, b) => a - b), size: size as GoalTaskSize };
   });
-  const loop = findLoop(tasks);
-  if (loop) throw new GoalError(`Tasks ${andList(loop.map((n) => `#${n}`))} wait on each other in a loop, so none of them could start.`);
-  return { title, tasks };
+  refuseLoop(tasks);
+  const newRepos = readNewRepos(args.new_repos);
+  for (const r of newRepos) {
+    if (!tasks.some((t) => t.repo.toLowerCase() === r.name.toLowerCase())) throw new GoalError(`New repo ${r.name} has no task. Name it as a task's repo, or leave it out of new_repos.`);
+  }
+  return { title, tasks, newRepos };
 }
 
-/** The tasks in a loop of waiting, by number, or null when every task can start in some order. */
-export function findLoop(tasks: ReadonlyArray<Pick<PlannedTask, 'after'>>): number[] | null {
+/** propose_plan's new_repos: each with a name GitHub takes, once. */
+function readNewRepos(raw: unknown): PlannedRepo[] {
+  if (raw == null) return [];
+  if (!Array.isArray(raw)) throw new GoalError('new_repos must be a list of repos to make.');
+  const seen = new Set<string>();
+  return raw.map((r: unknown): PlannedRepo => {
+    const entry = (r ?? {}) as Record<string, unknown>;
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    if (!name) throw new GoalError('Each new repo needs a name, such as sitekit-api.');
+    if (!REPO_NAME.test(name) || name === '.' || name === '..') throw new GoalError(`GitHub won't take ${name} as a repo's name: use letters, digits, dots, dashes and underscores, such as sitekit-api.`);
+    const owner = typeof entry.owner === 'string' && entry.owner.trim() ? entry.owner.trim() : null;
+    if (owner !== null && !OWNER_NAME.test(owner)) throw new GoalError(`${owner} isn't a GitHub account or organisation name.`);
+    if (seen.has(name.toLowerCase())) throw new GoalError(`New repo ${name} is listed twice.`);
+    seen.add(name.toLowerCase());
+    return { name, owner };
+  });
+}
+
+/** Refuses tasks that wait on each other in a loop, with their repos as given: Pam's words, or the office's repos they were found as. */
+export function refuseLoop(tasks: ReadonlyArray<Pick<PlannedTask, 'after' | 'repo'>>): void {
+  const loop = findLoop(tasks);
+  if (loop) throw new GoalError(`Tasks ${andList(loop.map((n) => `#${n}`))} wait on each other in a loop, so none of them could start. Tasks in one repo run in number order, so a task can't wait on a later-numbered one in its own repo.`);
+}
+
+/**
+ * The tasks in a loop of waiting, by number, or null when every task can start
+ * in some order. A task waits on those it names, and on those numbered before
+ * it in its repo.
+ */
+export function findLoop(tasks: ReadonlyArray<Pick<PlannedTask, 'after' | 'repo'>>): number[] | null {
   const left = new Set(tasks.map((_, i) => i + 1));
   let moved = true;
   while (moved) {
     moved = false;
     for (const n of left) {
-      if (tasks[n - 1]!.after.every((d) => !left.has(d))) {
+      const task = tasks[n - 1]!;
+      const before = tasks.slice(0, n - 1).some((t, i) => t.repo === task.repo && left.has(i + 1));
+      if (!before && task.after.every((d) => !left.has(d))) {
         left.delete(n);
         moved = true;
       }
@@ -187,11 +234,12 @@ export class GoalRunner {
   }
 
   /** A new plan, waiting for the user's approval. `repos` are the plan's repos as paths, in task order. */
-  propose(plan: Plan, repos: string[], warnings: string[]): Goal {
+  propose(plan: Plan, repos: string[], warnings: string[], newRepos: GoalNewRepo[] = []): Goal {
     const goal = this.store.insertGoal({
       title: plan.title,
       state: 'proposed',
       warnings,
+      newRepos,
       tasks: plan.tasks.map((t, i) => ({ ...t, n: i + 1, repo: repos[i]!, state: 'waiting', reason: null, agentId: null, prUrl: null })),
     });
     this.publish(goal);
@@ -203,7 +251,7 @@ export class GoalRunner {
    * were; the rest may change, go, or be added. A goal that was approved goes
    * back to waiting for approval, so nothing the user hasn't seen runs or merges.
    */
-  update(id: number, plan: Plan, repos: string[], warnings: string[]): Goal {
+  update(id: number, plan: Plan, repos: string[], warnings: string[], newRepos: GoalNewRepo[] = []): Goal {
     const goal = this.get(id);
     if (goalClosed(goal)) throw new GoalError(`Mission ${id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}, so its plan can't change. Propose a new one.`);
     const next = plan.tasks.map((t, i): GoalTask => ({ ...t, n: i + 1, repo: repos[i]!, state: 'waiting', reason: null, agentId: null, prUrl: null }));
@@ -215,15 +263,15 @@ export class GoalRunner {
     // A repo's tasks run in order, each on the one before, so nothing new can come before one that has started.
     for (const started of next.filter((t) => t.state !== 'waiting')) {
       const early = tasksBefore({ tasks: next }, started).find((t) => t.state === 'waiting');
-      if (early) throw new GoalError(`Task #${early.n} would run before #${started.n} in ${basename(started.repo)}, which has started. Number it after #${started.n}, or have it wait on #${started.n}.`);
+      if (early) throw new GoalError(`Task #${early.n} would run before #${started.n} in ${basename(started.repo)}, which has started. Number it after #${started.n}.`);
     }
-    const changed = this.save({ ...goal, title: plan.title, warnings, tasks: next, state: 'proposed' });
+    const changed = this.save({ ...goal, title: plan.title, warnings, newRepos, tasks: next, state: 'proposed' });
     this.office.unqueue(goal.id);
     return changed;
   }
 
-  /** The user approved the plan: it runs, and its first tasks start. */
-  approve(id: unknown): Goal {
+  /** A goal the user may approve now: waiting for approval, with room among the missions running. Throws why not. */
+  approvable(id: unknown): Goal {
     const goal = this.get(id);
     if (goal.state !== 'proposed') throw new GoalError(`Mission ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}, not waiting for approval.`);
     const { maxRunning } = this.limits();
@@ -231,6 +279,14 @@ export class GoalRunner {
     if (others.length >= maxRunning) {
       throw new GoalError(`An office runs at most ${maxRunning} missions at once, and ${andList(others.map((g) => `"${g.title}"`))} ${others.length === 1 ? 'is' : 'are'} still going. Finish or cancel one first.`);
     }
+    return goal;
+  }
+
+  /** The user approved the plan: it runs, and its first tasks start. Its new repos are made first, so they are on this Mac. */
+  approve(id: unknown): Goal {
+    const goal = this.approvable(id);
+    const missing = goal.newRepos.filter((r) => !existsSync(join(r.path, '.git')));
+    if (missing.length) throw new GoalError(`Mission ${goal.id}'s new ${missing.length === 1 ? 'repo' : 'repos'} ${andList(missing.map((r) => r.github))} ${missing.length === 1 ? "isn't" : "aren't"} made yet, so nothing can start.`);
     const running = this.save({ ...goal, state: 'running' });
     void this.startReady(running.id);
     return running;
@@ -672,6 +728,7 @@ export function describeGoal(goal: Goal, briefs: boolean): string {
   const { finished, total } = goalProgress(goal);
   const lines = [`Mission ${goal.id}: ${goal.title} (${GOAL_STATE_LABELS[goal.state]}, ${finished} of ${total} finished)`];
   for (const w of goal.warnings) lines.push(`Warning: ${w}`);
+  if (goal.state === 'proposed') for (const r of goal.newRepos) lines.push(`New repo: ${r.github}, made private on GitHub and at ${r.path} when the user approves.`);
   for (const t of goal.tasks) {
     const parts = [`${t.n}. ${t.title} [${basename(t.repo)}${t.size ? `, ${t.size}` : ''}]: ${GOAL_TASK_STATE_LABELS[t.state]}`];
     if (lastInRepo(goal, t)) parts.push(`Opens the PR in ${basename(t.repo)}.`);
@@ -709,7 +766,7 @@ export function taskBrief(goal: Goal, task: GoalTask): string {
   const before = tasksBefore(goal, task).filter((t) => t.state !== 'skipped');
   const builds = before.length
     ? `Your branch starts from the work of ${andList(before.map((t) => `#${t.n}`))} in ${repo}: build on it, and leave it in place.`
-    : `You are the first task in ${repo}, so your branch starts from its base branch.`;
+    : `You are the first task in ${repo}, so your branch starts from its base branch.${goal.newRepos.some((r) => r.path === task.repo) ? ` ${repo} is new, made for this mission: it has only a README so far.` : ''}`;
   const ending = lastInRepo(goal, task)
     ? `You are the last task in ${repo}, so your branch holds the whole mission's work there. When your part is done, open one PR for the mission against the base branch, titled after the mission, saying what each task in ${repo} did. Once it merges, the tasks that wait on it start.`
     : `Your task has no PR of its own: commit your work on your branch, and do not push it or open a PR. When your part is done and committed, print \`${READY_FOR_REVIEW} <commit sha>\` on its own line. The office has it reviewed if reviews are on, then the next task in ${repo} builds on your branch.`;

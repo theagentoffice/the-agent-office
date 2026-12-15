@@ -33,6 +33,7 @@ import {
   type ReportTicketCard,
   type FeedbackDraft,
   type Goal,
+  type GoalNewRepo,
   type GoalState,
   type GoalTask,
   type GoalTaskSize,
@@ -326,6 +327,7 @@ interface GoalRow {
   title: string;
   state: string;
   warnings: string;
+  new_repos: string;
   created_at: string;
   updated_at: string;
 }
@@ -951,8 +953,8 @@ export class Repositories {
     const now = new Date().toISOString();
     const id = this.db.transaction(() => {
       const info = this.db
-        .prepare('INSERT INTO goals (title, state, warnings, created_at, updated_at) VALUES (?, ?, ?, ?, ?)')
-        .run(goal.title, goal.state, JSON.stringify(goal.warnings), now, now);
+        .prepare('INSERT INTO goals (title, state, warnings, new_repos, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(goal.title, goal.state, JSON.stringify(goal.warnings), JSON.stringify(goal.newRepos), now, now);
       const id = Number(info.lastInsertRowid);
       this.writeGoalTasks(id, goal.tasks);
       return id;
@@ -964,7 +966,9 @@ export class Repositories {
   saveGoal(goal: Goal): Goal {
     const updatedAt = new Date().toISOString();
     this.db.transaction(() => {
-      this.db.prepare('UPDATE goals SET title = ?, state = ?, warnings = ?, updated_at = ? WHERE id = ?').run(goal.title, goal.state, JSON.stringify(goal.warnings), updatedAt, goal.id);
+      this.db
+        .prepare('UPDATE goals SET title = ?, state = ?, warnings = ?, new_repos = ?, updated_at = ? WHERE id = ?')
+        .run(goal.title, goal.state, JSON.stringify(goal.warnings), JSON.stringify(goal.newRepos), updatedAt, goal.id);
       this.db.prepare('DELETE FROM goal_tasks WHERE goal_id = ?').run(goal.id);
       this.writeGoalTasks(goal.id, goal.tasks);
     })();
@@ -1005,6 +1009,7 @@ export class Repositories {
       state: row.state as GoalState,
       tasks,
       warnings: stringList(row.warnings),
+      newRepos: newRepoList(row.new_repos),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -1693,6 +1698,12 @@ function safeJson(text: string): unknown {
 function stringList(text: string | null): string[] {
   const parsed = text ? safeJson(text) : null;
   return Array.isArray(parsed) ? parsed.filter((s): s is string => typeof s === 'string') : [];
+}
+
+/** A goal's new repos, from JSON, or none for anything else. */
+function newRepoList(text: string): GoalNewRepo[] {
+  const parsed = safeJson(text);
+  return Array.isArray(parsed) ? parsed.filter((r): r is GoalNewRepo => typeof r?.github === 'string' && typeof r?.path === 'string') : [];
 }
 
 /** A JSON list of numbers, or an empty one for anything else. */

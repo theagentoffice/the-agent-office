@@ -151,6 +151,29 @@ function taskRow(store: Store, goal: Goal, task: GoalTask, agents: Agent[]): HTM
 }
 
 /** Warnings about repos whose PRs can never merge themselves, as the plan card and the goal's detail show them. */
+/** What a plan waiting for approval makes as it is approved: each new repo, private on GitHub under its owner. */
+export function newRepoLines(goal: Goal): string[] {
+  if (goal.state !== 'proposed') return [];
+  return goal.newRepos.map((r) => {
+    const [owner, name] = r.github.split('/');
+    return `${name}: private on GitHub under ${owner}, and on this Mac`;
+  });
+}
+
+function newReposBox(goal: Goal): HTMLElement | null {
+  const lines = newRepoLines(goal);
+  if (!lines.length) return null;
+  const box = el('div', 'goal-new-repos');
+  box.setAttribute('role', 'note');
+  box.appendChild(el('b', null, lines.length === 1 ? 'Approving makes a new repo' : 'Approving makes new repos'));
+  const list = box.appendChild(el('ul'));
+  goal.newRepos.forEach((r, i) => {
+    const li = list.appendChild(el('li', null, lines[i]!));
+    li.title = r.path;
+  });
+  return box;
+}
+
 function warningsBox(goal: Goal): HTMLElement | null {
   if (!goal.warnings.length) return null;
   const box = el('div', 'goal-warnings');
@@ -209,18 +232,16 @@ export function mountGoalsPanel(store: Store): void {
   };
 
   const drawList = (goals: Goal[]): void => {
+    list.appendChild(aboutMissions());
     const start = el('button', 'btn small primary goals-new', 'New mission');
     start.type = 'button';
     start.dataset.focus = 'goals-new';
     start.addEventListener('click', () => askPamForMission(store));
+    list.appendChild(start);
     if (!goals.length) {
-      const empty = el('div', 'empty goals-empty');
-      empty.appendChild(el('p', null, 'No missions yet. Tell Pam about work bigger than one task, and she plans it as a few tasks for you to approve once. Then the office runs it.'));
-      empty.appendChild(start);
-      list.appendChild(empty);
+      list.appendChild(el('p', 'empty goals-empty', 'No missions yet.'));
       return;
     }
-    list.appendChild(start);
     const ul = el('ul', 'goal-list');
     for (const goal of goals) {
       const li = el('li');
@@ -261,6 +282,8 @@ export function mountGoalsPanel(store: Store): void {
     for (const action of goalSteps(goal)) steps.appendChild(goalButton(store, goal, action));
     if (steps.childElementCount) head.appendChild(steps);
     list.appendChild(head);
+    const fresh = newReposBox(goal);
+    if (fresh) list.appendChild(fresh);
     const warn = warningsBox(goal);
     if (warn) list.appendChild(warn);
     const tasks = el('ol', 'goal-tasks');
@@ -277,6 +300,52 @@ export function mountGoalsPanel(store: Store): void {
 
   store.subscribe(draw);
   draw(store.state);
+}
+
+const ABOUT_KEY = 'agent-office.missionsAbout';
+
+/** Whether What's a mission? was left open this visit, which holds until a reload even where storage is blocked. */
+let aboutChosen: boolean | undefined;
+
+/** Whether What's a mission? is open as a new visit finds it: open, until the user closes it in this browser. */
+export function savedAboutOpen(storage?: Pick<Storage, 'getItem'>): boolean {
+  try {
+    return (storage ?? localStorage).getItem(ABOUT_KEY) !== 'closed';
+  } catch {
+    return true;
+  }
+}
+
+export function setAboutOpen(open: boolean, storage?: Pick<Storage, 'setItem'>): void {
+  aboutChosen = open;
+  try {
+    (storage ?? localStorage).setItem(ABOUT_KEY, open ? 'open' : 'closed');
+  } catch {
+    // Storage blocked: the choice lasts until the page reloads.
+  }
+}
+
+/** What's a mission?, above the list in plain words: open at first, and the user may fold it away. */
+function aboutMissions(): HTMLDetailsElement {
+  const about = el('details', 'goals-about');
+  about.open = aboutChosen ?? savedAboutOpen();
+  const head = el('summary', null, "What's a mission?");
+  head.dataset.focus = 'goals-about';
+  about.appendChild(head);
+  about.appendChild(el('p', null, 'Work bigger than one task, like a feature that needs changes in your app and its API.'));
+  const steps = el('ul');
+  for (const line of [
+    'Tell Pam what you want. She splits it into a few tasks and shows you the plan.',
+    'Approve the plan once, and the office hires a worker for each task.',
+    "In each repo the tasks run one after another, each building on the last. Different repos' tasks run at the same time.",
+    'Each repo ends with one PR, which can merge itself once it passes every safety check.',
+    'Pam only comes back to you when something needs you.',
+  ]) steps.appendChild(el('li', null, line));
+  about.appendChild(steps);
+  about.addEventListener('toggle', () => {
+    if (about.open !== (aboutChosen ?? savedAboutOpen())) setAboutOpen(about.open);
+  });
+  return about;
 }
 
 /** What New mission types in Pam's chat box, not sent, for the user to finish: it names a mission, so her mission planning is on once it is. */
@@ -346,6 +415,8 @@ export function planCard(store: Store, m: Message & { goalId: number }): HTMLEle
       tasks.appendChild(li);
     }
     card.appendChild(tasks);
+    const fresh = newReposBox(goal);
+    if (fresh) card.appendChild(fresh);
     const warn = warningsBox(goal);
     if (warn) card.appendChild(warn);
     const actions = el('div', 'report-ticket-actions');

@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { EventBus } from '../bus.js';
 import { openDb, Repositories } from '../db/index.js';
 import type { Agent, AgentStatus, Goal } from '../protocol.js';
-import { findLoop, GoalError, GoalRunner, readPlan, taskBrief, type GoalOffice, type Plan, type QueuedHire } from './goals.js';
+import { describeGoal, findLoop, GoalError, GoalRunner, readPlan, taskBrief, type GoalOffice, type Plan, type QueuedHire } from './goals.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
 
@@ -125,6 +125,28 @@ describe('readPlan: what propose_plan refuses (issue #72)', () => {
     assert.deepEqual(plan.tasks.map((t) => [t.after, t.size]), [[[], 'S'], [[1], 'L'], [[2], 'M'], [[3], 'M'], [[4], 'M'], [[1, 5], 'M']]);
     assert.equal(findLoop(plan.tasks), null);
   });
+
+  it('refuses a task that waits on a later one in its own repo, as tasks there run in number order', () => {
+    // Both in web, so #2 runs after #1: #1 waiting on #2 could never start.
+    assert.throws(() => readPlan({ title: 'Back', tasks: [task('A', [2]), task('B')] }, 6), /^GoalError: Tasks #1 and #2 wait on each other in a loop, so none of them could start\. Tasks in one repo run in number order, so a task can't wait on a later-numbered one in its own repo\.$/);
+    // The same through another repo: web's #1 waits on api's #2, which waits on web's #3, after #1.
+    assert.throws(() => readPlan({ title: 'Round', tasks: [task('A', [2]), task('B', [3], 'api'), task('C')] }, 6), /Tasks #1, #2 and #3 wait on each other in a loop/);
+    // Waiting on a later task in another repo is fine, and so is naming an earlier one in its own.
+    assert.equal(findLoop(readPlan({ title: 'Fine', tasks: [task('A', [2]), task('B', [], 'api'), task('C', [1])] }, 6).tasks), null);
+  });
+
+  it('reads the repos a plan makes, each with a name GitHub takes and a task to work in it', () => {
+    const plan = readPlan({ title: 'API', tasks: [task('Start', [], 'sitekit-api')], new_repos: [{ name: ' sitekit-api ', owner: 'acme-labs' }] }, 6);
+    assert.deepEqual(plan.newRepos, [{ name: 'sitekit-api', owner: 'acme-labs' }]);
+    assert.deepEqual(readPlan({ title: 'Old', tasks: [task('A')] }, 6).newRepos, []);
+    const refused = (newRepos: unknown) => () => readPlan({ title: 'API', tasks: [task('Start', [], 'sitekit-api')], new_repos: newRepos }, 6);
+    assert.throws(refused('sitekit-api'), /new_repos must be a list of repos to make/);
+    assert.throws(refused([{}]), /Each new repo needs a name, such as sitekit-api/);
+    assert.throws(refused([{ name: 'site kit' }]), /GitHub won't take site kit as a repo's name/);
+    assert.throws(refused([{ name: 'sitekit-api', owner: 'acme labs' }]), /acme labs isn't a GitHub account or organisation name/);
+    assert.throws(refused([{ name: 'sitekit-api' }, { name: 'SITEKIT-API' }]), /New repo SITEKIT-API is listed twice/);
+    assert.throws(refused([{ name: 'sitekit-api' }, { name: 'docs' }]), /New repo docs has no task\. Name it as a task's repo, or leave it out of new_repos\./);
+  });
 });
 
 describe('GoalRunner', () => {
@@ -177,17 +199,47 @@ describe('GoalRunner', () => {
     assert.equal(o.repos.getGoal(goal.id)!.state, 'done');
   });
 
+  it("runs a repo's tasks in number order, even while the first of them waits on another repo", async () => {
+    const o = office();
+    // #1 waits on api's #3, and web's #2 waits behind #1 rather than jumping ahead of it.
+    const goal = o.propose(readPlan({ title: 'Order', tasks: [task('A', [3]), task('B'), task('C', [], 'api')] }, 6));
+    o.runner.approve(goal.id);
+    await tick();
+    assert.deepEqual(o.states(goal.id), ['#1 waiting', '#2 waiting', '#3 working']);
+    const w = (n: number) => o.workers.get(`a-${goal.id}-${n}`)!;
+    o.set(`a-${goal.id}-3`, 'pr_merged', { prUrl: 'https://github.com/acme/api/pull/3' });
+    await tick();
+    assert.deepEqual(o.states(goal.id), ['#1 working', '#2 waiting', '#3 merged']);
+    assert.equal(o.runner.endsWithoutPr(w(1)), true, '#1 is not the last in web');
+    o.runner.taskDone(w(1));
+    await tick();
+    assert.deepEqual(o.hired, ['#3', '#1', '#2']);
+    assert.equal(o.runner.autoMerges(w(2)), true, "#2, the highest number in web, opens web's PR");
+  });
+
   it('keeps a changed plan from putting a task before one that has started in the same repo', async () => {
     const o = office();
-    // #2 is first in web, as #1 waits on api's #3.
-    const goal = o.propose(readPlan({ title: 'Order', tasks: [task('A', [3]), task('B'), task('C', [], 'api')] }, 6));
+    // #1 in api waits on docs' #3, so web's #2 starts at once.
+    const goal = o.propose(readPlan({ title: 'Order', tasks: [task('A', [3], 'api'), task('B'), task('C', [], 'docs')] }, 6));
     o.runner.approve(goal.id);
     await tick();
     assert.deepEqual(o.states(goal.id), ['#1 waiting', '#2 working', '#3 working']);
     const changed = (tasks: Array<{ repo: string }>) => o.runner.update(goal.id, readPlan({ title: 'Order', tasks }, 6), tasks.map((t) => `/code/${t.repo}`), []);
-    // Waiting on nothing, #1 would run before #2 in web.
-    assert.throws(() => changed([task('A'), task('B'), task('C', [], 'api')]), /^GoalError: Task #1 would run before #2 in web, which has started\./);
-    assert.equal(changed([task('A', [2]), task('B'), task('C', [], 'api')]).state, 'proposed');
+    // Moved into web, #1 would run before #2, which has started.
+    assert.throws(() => changed([task('A', [3]), task('B'), task('C', [], 'docs')]), /^GoalError: Task #1 would run before #2 in web, which has started\. Number it after #2\.$/);
+    assert.equal(changed([task('A', [3], 'api'), task('B'), task('C', [], 'docs'), task('D', [3])]).state, 'proposed');
+  });
+
+  it('lists a new repo while its plan waits, tells its first worker it has only a README, and starts nothing until it is made', () => {
+    const o = office();
+    const plan = readPlan({ title: 'API', tasks: [task('Start', [], 'sitekit-api'), task('More', [], 'sitekit-api')], new_repos: [{ name: 'sitekit-api' }] }, 6);
+    const goal = o.runner.propose(plan, ['/code/sitekit-api', '/code/sitekit-api'], [], [{ github: 'acme/sitekit-api', path: '/code/sitekit-api' }]);
+    assert.match(describeGoal(goal, false), /New repo: acme\/sitekit-api, made private on GitHub and at \/code\/sitekit-api when the user approves\./);
+    assert.match(taskBrief(goal, goal.tasks[0]!), /sitekit-api is new, made for this mission: it has only a README so far\./);
+    assert.doesNotMatch(taskBrief(goal, goal.tasks[1]!), /only a README/);
+    assert.throws(() => o.runner.approve(goal.id), /^GoalError: Mission \d+'s new repo acme\/sitekit-api isn't made yet, so nothing can start\.$/);
+    assert.equal(o.repos.getGoal(goal.id)!.state, 'proposed');
+    assert.deepEqual(o.hired, []);
   });
 
   it('puts a task in the queue when every desk is taken, and on its worker once a desk frees', async () => {

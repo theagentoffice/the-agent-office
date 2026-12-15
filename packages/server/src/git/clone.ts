@@ -155,6 +155,54 @@ export async function hasGitHubCli(): Promise<boolean> {
   }
 }
 
+/**
+ * GitHub as a goal's new repos need it (issue #72), through the GitHub CLI's
+ * own sign-in: the account the office already pushes and clones as.
+ */
+export interface RepoMaker {
+  /** Who gh is signed in as, or null when it isn't, or isn't installed. */
+  login(): Promise<string | null>;
+  /** Whether owner/name is on GitHub already, or null when GitHub can't say. */
+  exists(github: string): Promise<boolean | null>;
+  /**
+   * Makes owner/name, private, with a README so it has a branch to start
+   * from. One already there is left as it is, as when an approval that made
+   * it stopped before cloning it. Throws what went wrong, in words.
+   */
+  create(github: string): Promise<void>;
+}
+
+export const ghRepoMaker: RepoMaker = {
+  async login() {
+    try {
+      const { stdout } = await run('gh', ['api', 'user', '--jq', '.login'], { timeoutMs: 15_000 });
+      return stdout.trim() || null;
+    } catch {
+      return null;
+    }
+  },
+  async exists(github) {
+    try {
+      await run('gh', ['repo', 'view', github, '--json', 'name'], { timeoutMs: 15_000 });
+      return true;
+    } catch (err) {
+      return /could not resolve to a repository|not found/i.test((err as Error).message) ? false : null;
+    }
+  },
+  async create(github) {
+    if (!(await hasGitHubCli())) throw new Error('Making a repo needs the GitHub CLI: install gh, then sign in with `gh auth login` in a terminal.');
+    try {
+      await run('gh', ['repo', 'create', github, '--private', '--add-readme'], { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 });
+    } catch (err) {
+      const message = (err as Error).message;
+      if (/already exists/i.test(message)) return;
+      if (/not logged in|gh auth login|authentication/i.test(message)) throw new Error('gh is not signed in to GitHub. Sign in with `gh auth login` in a terminal.');
+      if (/permission|forbidden|403/i.test(message)) throw new Error(`GitHub refused: the account gh is signed in as can't make repos in ${github.split('/')[0]}.`);
+      throw new Error(message.split('\n')[0]!);
+    }
+  },
+};
+
 /** Turns git's and gh's wording into what to do about it. */
 export function explainCloneFailure(ref: RepoRef, message: string): string {
   const what = ref.github ?? ref.url;

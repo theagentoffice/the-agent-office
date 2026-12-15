@@ -4880,6 +4880,12 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { d
 .goal-bar { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .goal-bar i { display: block; height: 100%; background: var(--green); }
 .goals-back, .goals-new { margin-bottom: 10px; }
+.goals-new { width: 100%; }
+.goals-about { margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; border: 2px solid var(--line); background: var(--panel-2); font-size: 13px; }
+.goals-about summary { cursor: pointer; font-weight: 700; }
+.goals-about summary:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.goals-about p { margin: 6px 0 4px; }
+.goals-about ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
 .goal-head { display: grid; gap: 6px; margin-bottom: 12px; }
 .goal-head h3 { margin: 0; font: 600 18px var(--display); overflow-wrap: anywhere; }
 .goal-head .m, .goal-task .m, .plan-tasks .m { color: var(--muted); font-size: 13px; }
@@ -4893,10 +4899,11 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { d
 .goal-reason { margin: 2px 0; font-size: 13px; overflow-wrap: anywhere; }
 .goal-warnings { margin: 0 0 12px; padding: 8px 10px; border-radius: 8px; border: 2px solid var(--amber); font-size: 13px; }
 .goal-warnings ul { margin: 4px 0 0; padding-left: 18px; }
-.goals-empty { display: grid; gap: 8px; justify-items: start; }
-.goals-empty p { margin: 0; }
+.goal-new-repos { margin: 0 0 12px; padding: 8px 10px; border-radius: 8px; border: 2px solid var(--line); font-size: 13px; }
+.goal-new-repos ul { margin: 4px 0 0; padding-left: 18px; }
+.goals-empty { margin: 0; }
 .plan-card { display: grid; gap: 8px; }
-.plan-card .goal-warnings { margin: 0; }
+.plan-card .goal-warnings, .plan-card .goal-new-repos { margin: 0; }
 .plan-tasks { counter-reset: plan; gap: 6px; }
 .plan-tasks li { counter-increment: plan; display: grid; gap: 1px; padding-left: 24px; position: relative; }
 .plan-tasks li::before { content: counter(plan) '.'; position: absolute; left: 0; font-weight: 700; color: var(--muted); }
