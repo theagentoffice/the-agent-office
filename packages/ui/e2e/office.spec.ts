@@ -187,6 +187,10 @@ test('Memory keeps global lessons under All repos, apart from a repo', async ({ 
   await pick.selectOption(repoPath);
   await expect(page.locator('#memorySub')).toHaveText(new RegExp(`in ${REPO_NAME}$`));
   await expect(page.locator('#memoryList').getByText('Write commit messages in the imperative')).toBeHidden();
+
+  // Leaves no global lesson behind for the tests after it.
+  const kept = (await (await api('/api/memories?repo=*')).json()) as { memories: { id: number }[] };
+  for (const { id } of kept.memories) await api(`/api/memories/${id}`, { method: 'DELETE', body: '{}' });
 });
 
 test('Memory shows each lesson by its number, and finds it by #<id> or <id>', async ({ page }) => {
@@ -213,7 +217,8 @@ test('Memory shows each lesson by its number, and finds it by #<id> or <id>', as
       }
     }
   } finally {
-    for (const id of ids) await api(`/api/memories/${id}`, { method: 'DELETE' });
+    // A DELETE with a JSON content type and no body is refused, so it sends an empty one.
+    for (const id of ids) await api(`/api/memories/${id}`, { method: 'DELETE', body: '{}' });
   }
 });
 
