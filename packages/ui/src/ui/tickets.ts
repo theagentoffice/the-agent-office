@@ -10,6 +10,7 @@ import {
   runnerLabel,
   sortTickets,
   splitTicketId,
+  TICKET_SORT_FIELDS,
   TICKET_SORTS,
   type Agent,
   type Health,
@@ -1065,28 +1066,45 @@ function withCode(node: HTMLElement, text: string): HTMLElement {
   return node;
 }
 
+/** Sort's two sections: what to sort by, then which way. Picking another field keeps the way (first or second) already chosen. */
 function renderSort(store: Store): void {
   const pop = $<HTMLElement>('sortPop');
   const sort = store.state.ticketSort;
-  const focused = pop.contains(document.activeElement) ? (document.activeElement as HTMLInputElement).value : undefined;
+  const current = TICKET_SORTS.find((s) => s.value === sort) ?? TICKET_SORTS[0]!;
+  const active = document.activeElement as HTMLInputElement;
+  const focused = pop.contains(active) ? `${active.name}:${active.value}` : undefined;
   clear(pop);
-  for (const { value, label } of TICKET_SORTS) {
+  const radio = (name: string, value: string, text: string, checked: boolean, onPick: () => void): void => {
     const row = el('label', 'check');
     const input = el('input');
     input.type = 'radio';
-    input.name = 'ticket-sort';
+    input.name = name;
     input.value = value;
-    input.checked = value === sort;
-    input.addEventListener('change', () => store.patch({ ticketSort: value }));
+    input.checked = checked;
+    input.addEventListener('change', onPick);
     row.appendChild(input);
-    row.appendChild(el('span', null, label));
+    row.appendChild(el('span', null, text));
     pop.appendChild(row);
+  };
+  pop.appendChild(el('span', 'setup-group', 'Sort by'));
+  const way = TICKET_SORTS.filter((s) => s.field === current.field).indexOf(current);
+  for (const { id, label } of TICKET_SORT_FIELDS) {
+    radio('ticket-sort-field', id, label, id === current.field, () => {
+      store.patch({ ticketSort: TICKET_SORTS.filter((s) => s.field === id)[way]!.value });
+    });
   }
-  if (focused) pop.querySelector<HTMLInputElement>(`input[value="${focused}"]`)?.focus();
+  pop.appendChild(el('span', 'setup-group', 'Direction'));
+  for (const { value, direction } of TICKET_SORTS.filter((s) => s.field === current.field)) {
+    radio('ticket-sort-direction', value, direction, value === sort, () => store.patch({ ticketSort: value }));
+  }
+  if (focused) {
+    const [name, value] = focused.split(':');
+    pop.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`)?.focus();
+  }
   // The button names the order only when it isn't the default.
   const name = $<HTMLElement>('sortName');
   name.hidden = sort === 'newest';
-  name.textContent = TICKET_SORTS.find((s) => s.value === sort)?.label ?? '';
+  name.textContent = current.label;
 }
 
 function renderSourceFilter(store: Store, connected: SourceId[], picked: PickedSource | null, tickets: Ticket[]): void {

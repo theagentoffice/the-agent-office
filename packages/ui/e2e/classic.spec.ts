@@ -207,13 +207,15 @@ test.describe('Classic view', () => {
     await expect(page.locator('#sideToggle')).toHaveAttribute('aria-pressed', 'false');
   });
 
-  test('keeps Filter and Sort two equal halves under the search at 200px, with Title A-Z picked', async ({ page }) => {
+  test('keeps Filter and Sort two equal halves under the search at 200px, with Title Z–A picked', async ({ page }) => {
     await open(page, { 'agent-office.view': 'classic', classicSideWidth: '200' });
     await page.locator('#sideToggle').click();
     await page.locator('#workersPanel .side-tabs .tab', { hasText: 'Hire' }).click();
     await expect(page.locator('#ticketPanel')).toBeVisible();
     await page.locator('#ticketSort summary').click();
-    await page.locator('#sortPop').getByText('Title A–Z').click();
+    await page.locator('#sortPop').getByText('Title', { exact: true }).click();
+    await page.locator('#sortPop').getByText('Z–A').click();
+    await expect(page.locator('#sortName')).toHaveText('Title Z–A');
     await expect(page.locator('#sortName')).toBeVisible();
     await page.locator('#ticketSort').evaluate((menu: HTMLDetailsElement) => { menu.open = false; });
     const [area, search, filter, sort] = await Promise.all(['#ticketList', '#ticketSearch', '#ticketFilter summary', '#ticketSort summary'].map((sel) => box(page, sel)));
