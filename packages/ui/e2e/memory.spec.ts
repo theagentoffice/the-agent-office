@@ -89,7 +89,10 @@ test.afterEach(async () => {
   for (const m of await lessons()) if (m.lesson.startsWith('QA memory')) await forget(m.id);
 });
 
-// memory.ts: "the lessons Office Memory keeps for a repo, or the global ones ... to read, search, add to, correct, delete and export."
+// What the tab does: memory.ts says it holds "the lessons Office Memory keeps for a repo, or the global ones ... to read, search, add to,
+// correct, delete and export." The exact wording of its messages ("Lesson saved.", "Lesson deleted.", "Write the lesson first.", and
+// "Delete this lesson? Workers will no longer be briefed with it.") is not written down anywhere else. gt3240 confirmed in the ASK-372 job
+// that the current wording is the intended wording, so these assertions hold it to that.
 test.describe('Memory tab', () => {
   test('correct: editing a lesson saves the new words, kind and related files, and says "Lesson saved."', async ({ page }) => {
     const id = await seed('QA memory before');
