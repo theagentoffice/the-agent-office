@@ -96,12 +96,24 @@ test.beforeAll(async () => {
 // The spaces and their filters live in the office's database, which every test shares: each leaves Default alone, unfiltered.
 test.afterEach(async () => {
   for (const space of (await call('GET', '/api/state')).body.spaces) if (space.id !== 'main') await call('DELETE', `/api/spaces/${space.id}`);
-  await call('PATCH', '/api/spaces/main', { hire: { filterSource: null, filterStatuses: null, filterMine: null, filterUnassigned: null } });
+  await call('PATCH', '/api/spaces/main', { hire: { filterSource: null, filterStatuses: null, filterMine: null, filterUnassigned: null, ticketSort: null } });
 });
 
 // ASK-359: "in the home screen below the checklist, we should see the latest ticket that the user can work on, and the
 // filter options, and it works and should be in sync with the filters in the hire pane, sync to each space".
 test.describe('Home: Tickets to pick up', () => {
+  // releases/0.24.0.md: "Each space remembers its choice, and Home's Tickets to pick up follows it."
+  test('follows the space\'s Hire Sort', async ({ page }) => {
+    expect((await call('PATCH', '/api/spaces/main', { hire: { ticketSort: 'status' } })).status).toBe(200);
+    await open(page, 'office');
+    // Status A–Z: In Progress before To Do, and newest first among equals.
+    await expect(cards(page)).toHaveText(['QA-4', 'QA-2', 'QA-7', 'QA-6', 'QA-5']);
+    expect((await call('PATCH', '/api/spaces/main', { hire: { ticketSort: 'oldest' } })).status).toBe(200);
+    await page.reload();
+    await expect(page.locator('#startup')).toHaveClass(/done/, { timeout: 30_000 });
+    await expect(cards(page)).toHaveText(['QA-1', 'QA-2', 'QA-3', 'QA-4', 'QA-5']);
+  });
+
   test('lists the newest five under the checklist, and See all opens Hire', async ({ page }) => {
     await open(page, 'office');
     const section = pickUp(page);
