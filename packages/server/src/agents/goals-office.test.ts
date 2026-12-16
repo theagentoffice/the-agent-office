@@ -489,7 +489,7 @@ describe('Pam as office manager (issue #72)', () => {
         return manager.goals.list()[0]!;
       };
       const unwanted = await propose('Unwanted');
-      await assert.rejects(manager.goalMessage({ type: 'goal.start', goalId: unwanted.id }), /^GoalError: type must be goal\.approve, goal\.discard, goal\.pause, goal\.resume, goal\.cancel or goal\.task\.action\.$/);
+      await assert.rejects(manager.goalMessage({ type: 'goal.start', goalId: unwanted.id }), /^GoalError: type must be goal\.approve, goal\.discard, goal\.pause, goal\.resume, goal\.cancel, goal\.remove or goal\.task\.action\.$/);
       await assert.rejects(manager.goalMessage(null), /type must be/);
       await assert.rejects(manager.goalMessage({ type: 'goal.approve' }), /goalId must be a goal number/);
       await assert.rejects(manager.goalMessage({ type: 'goal.approve', goalId: '1' }), /goalId must be a goal number/);

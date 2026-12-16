@@ -4890,6 +4890,7 @@ html[data-titlebar='inset'] #app:not([data-view='classic']) .titlebar-toggle { d
 .goal-bar { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .goal-bar i { display: block; height: 100%; background: var(--green); }
 .goals-back, .goals-new { margin-bottom: 10px; }
+.goals-back { align-self: flex-start; gap: 2px; padding-left: 6px; }
 .goals-new { width: 100%; }
 .goals-about { margin-bottom: 10px; padding: 8px 10px; border-radius: 8px; border: 2px solid var(--line); background: var(--panel-2); font-size: 13px; }
 .goals-about summary { cursor: pointer; font-weight: 700; }

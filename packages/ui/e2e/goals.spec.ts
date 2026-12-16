@@ -94,7 +94,7 @@ async function open(page: Page, view: string, fill: (snapshot: { agents: Row[]; 
 
 /** A goal mid-way, with Ava and Ben on two of its tasks, for the worker tags. */
 const fakeGoal = {
-  id: 90, title: 'Search page', state: 'running', warnings: [], newRepos: [], createdAt: '2026-12-12T09:00:00Z', updatedAt: '2026-12-12T10:00:00Z',
+  id: 90, title: 'Search page', state: 'running', warnings: [], newRepos: [], removed: false, createdAt: '2026-12-12T09:00:00Z', updatedAt: '2026-12-12T10:00:00Z',
   tasks: [
     { n: 1, title: 'Search index', repo: '/code/sitekit', brief: 'x', after: [], size: 'S', state: 'done', reason: null, agentId: 'cara', prUrl: null },
     { n: 2, title: 'Search box', repo: '/code/sitekit', brief: 'x', after: [1], size: 'M', state: 'working', reason: null, agentId: 'ava', prUrl: null },
@@ -181,13 +181,21 @@ test.describe('Missions (goals)', () => {
     await expect(goals.locator('.goal-head')).toContainText('Done');
     await expect(card).toContainText('Done');
 
-    const back = goals.getByRole('button', { name: 'All missions' });
+    const back = goals.getByRole('button', { name: 'Back to all missions' });
     await back.focus();
     await page.keyboard.press('Enter');
     await expect(goals.locator('.goal-row')).toContainText('3 of 3 finished');
     await expect(page.locator('[data-focus^="goal-row-"]')).toBeFocused();
     // Pam's chat had one note for the failures that came together, from the office.
     await expect(page.locator('#agentBody')).toContainText('Mission: Dark mode');
+
+    // A finished mission can be removed: it leaves the list, and Pam's plan card still shows it.
+    await goals.locator('.goal-row', { hasText: 'Dark mode' }).click();
+    await goals.getByRole('button', { name: 'Remove' }).click();
+    await expect(goals.locator('.goal-row', { hasText: 'Dark mode' })).toHaveCount(0);
+    await expect(goals.getByRole('button', { name: 'New mission' })).toBeFocused();
+    await expect(card).toContainText('Plan: Dark mode');
+    await expect(card.getByRole('button', { name: 'Open in Missions' })).toHaveCount(0);
   });
 
   test('tags each goal worker with its goal and task, and moves between the tabs with the arrow keys', async ({ page }) => {
@@ -218,6 +226,8 @@ test.describe('Missions (goals)', () => {
     await goals.locator('.goal-row', { hasText: 'Search page' }).click();
     await expect(goals.locator('.goal-task').nth(2)).toContainText('Needs you');
     await expect(goals.locator('.goal-task').nth(3)).toContainText('Waits on #2 and #3');
+    // Only a finished or cancelled mission can be removed.
+    await expect(goals.getByRole('button', { name: 'Remove' })).toHaveCount(0);
     await expect(goals.locator('.goal-task').nth(2).getByRole('link', { name: 'Open PR' })).toHaveAttribute('href', 'https://github.com/acme/api/pull/43');
     // web's tasks run one after another, and its last opens the one PR there.
     await expect(goals.locator('.goal-task').nth(0)).toContainText('Done');

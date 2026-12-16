@@ -10031,7 +10031,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   /** The user's step on a goal, from its card or the Goals tab; Pam hears of it with the next message. */
   goalAction(id: unknown, action: GoalStep): Goal {
     const goal = this.goals[action](id);
-    const did = { approve: 'approved', discard: 'discarded', pause: 'paused', resume: 'resumed', cancel: 'cancelled' }[action];
+    const did = { approve: 'approved', discard: 'discarded', pause: 'paused', resume: 'resumed', cancel: 'cancelled', remove: 'removed' }[action];
     this.addPamNote(`[Office note: the user ${did} mission ${goal.id}, "${goal.title}".]`);
     return goal;
   }

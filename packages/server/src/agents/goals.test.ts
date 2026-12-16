@@ -707,4 +707,27 @@ describe('GoalRunner', () => {
     assert.deepEqual(o.runner.list(), []);
     assert.throws(() => o.runner.approve('1'), /No mission 1/);
   });
+
+  it('removes a finished or cancelled mission from the Missions tab, keeping it for Pam\'s plan cards, and refuses one still going', async () => {
+    const o = office();
+    const waiting = o.propose(readPlan({ title: 'Waiting', tasks: [task('A')] }, 6));
+    assert.throws(() => o.runner.remove(waiting.id), /^GoalError: Mission \d+ is waiting for approval\. Only a finished or cancelled mission can be removed\.$/);
+    const running = o.runner.approve(o.propose(readPlan({ title: 'Running', tasks: [task('B')] }, 6)).id);
+    await tick();
+    assert.throws(() => o.runner.remove(running.id), /is running\. Only a finished/);
+    o.runner.pause(running.id);
+    assert.throws(() => o.runner.remove(running.id), /is paused\. Only a finished/);
+    o.runner.cancel(running.id);
+    const removed = o.runner.remove(running.id);
+    assert.equal(removed.removed, true);
+    assert.equal(o.events.at(-1)?.removed, true);
+    // Still sent to the app, so the plan card that drew it keeps drawing.
+    assert.equal(o.runner.list().find((g) => g.id === running.id)?.removed, true);
+
+    const done = o.runner.approve(o.propose(readPlan({ title: 'Done', tasks: [task('C')] }, 6)).id);
+    await tick();
+    await o.runner.taskAction(done.id, 1, 'skip');
+    assert.equal(o.repos.getGoal(done.id)!.state, 'done');
+    assert.equal(o.runner.remove(done.id).removed, true);
+  });
 });

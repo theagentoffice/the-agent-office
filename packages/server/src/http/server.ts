@@ -867,7 +867,7 @@ export async function buildServer(deps: BuildServerDeps): Promise<FastifyInstanc
 
   /* ---------- goals (issue #72) ---------- */
 
-  /** A goal message (GoalClientMessage): Approve and start, Discard, Pause, Resume or Cancel from Pam's plan card and the Goals tab, or Retry or Skip on one task. */
+  /** A goal message (GoalClientMessage): Approve and start, Discard, Pause, Resume, Cancel or Remove from Pam's plan card and the Goals tab, or Retry or Skip on one task. */
   app.post('/api/goals/message', async (req, reply) => {
     try {
       return { goal: await agents.goalMessage(req.body) };
