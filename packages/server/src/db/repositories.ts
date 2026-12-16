@@ -328,6 +328,7 @@ interface GoalRow {
   state: string;
   warnings: string;
   new_repos: string;
+  removed: number;
   created_at: string;
   updated_at: string;
 }
@@ -949,7 +950,7 @@ export class Repositories {
   /* ---------- goals (issue #72) ---------- */
 
   /** Saves a new goal with its tasks, and returns it with its id. */
-  insertGoal(goal: Omit<Goal, 'id' | 'createdAt' | 'updatedAt'>): Goal {
+  insertGoal(goal: Omit<Goal, 'id' | 'removed' | 'createdAt' | 'updatedAt'>): Goal {
     const now = new Date().toISOString();
     const id = this.db.transaction(() => {
       const info = this.db
@@ -959,7 +960,7 @@ export class Repositories {
       this.writeGoalTasks(id, goal.tasks);
       return id;
     })();
-    return { ...goal, id, createdAt: now, updatedAt: now };
+    return { ...goal, id, removed: false, createdAt: now, updatedAt: now };
   }
 
   /** Writes a goal back whole, tasks and all: it is small, and every change to it goes through one place. */
@@ -967,8 +968,8 @@ export class Repositories {
     const updatedAt = new Date().toISOString();
     this.db.transaction(() => {
       this.db
-        .prepare('UPDATE goals SET title = ?, state = ?, warnings = ?, new_repos = ?, updated_at = ? WHERE id = ?')
-        .run(goal.title, goal.state, JSON.stringify(goal.warnings), JSON.stringify(goal.newRepos), updatedAt, goal.id);
+        .prepare('UPDATE goals SET title = ?, state = ?, warnings = ?, new_repos = ?, removed = ?, updated_at = ? WHERE id = ?')
+        .run(goal.title, goal.state, JSON.stringify(goal.warnings), JSON.stringify(goal.newRepos), goal.removed ? 1 : 0, updatedAt, goal.id);
       this.db.prepare('DELETE FROM goal_tasks WHERE goal_id = ?').run(goal.id);
       this.writeGoalTasks(goal.id, goal.tasks);
     })();
@@ -1010,6 +1011,7 @@ export class Repositories {
       tasks,
       warnings: stringList(row.warnings),
       newRepos: newRepoList(row.new_repos),
+      removed: row.removed === 1,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };

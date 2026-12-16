@@ -770,6 +770,10 @@ const MIGRATIONS: string[] = [
   // 59 — A goal's plan can name repos to make as it is approved (issue #72):
   // each one's owner/name on GitHub and where it goes on this Mac.
   `ALTER TABLE goals ADD COLUMN new_repos TEXT NOT NULL DEFAULT '[]';`,
+
+  // 60 — A finished or cancelled goal the user removed from the Missions tab
+  // (ASK-383). Kept, so Pam's plan cards still draw it.
+  `ALTER TABLE goals ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function migrate(db: Database): void {

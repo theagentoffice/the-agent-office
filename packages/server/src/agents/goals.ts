@@ -326,6 +326,13 @@ export class GoalRunner {
     return cancelled;
   }
 
+  /** Takes a finished or cancelled goal off the Missions tab. It is kept, so Pam's plan cards still draw it. */
+  remove(id: unknown): Goal {
+    const goal = this.get(id);
+    if (goal.state !== 'done' && goal.state !== 'cancelled') throw new GoalError(`Mission ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}. Only a finished or cancelled mission can be removed.`);
+    return this.save({ ...goal, removed: true });
+  }
+
   /**
    * Retry or Skip, from the Goals tab. Retry puts a worker that hit an error
    * back to work, judges a refused PR again, or hires afresh for a task whose

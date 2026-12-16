@@ -1514,6 +1514,8 @@ export interface Goal {
   warnings: string[];
   /** Repos the plan makes when it is approved, before its tasks start. */
   newRepos: GoalNewRepo[];
+  /** Taken off the Missions tab by the user once finished or cancelled (ASK-383); still drawn on Pam's plan cards. */
+  removed: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -1522,13 +1524,13 @@ export interface Goal {
 export type GoalTaskAction = 'retry' | 'skip';
 
 /** What the user does to a whole goal, from Pam's plan card or the Goals tab. */
-export type GoalStep = 'approve' | 'discard' | 'pause' | 'resume' | 'cancel';
-export const GOAL_STEPS: readonly GoalStep[] = ['approve', 'discard', 'pause', 'resume', 'cancel'];
+export type GoalStep = 'approve' | 'discard' | 'pause' | 'resume' | 'cancel' | 'remove';
+export const GOAL_STEPS: readonly GoalStep[] = ['approve', 'discard', 'pause', 'resume', 'cancel', 'remove'];
 
 /**
  * What the app sends to act on a goal (issue #72), to POST /api/goals/message:
- * goal.approve, goal.discard, goal.pause, goal.resume or goal.cancel for the
- * whole goal, or goal.task.action to Retry or Skip one of its tasks. The office
+ * goal.approve, goal.discard, goal.pause, goal.resume, goal.cancel or
+ * goal.remove for the whole goal, or goal.task.action to Retry or Skip one of its tasks. The office
  * answers with the goal as it now is, and goal.updated tells every window.
  */
 export type GoalClientMessage =

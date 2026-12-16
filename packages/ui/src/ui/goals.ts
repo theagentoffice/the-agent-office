@@ -24,7 +24,7 @@ import {
 } from '@shared';
 import type { Store } from '../state/store.js';
 import { api } from '../net/client.js';
-import { $, clear, el } from './dom.js';
+import { $, clear, el, iconSvg } from './dom.js';
 import { CLASSIC_SIDE_SIZE, CLASSIC_SIDE_SPLIT_SIZE, mountPanelResize } from './panel-resize.js';
 import { classicSide } from './classic.js';
 import { STATUS_LABELS } from './worker.js';
@@ -60,12 +60,20 @@ export function goalSteps(goal: Goal): GoalStep[] {
       return ['pause', 'cancel'];
     case 'paused':
       return ['resume', 'cancel'];
+    case 'done':
+    case 'cancelled':
+      return goal.removed ? [] : ['remove'];
     default:
       return [];
   }
 }
 
-const STEP_LABELS = { approve: 'Approve and start', discard: 'Discard', pause: 'Pause', resume: 'Resume', cancel: 'Cancel mission' } as const;
+const STEP_LABELS = { approve: 'Approve and start', discard: 'Discard', pause: 'Pause', resume: 'Resume', cancel: 'Cancel mission', remove: 'Remove' } as const;
+
+/** The goals the Missions tab lists: all but those the user removed. */
+export function listedGoals(goals: readonly Goal[]): Goal[] {
+  return goals.filter((g) => !g.removed);
+}
 
 /** A task's line under its title: its repo and size, whether it opens its repo's PR, then what it waits on. */
 export function taskMeta(goal: Goal, task: GoalTask): string {
@@ -209,26 +217,32 @@ export function mountGoalsPanel(store: Store): void {
   };
 
   const draw = (state: typeof store.state): void => {
+    const goals = listedGoals(state.goals);
     // The Office view's button, once there is a goal to show; Classic has the tab.
-    open.hidden = !state.goals.length && !state.goalsOpen;
+    open.hidden = !goals.length && !state.goalsOpen;
     panel.hidden = !state.goalsOpen;
     if (panel.hidden) {
       drawn = '';
       return;
     }
-    const goal = shown !== null ? state.goals.find((g) => g.id === shown) ?? null : null;
-    if (shown !== null && !goal) shown = null;
+    const goal = shown !== null ? goals.find((g) => g.id === shown) ?? null : null;
+    // A goal removed while open, from here or another window, goes back to the list.
+    const gone = shown !== null && !goal;
+    if (gone) shown = null;
     const key = JSON.stringify([shown, state.goals, state.agents.map((a) => [a.id, a.name])]);
     if (key === drawn) return;
     drawn = key;
     // A redraw keeps the keyboard where it was.
     const focused = (document.activeElement as HTMLElement | null)?.dataset?.focus;
     clear(list);
-    const running = state.goals.filter((g) => g.state === 'running').length;
-    $('goalsSub').textContent = state.goals.length ? `${state.goals.length} ${state.goals.length === 1 ? 'mission' : 'missions'}${running ? `, ${running} running` : ''}` : '';
+    const running = goals.filter((g) => g.state === 'running').length;
+    $('goalsSub').textContent = goals.length ? `${goals.length} ${goals.length === 1 ? 'mission' : 'missions'}${running ? `, ${running} running` : ''}` : '';
     if (goal) drawGoal(goal, state.agents);
-    else drawList(state.goals);
-    if (focused) list.querySelector<HTMLElement>(`[data-focus="${focused}"]`)?.focus();
+    else drawList(goals);
+    // Keyboard users whose goal was removed here land on New mission, at the top of the list; focus elsewhere stays put.
+    const active = document.activeElement;
+    const target = gone && (!active || active === document.body || panel.contains(active)) ? 'goals-new' : focused;
+    if (target) list.querySelector<HTMLElement>(`[data-focus="${target}"]`)?.focus();
   };
 
   const drawList = (goals: Goal[]): void => {
@@ -268,8 +282,10 @@ export function mountGoalsPanel(store: Store): void {
   };
 
   const drawGoal = (goal: Goal, agents: Agent[]): void => {
-    const back = el('button', 'btn small goals-back', 'All missions');
+    const back = el('button', 'btn small goals-back');
     back.type = 'button';
+    back.innerHTML = `${iconSvg('<polyline points="15 18 9 12 15 6"/>')}Back`;
+    back.setAttribute('aria-label', 'Back to all missions');
     back.dataset.focus = 'goals-back';
     back.addEventListener('click', () => openGoal(null));
     list.appendChild(back);
@@ -441,11 +457,13 @@ export function planCard(store: Store, m: Message & { goalId: number }): HTMLEle
       }
     } else {
       actions.appendChild(el('span', 'm', goalLine(goal)));
-      const see = el('button', 'btn small', 'Open in Missions');
-      see.type = 'button';
-      see.dataset.focus = `goal-${goal.id}-see`;
-      see.addEventListener('click', () => showGoal(goal.id));
-      actions.appendChild(see);
+      if (!goal.removed) {
+        const see = el('button', 'btn small', 'Open in Missions');
+        see.type = 'button';
+        see.dataset.focus = `goal-${goal.id}-see`;
+        see.addEventListener('click', () => showGoal(goal.id));
+        actions.appendChild(see);
+      }
     }
     card.appendChild(actions);
     if (focused) card.querySelector<HTMLElement>(`[data-focus="${focused}"]`)?.focus();

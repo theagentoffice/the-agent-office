@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { goalTag, type Goal, type GoalTask } from '@shared';
 import { withGoal } from '../state/store.js';
-import { goalLine, goalSteps, newRepoLines, savedAboutOpen, setAboutOpen, taskActions, taskMeta } from './goals.js';
+import { goalLine, goalSteps, listedGoals, newRepoLines, savedAboutOpen, setAboutOpen, taskActions, taskMeta } from './goals.js';
 
 const task = (n: number, state: GoalTask['state'], more: Partial<GoalTask> = {}): GoalTask => ({
   n, title: `Task ${n}`, repo: '/code/web', brief: 'Do it', after: [], size: null, state, reason: null, agentId: null, prUrl: null, ...more,
 });
-const goal = (state: Goal['state'], tasks: GoalTask[], id = 1): Goal => ({ id, title: 'Dark mode', state, tasks, warnings: [], newRepos: [], createdAt: '', updatedAt: '' });
+const goal = (state: Goal['state'], tasks: GoalTask[], id = 1): Goal => ({ id, title: 'Dark mode', state, tasks, warnings: [], newRepos: [], removed: false, createdAt: '', updatedAt: '' });
 
 test('a goal reads as how far it got and how many tasks wait on the user', () => {
   assert.equal(goalLine(goal('running', [task(1, 'merged'), task(2, 'needs_you'), task(3, 'failed'), task(4, 'skipped')])), '2 of 4 finished · 2 need you');
@@ -20,7 +20,16 @@ test('a goal offers the steps that fit its state', () => {
   assert.deepEqual(goalSteps(goal('proposed', [task(1, 'working')])), ['approve', 'cancel']);
   assert.deepEqual(goalSteps(goal('running', [])), ['pause', 'cancel']);
   assert.deepEqual(goalSteps(goal('paused', [])), ['resume', 'cancel']);
-  assert.deepEqual(goalSteps(goal('done', [])), []);
+  // A finished or cancelled mission can be taken off the Missions tab, once.
+  assert.deepEqual(goalSteps(goal('done', [])), ['remove']);
+  assert.deepEqual(goalSteps(goal('cancelled', [])), ['remove']);
+  assert.deepEqual(goalSteps({ ...goal('done', []), removed: true }), []);
+  assert.deepEqual(goalSteps(goal('discarded', [])), []);
+});
+
+test('the Missions tab lists every goal but those the user removed', () => {
+  const goals = [goal('running', [], 3), { ...goal('done', [], 2), removed: true }, goal('cancelled', [], 1)];
+  assert.deepEqual(listedGoals(goals).map((g) => g.id), [3, 1]);
 });
 
 test('a task offers Retry once it failed or its PR did not merge itself, and Skip until it is finished, while the goal is open', () => {
