@@ -1378,6 +1378,7 @@ input[type='search']::-webkit-search-cancel-button { -webkit-appearance: none; a
   border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer;
 }
 .voice-field:has(> .voice-mic:not([hidden])) > .voice-attach { right: 46px; }
+.pf .voice-mic { bottom: 9px; }
 .voice-mic[hidden] { display: none; }
 .voice-mic:hover, .voice-mic:focus-visible, .voice-attach:hover, .voice-attach:focus-visible { color: var(--ink); background: var(--line); }
 .voice-mic .btn-icon, .voice-attach .btn-icon { width: 18px; height: 18px; }
@@ -4746,6 +4747,7 @@ dialog.office-dialog.wide { width: min(860px, calc(100vw - 24px)); }
 :root[data-classic='ide'] .pf textarea { padding: 6px 8px; line-height: 18px; }
 :root[data-classic='ide'] .pf .btn { min-height: 32px; }
 :root[data-classic='ide'] .pf .attach { min-width: 32px; padding: 0 6px; }
+:root[data-classic='ide'] .pf .voice-mic { bottom: 3px; }
 :root[data-classic='ide'] .ai-disclaimer { font-size: 11px; }
 
 /* The status bar, the IDE style's bottom bar: a thin line along the bottom, the phone, the view switch and the music
