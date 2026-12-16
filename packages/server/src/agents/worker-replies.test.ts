@@ -167,6 +167,14 @@ describe('a worker answering a message from another worker', () => {
     await settle();
     assert.equal(dee.runner.prompts.length, 2);
     assert.match(dee.runner.prompts[1]!, /From Ivo \(their reply, passed on by the office\)[\s\S]*The development API\./);
+
+    answer(dee.runner, 'Port 4318.');
+    await settle();
+    assert.equal(ivo.runner.prompts.length, 2);
+    assert.match(ivo.runner.prompts[1]!, /From Dee \(their reply, passed on by the office\)[\s\S]*Port 4318\./);
+    answer(ivo.runner, 'Thanks.');
+    await settle();
+    assert.equal(dee.runner.prompts.length, 2);
   });
 
   it('gets its answer back when its chat answer was a question', async () => {
@@ -179,6 +187,14 @@ describe('a worker answering a message from another worker', () => {
     await settle();
     assert.equal(dee.runner.prompts.length, 2);
     assert.match(dee.runner.prompts[1]!, /The development API\./);
+
+    answer(dee.runner, 'Port 4318.');
+    await settle();
+    assert.equal(ivo.runner.prompts.length, 2);
+    assert.match(ivo.runner.prompts[1]!, /Port 4318\./);
+    answer(ivo.runner, 'Thanks.');
+    await settle();
+    assert.equal(dee.runner.prompts.length, 2);
   });
 
   it('is passed back after the turn that read the message, when it was busy', async () => {

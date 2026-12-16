@@ -928,6 +928,7 @@ interface LiveAgent {
   /** A helper reported back with helper_done, so it leaves once its turn ends. */
   helperDone?: boolean;
   replyTo?: string | null;
+  owesReply?: Set<string>;
   /** A helper: every message it and its lead have sent each other. In memory only. */
   helperMessages?: number;
   /** A helper: how many messages the pair may reach before the user is asked; the cap, raised by each Allow more. */
@@ -3949,7 +3950,11 @@ export class AgentManager {
     const from = this.live.get(message.fromId);
     const replying = !hireAsk && from?.replyTo === message.toId;
     if (from && replying) from.replyTo = null;
-    const asks = !hireAsk && (message.kind === 'handoff' || message.kind === 'tell_pam') && (!(forwarded || replying) || endsWithQuestion(message.note ?? ''));
+    const talking = !hireAsk && (message.kind === 'handoff' || message.kind === 'tell_pam');
+    const question = talking && endsWithQuestion(message.note ?? '');
+    if (from && (forwarded || replying) && question) (from.owesReply ??= new Set()).add(message.toId);
+    const owed = talking && !!recipient.owesReply?.delete(message.fromId);
+    const asks = talking && (!(forwarded || replying) || question || owed);
 
     // Format the message for the recipient
     let text: string;
