@@ -157,6 +157,30 @@ describe('a worker answering a message from another worker', () => {
     assert.equal(dee.runner.prompts.length, 1);
   });
 
+  it('gets its answer back when it replied with a question of its own', async () => {
+    const { ivo, dee, message } = office();
+    await message('a-ivo', 'Dee', 'Which port is the API on?');
+    await message('a-dee', 'Ivo', 'Do you mean the development or production API?');
+    assert.match(ivo.runner.prompts[0]!, /To reply, use the office message_worker tool with worker_id a-dee\./);
+    answer(dee.runner, 'Asked Ivo.');
+    answer(ivo.runner, 'The development API.');
+    await settle();
+    assert.equal(dee.runner.prompts.length, 2);
+    assert.match(dee.runner.prompts[1]!, /From Ivo \(their reply, passed on by the office\)[\s\S]*The development API\./);
+  });
+
+  it('gets its answer back when its chat answer was a question', async () => {
+    const { ivo, dee, message } = office();
+    await message('a-ivo', 'Dee', 'Which port is the API on?');
+    answer(dee.runner, 'Do you mean the development or production API?');
+    await settle();
+    assert.match(ivo.runner.prompts[0]!, /To reply/);
+    answer(ivo.runner, 'The development API.');
+    await settle();
+    assert.equal(dee.runner.prompts.length, 2);
+    assert.match(dee.runner.prompts[1]!, /The development API\./);
+  });
+
   it('is passed back after the turn that read the message, when it was busy', async () => {
     const { ivo, dee, message } = office();
     dee.runner.send({ kind: 'text_delta', text: 'Working on the ticket.' });

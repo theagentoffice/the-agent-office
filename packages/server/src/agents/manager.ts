@@ -3949,7 +3949,7 @@ export class AgentManager {
     const from = this.live.get(message.fromId);
     const replying = !hireAsk && from?.replyTo === message.toId;
     if (from && replying) from.replyTo = null;
-    const asks = !forwarded && !hireAsk && !replying && (message.kind === 'handoff' || message.kind === 'tell_pam');
+    const asks = !hireAsk && (message.kind === 'handoff' || message.kind === 'tell_pam') && (!(forwarded || replying) || endsWithQuestion(message.note ?? ''));
 
     // Format the message for the recipient
     let text: string;
