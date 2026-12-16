@@ -451,6 +451,14 @@ export const api = {
   mcpServers: (repo: string | null) => call<McpServersInfo>(`/api/user-mcp${repo ? `?repo=${encodeURIComponent(repo)}` : ''}`),
   mcpServerSet: (key: string, patch: { on?: boolean; askFirst?: boolean }) =>
     call<{ ok: true }>('/api/user-mcp', { method: 'PUT', body: JSON.stringify({ key, ...patch }) }),
+  /** A web server added by hand, off at first. Returns its key. */
+  mcpServerAdd: (server: { name: string; url: string; headers: Array<{ name: string; value: string }> }) =>
+    post<{ ok: true; key: string }>('/api/user-mcp/added', server),
+  /** Edits one added by hand; a header value sent back masked keeps the saved one. Returns its key, which a new name changes. */
+  mcpServerEdit: (key: string, server: { name?: string; url?: string; headers?: Array<{ name: string; value: string }> }) =>
+    call<{ ok: true; key: string }>('/api/user-mcp/added', { method: 'PATCH', body: JSON.stringify({ key, ...server }) }),
+  mcpServerRemove: (key: string) =>
+    call<{ ok: true }>(`/api/user-mcp/added?key=${encodeURIComponent(key)}`, { method: 'DELETE' }),
   repoAgents: (repo: string) => call<RepoAgentsInfo>(`/api/repo-agents/${encodeURIComponent(repo)}`),
   repoAgentHide: (repo: string, id: string, hidden: boolean) =>
     call<{ ok: true }>(`/api/repo-agents/${encodeURIComponent(repo)}/${encodeURIComponent(id)}/hidden`, { method: 'PUT', body: JSON.stringify({ hidden }) }),

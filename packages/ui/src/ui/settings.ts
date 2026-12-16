@@ -96,7 +96,7 @@ export function mountSettings(store: Store): void {
   const openCapability = (id: string): void => {
     const found = capability(id);
     if (!found) return;
-    if (found.id === 'mcps') window.dispatchEvent(new CustomEvent('open-library-mcps'));
+    if (found.id === 'mcps' || found.id === 'add-mcp-server') window.dispatchEvent(new CustomEvent('open-library-mcps'));
     else if (found.tab) openSetting(found.tab, found.cardId);
   };
   window.addEventListener('open-setting', (e) => openCapability((e as CustomEvent<string>).detail));

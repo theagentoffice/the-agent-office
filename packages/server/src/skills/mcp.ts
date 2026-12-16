@@ -6,6 +6,9 @@
  * between Syncs. A server found for the first time starts off. The office
  * starts the ones that are on itself and serves them to its workers (see
  * agents/user-mcp.ts), so a config and its secrets stay on this Mac.
+ *
+ * The user can also add a web server by hand in the office. It is kept with
+ * the synced ones as a general server, and Sync leaves it alone.
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -41,6 +44,8 @@ export interface McpServerConfig extends FoundServer {
   file: string;
   alsoIn: string[];
   kind: McpServerKind;
+  /** Added by hand in the office rather than found by Sync. */
+  added?: boolean;
 }
 
 /** One config file a tool reads servers from. */
@@ -311,6 +316,12 @@ export function guessAskFirst(s: Pick<McpServerConfig, 'name' | 'command' | 'arg
   return RISKY.test(text) || text.toLowerCase().split(/[^a-z0-9]+/).some((w) => RISKY_WORDS.has(w));
 }
 
+/** The general servers in the user's configs, but for one with the name of a server added in the office. */
+function readGeneral(state: McpState): McpServerConfig[] {
+  const added = new Set(state.servers.filter((s) => s.added).map((s) => s.name));
+  return readMcpScope(null).filter((s) => !added.has(s.name));
+}
+
 /**
  * Reads the servers of the user's general configs and of each checkout, noting
  * what is new, changed and gone. With `general` false only the checkouts'
@@ -321,10 +332,10 @@ export function syncMcpServers(checkouts: RepoCheckout[], opts: { general?: bool
   const state = loadMcpState();
   const synced = new Set(checkouts.map((c) => c.name));
   const scopes: Array<{ name: string | null; servers: McpServerConfig[] }> = [
-    ...(general ? [{ name: null, servers: readMcpScope(null) }] : []),
+    ...(general ? [{ name: null, servers: readGeneral(state) }] : []),
     ...checkouts.map((c) => ({ name: c.name, servers: readMcpScope(c) })),
   ];
-  const kept = state.servers.filter((s) => (s.scope === 'global' ? !general : !general && !synced.has(s.repo!)));
+  const kept = state.servers.filter((s) => s.added || (s.scope === 'global' ? !general : !general && !synced.has(s.repo!)));
   const before = new Map(state.servers.map((s) => [s.key, s]));
   const summary: McpSyncInfo[] = [];
   const updated: string[] = [];
@@ -333,7 +344,7 @@ export function syncMcpServers(checkouts: RepoCheckout[], opts: { general?: bool
     const added = servers.filter((s) => !before.has(s.key));
     const changed = servers.filter((s) => before.has(s.key) && mcpFingerprint(before.get(s.key)!) !== mcpFingerprint(s));
     const keys = new Set(servers.map((s) => s.key));
-    const removed = state.servers.filter((s) => (s.repo ?? null) === name && !keys.has(s.key));
+    const removed = state.servers.filter((s) => !s.added && (s.repo ?? null) === name && !keys.has(s.key));
     for (const s of added) state.settings[s.key] ??= { on: false, askFirst: guessAskFirst(s) };
     for (const s of changed) delete state.errors[s.key];
     updated.push(...[...added, ...changed].map((s) => s.key));
@@ -354,20 +365,25 @@ export function syncMcpServers(checkouts: RepoCheckout[], opts: { general?: bool
 /** Whether the configs say something other than the snapshot: a server added, removed or changed. */
 export function mcpOutOfDate(checkouts: RepoCheckout[]): boolean {
   const state = loadMcpState();
-  const now = [readMcpScope(null), ...checkouts.map((c) => readMcpScope(c))].flat();
+  const now = [readGeneral(state), ...checkouts.map((c) => readMcpScope(c))].flat();
   const then = new Map(
     state.servers
-      .filter((s) => s.scope === 'global' || checkouts.some((c) => c.name === s.repo))
+      .filter((s) => !s.added && (s.scope === 'global' || checkouts.some((c) => c.name === s.repo)))
       .map((s) => [s.key, mcpFingerprint(s)]),
   );
   return now.length !== then.size || now.some((s) => then.get(s.key) !== mcpFingerprint(s));
+}
+
+/** Whether workers can get it: not one signed in inside its tool. One added in the office is the user's to judge. */
+function shareable(s: McpServerConfig): boolean {
+  return !!s.added || s.kind !== 'signin';
 }
 
 export function setMcpServerSetting(key: string, patch: Partial<McpSetting>): void {
   const state = loadMcpState();
   const server = state.servers.find((s) => s.key === key);
   if (!server) throw new Error('That server is not in the last Sync. Press Sync to read it again.');
-  if (patch.on && server.kind === 'signin') throw new Error(`${server.name} signs in inside ${server.from}, so it cannot be shared with workers.`);
+  if (patch.on && !shareable(server)) throw new Error(`${server.name} signs in inside ${server.from}, so it cannot be shared with workers.`);
   const current = state.settings[key] ?? { on: false, askFirst: guessAskFirst(server) };
   state.settings[key] = { on: patch.on ?? current.on, askFirst: patch.askFirst ?? current.askFirst };
   saveMcpState(state);
@@ -401,7 +417,7 @@ export function enabledMcpServers(repoPath: string | null): EnabledMcpServer[] {
   const state = loadMcpState();
   const library = new Set(loadSkillsState().libraryRepos ?? []);
   const inRepo = repoPath && library.has(repoPath);
-  const on = state.servers.filter((s) => s.kind !== 'signin' && state.settings[s.key]?.on);
+  const on = state.servers.filter((s) => shareable(s) && state.settings[s.key]?.on);
   const own = inRepo ? on.filter((s) => s.scope === 'repo' && s.repoPath === repoPath) : [];
   const names = new Set(own.map((s) => s.name));
   return [...own, ...on.filter((s) => s.scope === 'global' && !names.has(s.name))].map((s) => ({
@@ -477,10 +493,11 @@ function toInfo(s: McpServerConfig, state: McpState, replacesGeneral: boolean): 
     url: s.url ? maskUrl(s.url) : null,
     env: Object.entries(s.env).map(([name, value]) => ({ name, value: maskValue(value) })),
     headers: Object.entries(s.headers).map(([name, value]) => ({ name, value: maskValue(value) })),
-    on: s.kind !== 'signin' && setting.on,
+    on: shareable(s) && setting.on,
     askFirst: setting.askFirst,
     updated: state.updated.includes(s.key),
     replacesGeneral,
+    added: !!s.added,
     note: s.note,
     error: state.errors[s.key] ?? null,
   };
@@ -496,4 +513,123 @@ export function listMcpServers(repo: string | null): Omit<McpServersInfo, 'outOf
     syncedAt: state.syncedAt,
     servers: listed.map((s) => toInfo(s, state, s.scope === 'repo' && names.has(s.name))),
   };
+}
+
+/* ---------- servers added in the office ---------- */
+
+/** What the user gives for a server added in the office. On an edit, a header value of MASK keeps the saved one. */
+export interface AddedMcpServerInput {
+  name?: unknown;
+  url?: unknown;
+  headers?: unknown;
+}
+
+/** A server added in the office that the user gave wrongly, as against the office failing to save it. */
+export class McpInputError extends Error {}
+
+const LOOPBACK = /^(localhost|127(\.\d{1,3}){3}|\[::1\])$/i;
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+/** The server the input describes, checked; `saved` is the one being edited. Throws with a message for the user. */
+function addedServer(input: AddedMcpServerInput, state: McpState, saved: McpServerConfig | null): McpServerConfig {
+  const name = input.name === undefined && saved ? saved.name : typeof input.name === 'string' ? input.name.trim() : '';
+  if (!name) throw new McpInputError('Give the server a name.');
+  if (name.length > 64) throw new McpInputError('Keep the name to 64 characters.');
+  if (name.includes('/')) throw new McpInputError('A name cannot have a / in it.');
+  if (OFFICE_NAMES.test(name)) throw new McpInputError(`${name} is a name the office uses for its own tools. Pick another.`);
+  if (state.servers.some((s) => s.added && s.name === name && s !== saved)) throw new McpInputError(`There is already a server called ${name}.`);
+  // Workers reach a server by its runner name, so two names that differ only in spaces or symbols would be one server to them.
+  const twin = state.servers.find((s) => s !== saved && s.name !== name && mcpRunnerName(s.name) === mcpRunnerName(name));
+  if (twin) throw new McpInputError(`Workers would mix ${name} up with ${twin.name}, as the names differ only in spaces or symbols. Pick another name.`);
+
+  const url = input.url === undefined && saved ? saved.url! : typeof input.url === 'string' ? input.url.trim() : '';
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new McpInputError('Give the server a web address, starting with https://.');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new McpInputError('The address must start with https:// or http://.');
+  // Over plain http its headers, keys and all, would cross the network unencrypted. Only this Mac may use it.
+  if (parsed.protocol === 'http:' && !LOOPBACK.test(parsed.hostname)) throw new McpInputError('Use https:// for a server that is not on this Mac.');
+  // A key before the @, such as https://ghp_…@host, would be shown in the list as it is; headers are masked.
+  if (parsed.username || parsed.password) throw new McpInputError('Leave the key out of the address, before the @, and add it as a header instead, such as Authorization.');
+
+  let headers: Record<string, string> = saved?.headers ?? {};
+  if (input.headers !== undefined) {
+    if (!Array.isArray(input.headers)) throw new McpInputError('headers must be a list of names and values.');
+    headers = {};
+    for (const raw of input.headers as unknown[]) {
+      const h = (raw ?? {}) as { name?: unknown; value?: unknown };
+      const hName = typeof h.name === 'string' ? h.name.trim() : '';
+      if (!HEADER_NAME.test(hName)) throw new McpInputError(`"${hName}" is not a header name a server would accept.`);
+      if (typeof h.value !== 'string' || /[\r\n]/.test(h.value)) throw new McpInputError(`Give ${hName} a value on one line.`);
+      if (Object.keys(headers).some((k) => k.toLowerCase() === hName.toLowerCase())) throw new McpInputError(`${hName} is in the list twice.`);
+      let value = h.value.trim();
+      if (value === MASK) {
+        const kept = Object.entries(saved?.headers ?? {}).find(([k]) => k.toLowerCase() === hName.toLowerCase());
+        if (!kept) throw new McpInputError(`Give ${hName} a value.`);
+        value = kept[1];
+      }
+      headers[hName] = value;
+    }
+  }
+
+  const found: FoundServer = { transport: 'http', command: null, args: [], env: {}, cwd: null, url, headers, note: null };
+  return {
+    ...found,
+    key: `global/${name}`,
+    name,
+    scope: 'global',
+    repo: null,
+    repoPath: null,
+    toolId: 'office',
+    from: 'Added in the office',
+    file: '',
+    alsoIn: [],
+    kind: kindOf(found),
+    added: true,
+  };
+}
+
+/** Adds a web server by hand, off at first, in place of a synced general one of the same name. Returns its key. */
+export function addMcpServer(input: AddedMcpServerInput): string {
+  const state = loadMcpState();
+  const server = addedServer(input, state, null);
+  state.servers = [...state.servers.filter((s) => s.key !== server.key), server];
+  state.settings[server.key] = { on: false, askFirst: guessAskFirst(server) };
+  delete state.errors[server.key];
+  state.updated = state.updated.filter((k) => k !== server.key);
+  saveMcpState(state);
+  return server.key;
+}
+
+function savedAdded(state: McpState, key: string): McpServerConfig {
+  const saved = state.servers.find((s) => s.key === key && s.added);
+  if (!saved) throw new McpInputError('That server is not one added in the office.');
+  return saved;
+}
+
+/** Changes a server added in the office, keeping On and Ask first. Returns its key, which a new name changes. */
+export function updateMcpServer(key: string, input: AddedMcpServerInput): string {
+  const state = loadMcpState();
+  const saved = savedAdded(state, key);
+  const server = addedServer(input, state, saved);
+  const setting = state.settings[key];
+  state.servers = [...state.servers.filter((s) => s !== saved && s.key !== server.key), server];
+  delete state.settings[key];
+  delete state.errors[key];
+  state.settings[server.key] = setting ?? { on: false, askFirst: guessAskFirst(server) };
+  saveMcpState(state);
+  return server.key;
+}
+
+/** Removes a server added in the office. A synced one of the same name comes back at the next Sync. */
+export function removeMcpServer(key: string): void {
+  const state = loadMcpState();
+  const saved = savedAdded(state, key);
+  state.servers = state.servers.filter((s) => s !== saved);
+  delete state.settings[key];
+  delete state.errors[key];
+  saveMcpState(state);
 }

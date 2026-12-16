@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { SkillImportFound, SkillImportScan } from '@shared';
+import type { McpServerInfo, SkillImportFound, SkillImportScan } from '@shared';
 import type { Store } from '../state/store.js';
-import { canImport, importLine, importNote, libraryShows, mcpHelp, mcpHelpHidden, mcpSetupSteps, mountLibrary, newImportForm, openLibraryItem, openLibraryTab, scanImportInto, setImportUrl } from './library.js';
+import { canImport, importLine, importNote, libraryShows, mcpFormBody, mcpFormProblem, mcpHelp, mcpHelpHidden, mcpSetupSteps, mountLibrary, newImportForm, newMcpForm, openLibraryItem, openLibraryTab, scanImportInto, setImportUrl } from './library.js';
 
 describe('opening the Toolkit on a tab', () => {
   it('shows MCP servers, not the Agents tab it starts on', () => {
@@ -174,6 +174,56 @@ describe('importing skills from GitHub', () => {
   });
 });
 
+const inRepoSteps = () => mcpSetupSteps('acme/app');
+
+describe('the form for an MCP server added by hand', () => {
+  const added: McpServerInfo = {
+    key: 'global/docs', name: 'docs', scope: 'global', repo: null, from: 'Added in the office', file: '', alsoIn: [], kind: 'key',
+    transport: 'http', command: null, args: [], url: 'https://docs.example.com/mcp?token=••••••', env: [],
+    headers: [{ name: 'Authorization', value: '••••••' }, { name: 'X-Team', value: '${TEAM}' }],
+    on: false, askFirst: false, updated: false, replacesGeneral: false, added: true, note: null, error: null,
+  } as McpServerInfo;
+
+  it('wants a name and a web address, and a name and value for each header', () => {
+    const form = newMcpForm(null);
+    assert.equal(mcpFormProblem(form), 'Give the server a name.');
+    form.name = 'docs';
+    form.url = 'docs.example.com';
+    assert.match(mcpFormProblem(form)!, /web address, starting with https:\/\//);
+    form.url = 'https://docs.example.com/mcp';
+    assert.equal(mcpFormProblem(form), null);
+    form.headers.push({ name: 'Authorization', value: ' ', saved: false });
+    assert.equal(mcpFormProblem(form), 'Give Authorization a value.');
+    form.headers[0] = { name: '', value: 'Bearer abc', saved: false };
+    assert.equal(mcpFormProblem(form), 'Give each header a name, or remove the row.');
+  });
+
+  it('drops a row left empty, and sends a new server whole', () => {
+    const form = newMcpForm(null);
+    Object.assign(form, { name: ' docs ', url: ' https://docs.example.com/mcp ' });
+    form.headers.push({ name: '', value: '', saved: false }, { name: ' Authorization ', value: ' Bearer abc ', saved: false });
+    assert.equal(mcpFormProblem(form), null);
+    assert.deepEqual(mcpFormBody(form), { name: 'docs', url: 'https://docs.example.com/mcp', headers: [{ name: 'Authorization', value: 'Bearer abc' }] });
+  });
+
+  it('opens an edit with hidden values empty, and keeps them and the masked URL unless changed', () => {
+    const form = newMcpForm(added);
+    assert.equal(form.key, 'global/docs');
+    assert.deepEqual(form.headers, [{ name: 'Authorization', value: '', saved: true }, { name: 'X-Team', value: '${TEAM}', saved: false }]);
+    assert.equal(mcpFormProblem(form), null);
+    assert.deepEqual(mcpFormBody(form), { name: 'docs', headers: [{ name: 'Authorization', value: '••••••' }, { name: 'X-Team', value: '${TEAM}' }] });
+
+    form.url = 'https://docs.example.com/v2?token=••••••';
+    assert.match(mcpFormProblem(form)!, /^Type the whole address again/);
+    form.url = added.url!;
+    assert.equal(mcpFormProblem(form), null);
+
+    form.headers[0]!.value = 'Bearer new';
+    form.url = 'https://docs.example.com/v2';
+    assert.deepEqual(mcpFormBody(form), { name: 'docs', url: 'https://docs.example.com/v2', headers: [{ name: 'Authorization', value: 'Bearer new' }, { name: 'X-Team', value: '${TEAM}' }] });
+  });
+});
+
 describe('the how-to-add-an-MCP-server box', () => {
   const stored = new Map<string, string>();
   const keep = (g: { localStorage?: unknown }) => {
@@ -184,6 +234,9 @@ describe('the how-to-add-an-MCP-server box', () => {
     keep(globalThis);
     assert.equal(mcpHelpHidden(), false);
     assert.match(mcpSetupSteps(null)[0]!, /tool's own settings/);
+    assert.match(mcpSetupSteps(null)[0]!, /^Press Add server and give its name and web address/);
+    assert.match(mcpSetupSteps(null)[1]!, /Press Sync for one added in a tool/);
+    assert.doesNotMatch(inRepoSteps()[0]!, /Add server/);
     const inRepo = mcpSetupSteps('acme/app');
     assert.equal(inRepo.length, 3);
     assert.match(inRepo[0]!, /acme\/app's own settings: \.mcp\.json, \.cursor\/mcp\.json, \.codex\/config\.toml or \.github\/mcp\.json/);
