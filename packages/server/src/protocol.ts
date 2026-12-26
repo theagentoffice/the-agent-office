@@ -222,11 +222,19 @@ export const PERMISSION_LEVELS: ReadonlyArray<{ value: PermissionLevel; label: s
 export const PERMISSION_HELP = PERMISSION_LEVELS.map((p) => `${p.label}: ${p.hint}`).join('\n\n');
 
 /**
- * Opus 5.5 by its full id. `opus` became Opus 5.6, which Anthropic keeps
- * prompts for unless the organization has zero data retention with it, so
- * every Opus pick from before stays here and 5.6 is a choice (ASK-386).
+ * Opus 5.5 by its full id. `opus` became Opus 5.6, whose prompts and outputs
+ * Anthropic keeps on API and business accounts unless the organization is
+ * eligible for zero data retention with it, so every Opus pick from before
+ * stays here and 5.6 is a choice (ASK-386).
  */
 export const OPUS_5_5 = 'claude-opus-5-5';
+
+/**
+ * What Opus 5.6 keeps, for anyone: the office cannot tell a business account
+ * from a Pro or Max plan, and the rule binds only the former.
+ */
+export const OPUS_NEWEST_HINT =
+  'Newest Opus. On Claude API and business accounts, Anthropic keeps prompts and outputs for at least 30 days unless your organization is eligible for zero data retention with it. Claude Free, Pro, Max and Ultra plans are unchanged. Details: claude.com/changelog/claude-opus-5-6-data-retention';
 
 /**
  * Claude Code model aliases, which always point at the newest of each family,
@@ -236,7 +244,7 @@ export const OPUS_5_5 = 'claude-opus-5-5';
 export const MODEL_CHOICES: ReadonlyArray<{ value: string | null; label: string; hint: string }> = [
   { value: 'fable', label: 'Fable', hint: 'Hardest and longest-running tasks' },
   { value: OPUS_5_5, label: 'Opus 5.5', hint: 'Everyday complex tasks' },
-  { value: 'opus', label: 'Opus (newest)', hint: 'Newest Opus. Anthropic keeps prompts for 30 days unless your organization has zero data retention for it' },
+  { value: 'opus', label: 'Opus (newest)', hint: OPUS_NEWEST_HINT },
   { value: 'sonnet', label: 'Sonnet', hint: 'Routine tasks, faster' },
   { value: 'haiku', label: 'Haiku', hint: 'Quick, simple tasks. No effort setting' },
 ];

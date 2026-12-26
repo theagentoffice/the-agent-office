@@ -778,7 +778,7 @@ function migrateConfig(file: unknown): boolean {
     }
     file.repos = { ...repos, automation };
   }
-  // `opus` became Opus 5.6, which keeps prompts unless the organization has zero data retention with it (ASK-386).
+  // `opus` became Opus 5.6, which business accounts keep data for unless eligible for zero data retention (ASK-386).
   // Every Claude Opus pick so far stays on Opus 5.5; Cursor's are its own names and stay.
   if (from < 11 && isPlainObject(agents)) {
     const opus55 = (setup: unknown) => {

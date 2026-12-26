@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { CLAUDE_MODEL_MENU, OPUS_5_5, RUNNER_CHOICES, SIGN_IN, TICKET_SORT_FIELDS, TICKET_SORTS, listedModel, newestFirst, reviewerPreset, sortTickets, sortWorkers, type Agent, type ModelMenu, type TicketSort, type WorkersSort } from './protocol.js';
+import { CLAUDE_MODEL_MENU, OPUS_5_5, OPUS_NEWEST_HINT, RUNNER_CHOICES, SIGN_IN, TICKET_SORT_FIELDS, TICKET_SORTS, listedModel, newestFirst, reviewerPreset, sortTickets, sortWorkers, type Agent, type ModelMenu, type TicketSort, type WorkersSort } from './protocol.js';
 import { signInHint } from './agents/runner.js';
 
 describe('newest ticket first', () => {
@@ -107,6 +107,16 @@ describe('Opus 5.5 beside Opus 5.6 (ASK-386)', () => {
     assert.deepEqual(CLAUDE_MODEL_MENU.models.map((m) => m.value), ['fable', OPUS_5_5, 'opus', 'sonnet', 'haiku']);
     assert.equal(listedModel(OPUS_5_5, CLAUDE_MODEL_MENU), OPUS_5_5);
     assert.equal(listedModel('opus', CLAUDE_MODEL_MENU), 'opus');
+  });
+
+  it("says what Opus 5.6 keeps on business accounts, that Pro and Max plans are unchanged, and where to read more", () => {
+    const hint = CLAUDE_MODEL_MENU.models.find((m) => m.value === 'opus')!.hint!;
+    assert.equal(hint, OPUS_NEWEST_HINT);
+    assert.match(hint, /On Claude API and business accounts, Anthropic keeps prompts and outputs for at least 30 days/);
+    assert.match(hint, /unless your organization is eligible for zero data retention/);
+    assert.match(hint, /Claude Free, Pro, Max and Ultra plans are unchanged/);
+    assert.match(hint, /claude\.com\/changelog\/claude-opus-5-6-data-retention/);
+    assert.equal(CLAUDE_MODEL_MENU.models.find((m) => m.value === OPUS_5_5)!.hint, 'Everyday complex tasks');
   });
 
   it("reads a saved Opus 5.5 on Cursor as Cursor's own Opus, and leaves Cursor's names alone", () => {

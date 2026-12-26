@@ -775,8 +775,8 @@ const MIGRATIONS: string[] = [
   // (ASK-383). Kept, so Pam's plan cards still draw it.
   `ALTER TABLE goals ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;`,
 
-  // 61 — `opus` became Opus 5.6, which keeps prompts unless the organization
-  // has zero data retention with it (ASK-386). Claude workers on Opus, and
+  // 61 — `opus` became Opus 5.6, which business accounts keep data for unless
+  // eligible for zero data retention (ASK-386). Claude workers on Opus, and
   // their plans' picks, stay on Opus 5.5. Cursor's names are its own.
   `
   UPDATE agents SET model = 'claude-opus-5-5' WHERE runner_mode = 'claude' AND model = 'opus';
