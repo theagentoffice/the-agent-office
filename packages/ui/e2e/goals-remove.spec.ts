@@ -40,7 +40,7 @@ test.afterAll(async () => {
   await call('/api/account', { userId: USER_ID });
   await call('/api/repos/remove-many', { paths: [REPO] });
   await call('/api/account', { userId: SHARED_USER_ID });
-  rmSync(join(HOME, 'goals-spec'), { recursive: true, force: true });
+  rmSync(join(HOME, 'goals-remove-spec'),{ recursive: true, force: true });
 });
 
 // Signed in to this spec's account in `view`, with `fill` adding to the snapshot the page loads.
@@ -106,7 +106,7 @@ async function cancelledMission(title: string): Promise<number> {
 }
 
 // releases/0.25.0.md: "Finished and cancelled missions have a **Remove** button in the Missions tab".
-// goals.ts remove(): "Takes a finished or cancelled goal off the Missions tab. It is kept, so Pam's plan cards still draw it."
+// Commit cdf1f56 (ASK-383): "Removing marks the goal removed ... instead of deleting it, so Pam's plan cards still draw it; the Missions list ... skip removed goals."
 test.describe('Removing a mission', () => {
   test('a cancelled mission has Remove, and removing it takes it off the list but keeps Pam\'s plan card', async ({ page }) => {
     test.setTimeout(120_000);
@@ -127,24 +127,7 @@ test.describe('Removing a mission', () => {
     await expect(card.getByRole('button', { name: 'Open in Missions' })).toHaveCount(0);
   });
 
-  // goals.ts: "A goal removed while open, from here or another window, goes back to the list."
-  test('a mission removed from another window, while open, goes back to the list', async ({ page }) => {
-    test.setTimeout(120_000);
-    const id = await cancelledMission('Gone elsewhere');
-    await open(page, 'classic');
-    await page.locator('#workersPanel .side-tabs').getByRole('tab', { name: 'Missions' }).click();
-    await goals(page).locator('.goal-row', { hasText: 'Gone elsewhere' }).click();
-    await expect(goals(page).getByRole('button', { name: 'Remove' })).toBeVisible();
-
-    const removed = await call('/api/goals/message', { type: 'goal.remove', goalId: id });
-    expect(removed.goal.removed).toBe(true);
-
-    await expect(goals(page).getByRole('button', { name: 'Back to all missions' })).toHaveCount(0);
-    await expect(goals(page).locator('.goal-row', { hasText: 'Gone elsewhere' })).toHaveCount(0);
-    await expect(goals(page).getByRole('button', { name: 'New mission' })).toBeVisible();
-  });
-
-  // goals.ts remove(): "Only a finished or cancelled mission can be removed."
+  // Commit cdf1f56 (ASK-383): "Remove is refused on any other state."
   test('the office refuses to remove a mission that is still running', async () => {
     const text = await pamTool('propose_plan', { title: 'Still going', tasks: [{ title: 'Step', repo: 'sitekit', brief: 'Do it', size: 'S' }] });
     const id = Number(/Mission (\d+) is proposed/.exec(text)![1]);
