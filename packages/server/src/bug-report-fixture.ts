@@ -8,7 +8,10 @@
 
 import { newLock, sealReport, type Report } from './bug-report-format.js';
 
-export const FIXTURE_AT = new Date(2026, 10, 20, 10, 42, 1).getTime();
+// Keep the report inside the production 30-day retention window on every test run.
+const fixtureDay = new Date();
+fixtureDay.setHours(10, 42, 1, 0);
+export const FIXTURE_AT = fixtureDay.getTime();
 const at = (s: number) => FIXTURE_AT + s * 1000;
 const SHOT = 'data:image/jpeg;base64,/9j/AAAA';
 const page = { shot: SHOT, viewport: { width: 1280, height: 800 }, scroll: { x: 0, y: 0 } };

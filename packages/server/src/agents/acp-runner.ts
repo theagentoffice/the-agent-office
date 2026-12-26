@@ -76,7 +76,7 @@ export interface AcpAgent {
    * Hands a steer back (`promptRequired`) when its turn has just ended, as
    * asked, instead of starting a turn of its own that the office could not
    * follow to its end. Only such a runner is steered. Checked for
-   * claude-agent-acp 0.86; codex-acp 2.1 starts a turn regardless.
+   * claude-agent-acp 0.86; codex-acp 2.16 starts a turn regardless.
    */
   handsBackSteers?: boolean;
 }

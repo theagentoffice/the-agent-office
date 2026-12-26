@@ -275,8 +275,8 @@ describe('Cursor over ACP', () => {
   });
 
   it('picks a model named as its menu names it once the session is open', async () => {
-    const { config } = await runClaudeTurn({ model: 'grok-4.6[fast=false]' }, true, cursorAgent);
-    assert.deepEqual(config(), ['model=grok-4.6[fast=false]']);
+    const { config } = await runClaudeTurn({ model: 'gpt-6.2-astra[reasoning=high,fast=false]' }, true, cursorAgent);
+    assert.deepEqual(config(), ['model=gpt-6.2-astra[reasoning=high,fast=false]']);
   });
 
   it('leaves a short name it started on alone', async () => {
@@ -296,11 +296,11 @@ describe('Cursor over ACP', () => {
     const runner = new AcpRunner(opts, { ...cursorAgent(opts), command: process.execPath, args: [script] });
     try {
       await runner.start();
-      await runner.applySetup({ permission: 'standard', model: 'grok-4.6[fast=false]', effort: null });
+      await runner.applySetup({ permission: 'standard', model: 'gpt-6.2-astra[reasoning=high,fast=false]', effort: null });
       const values = readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { method?: string; params?: Record<string, unknown> })
         .filter((m) => m.method === 'session/set_config_option')
         .map((m) => `${String(m.params?.['configId'])}=${String(m.params?.['value'])}`);
-      assert.deepEqual(values, ['model=grok-4.6[fast=false]']);
+      assert.deepEqual(values, ['model=gpt-6.2-astra[reasoning=high,fast=false]']);
     } finally {
       await runner.dispose();
       rmSync(dir, { recursive: true, force: true });
@@ -787,7 +787,7 @@ describe('Codex over ACP', () => {
       currentValue: 'gpt-a',
       options: [
         { value: 'gpt-a', name: 'GPT A', description: 'Workhorse' },
-        { value: 'gpt-b', name: 'GPT B' },
+        { value: 'gpt-6.2-astra', name: 'GPT-6.2 Astra' },
       ],
     },
     {
@@ -805,7 +805,7 @@ describe('Codex over ACP', () => {
     const { menu, model } = await runClaudeTurn({}, true, codexAgent, offered);
     assert.deepEqual(menu.models, [
       { value: 'gpt-a', label: 'GPT A', hint: 'Workhorse' },
-      { value: 'gpt-b', label: 'GPT B' },
+      { value: 'gpt-6.2-astra', label: 'GPT-6.2 Astra' },
     ]);
     assert.deepEqual(menu.efforts.map((e) => e.value), ['medium', 'ultra']);
     assert.deepEqual(menu.startedOn, { model: 'gpt-a', effort: 'medium' });
@@ -813,8 +813,8 @@ describe('Codex over ACP', () => {
   });
 
   it('sets the model and effort a worker picked from that list', async () => {
-    const { config } = await runClaudeTurn({ model: 'gpt-b', effort: 'ultra' }, true, codexAgent, offered);
-    assert.deepEqual(config(), ['model=gpt-b', 'reasoning_effort=ultra']);
+    const { config } = await runClaudeTurn({ model: 'gpt-6.2-astra', effort: 'ultra' }, true, codexAgent, offered);
+    assert.deepEqual(config(), ['model=gpt-6.2-astra', 'reasoning_effort=ultra']);
   });
 
   it('stays on its own default for a Claude model and effort it does not offer', async () => {
