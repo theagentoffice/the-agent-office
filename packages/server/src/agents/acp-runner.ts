@@ -226,7 +226,8 @@ export function claudeModeId(opts: RunnerOptions): string {
   return opts.readOnlyRepo || opts.permission === 'ask' ? 'default' : 'acceptEdits';
 }
 
-export const CLAUDE_ACP = fileURLToPath(import.meta.resolve('@agentclientprotocol/claude-agent-acp/dist/index.js'));
+// Since 0.120 the package exports only its library, so its bin is found next to package.json.
+export const CLAUDE_ACP = fileURLToPath(new URL('dist/index.js', import.meta.resolve('@agentclientprotocol/claude-agent-acp/package.json')));
 export const COPILOT_CLI =fileURLToPath(import.meta.resolve('@github/copilot/npm-loader.js'));
 export const CODEX_ACP = fileURLToPath(import.meta.resolve('@agentclientprotocol/codex-acp/dist/index.js'));
 

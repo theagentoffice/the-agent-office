@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { AcpRunner, claudeAgent, claudeAgentType, codexConfig, thinkingSummaries, codexAgent, copilotAgent, cursorAgent, COPILOT_CLI, modelLabel, slashCommands, type AcpAgent } from './acp-runner.js';
+import { AcpRunner, CLAUDE_ACP, claudeAgent, claudeAgentType,codexConfig, thinkingSummaries, codexAgent, copilotAgent, cursorAgent, COPILOT_CLI, modelLabel, slashCommands, type AcpAgent } from './acp-runner.js';
 import { NO_WORKTREE_YET, type RunnerEvent } from './events.js';
 import { classifyRunnerError, explainRunnerError, splitRunnerError, type RunnerOptions } from './runner.js';
 import type { QuestionRequest } from '../protocol.js';
@@ -516,6 +516,15 @@ describe('a context the CLI does not report', () => {
     update({ sessionUpdate: 'usage_update', used: 5000, size: 400_000 });
     runner['emit']({ kind: 'turn_end', text: 'end_turn' });
     assert.deepEqual(contexts(), [{ kind: 'context', used: 5000, size: 400_000 }]);
+  });
+});
+
+describe('CLAUDE_ACP', () => {
+  it('is the installed claude-agent-acp bin, which workers, the sign-in check and sign-in run', () => {
+    const pkg = JSON.parse(readFileSync(join(CLAUDE_ACP, '..', '..', 'package.json'), 'utf8')) as { name: string; bin: Record<string, string> };
+    assert.equal(pkg.name, '@agentclientprotocol/claude-agent-acp');
+    assert.equal(CLAUDE_ACP, join(CLAUDE_ACP, '..', '..', pkg.bin['claude-agent-acp']!));
+    assert.equal(claudeAgent({ worktreePath: '/tmp/agent-office-test' }).args?.[0], CLAUDE_ACP);
   });
 });
 

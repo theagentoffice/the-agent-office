@@ -17,7 +17,7 @@
     "probe:permission": "tsx src/agents/probe-permission.ts"
   },
   "dependencies": {
-    "@agentclientprotocol/claude-agent-acp": "^0.86.0",
+    "@agentclientprotocol/claude-agent-acp": "^0.120.1",
     "@agentclientprotocol/codex-acp": "^2.16.1",
     "@fastify/static": "^10.1.5",
     "@github/copilot": "^1.0.92",
