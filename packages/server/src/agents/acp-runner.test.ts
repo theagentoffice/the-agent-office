@@ -519,6 +519,15 @@ describe('a context the CLI does not report', () => {
   });
 });
 
+describe('a Claude worker on Opus 5.5 (ASK-386)', () => {
+  it('reads as Opus 5.5 before its session names the model, and as its id only on Cursor', () => {
+    const opts = { worktreePath: '/tmp/agent-office-test', model: 'claude-opus-5-5' };
+    assert.equal(new AcpRunner(opts, claudeAgent(opts)).model, 'Opus 5.5');
+    assert.equal(new AcpRunner({ ...opts, model: 'opus' }, claudeAgent({ ...opts, model: 'opus' })).model, 'opus');
+    assert.equal(new AcpRunner(opts, cursorAgent(opts)).model, 'claude-opus-5-5');
+  });
+});
+
 describe('CLAUDE_ACP', () => {
   it('is the installed claude-agent-acp bin, which workers, the sign-in check and sign-in run', () => {
     const pkg = JSON.parse(readFileSync(join(CLAUDE_ACP, '..', '..', 'package.json'), 'utf8')) as { name: string; bin: Record<string, string> };

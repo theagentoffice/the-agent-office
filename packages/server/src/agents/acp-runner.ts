@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   helperRunning,
+  MODEL_CHOICES,
   NO_EFFORT_MODELS,
+  OPUS_5_5,
   type BackgroundAgent,
   type ModelMenu,
   type PermissionRequest,
@@ -337,6 +339,8 @@ export class AcpRunner extends BaseRunner {
     super(opts);
     this.mode = agent.mode;
     if (agent.ownModel) this._model = null;
+    // Until the session names it: Opus 5.5 by the office's name for it, not its full id.
+    if (agent.mode === 'claude' && opts.model === OPUS_5_5) this._model = MODEL_CHOICES.find((c) => c.value === OPUS_5_5)!.label;
   }
 
   private get chosenModel(): string | null {

@@ -70,7 +70,7 @@ describe('loading the config', () => {
   it('starts in auto mode, and keeps it off where it was turned off since', () => {
     write({});
     assert.equal(loadConfig().agents.autoApprove, true);
-    write({ configVersion: 10, agents: { autoApprove: false } });
+    write({ configVersion: 11, agents: { autoApprove: false } });
     assert.equal(loadConfig().agents.autoApprove, false);
   });
 
@@ -78,13 +78,43 @@ describe('loading the config', () => {
     write({ configVersion: 8, agents: { ...DEFAULT_CONFIG.agents, autoApprove: false } });
     assert.equal(loadConfig().agents.autoApprove, true);
     assert.equal(onDisk().agents.autoApprove, true);
-    assert.equal(onDisk().configVersion, 10);
+    assert.equal(onDisk().configVersion, 11);
     assert.equal(onDisk().agents.runnerMode, DEFAULT_CONFIG.agents.runnerMode);
 
     const chosen = onDisk();
     chosen.agents.autoApprove = false;
     write(chosen);
     assert.equal(loadConfig().agents.autoApprove, false);
+  });
+
+  it('keeps every Claude Opus pick on Opus 5.5, once, now that opus is Opus 5.6 (ASK-386)', () => {
+    const persona = DEFAULT_CONFIG.personas.find((p) => p.id === 'planner')!;
+    write({
+      configVersion: 10,
+      agents: {
+        model: 'opus',
+        runnerDefaults: { claude: { model: 'opus', effort: 'high' }, acp: { model: 'opus', effort: null } },
+        review: { reviewerRunner: 'claude', reviewerModel: 'opus' },
+      },
+      personas: [{ ...persona, model: 'opus' }, { ...persona, id: 'mine', model: 'sonnet' }],
+    });
+    loadConfig();
+    const file = onDisk();
+    assert.equal(file.configVersion, 11);
+    assert.equal(file.agents.model, 'claude-opus-5-5');
+    assert.deepEqual(file.agents.runnerDefaults, { claude: { model: 'claude-opus-5-5', effort: 'high' }, acp: { model: 'opus', effort: null } });
+    assert.equal(file.agents.review.reviewerModel, 'claude-opus-5-5');
+    assert.deepEqual(file.personas.map((p: { model: string }) => p.model), ['claude-opus-5-5', 'sonnet']);
+
+    // Opus 5.6 picked since stays picked.
+    file.agents.runnerDefaults.claude.model = 'opus';
+    write(file);
+    assert.equal(loadConfig().agents.runnerDefaults?.claude?.model, 'opus');
+
+    // A reviewer on Cursor keeps Cursor's name.
+    write({ configVersion: 10, agents: { review: { reviewerRunner: 'acp', reviewerModel: 'opus' } } });
+    loadConfig();
+    assert.equal(onDisk().agents.review.reviewerModel, 'opus');
   });
 
   it('moves an install still on the old running-worker limit of 4 to 16, once', () => {
@@ -138,7 +168,7 @@ describe('loading the config', () => {
       suggestionsRule,
     ]);
     assert.deepEqual(onDisk().agents.standingInstructions, rules);
-    assert.equal(onDisk().configVersion, 10);
+    assert.equal(onDisk().configVersion, 11);
   });
 
   it('gives a new install the rule to share screenshots of a visible change before the PR', () => {
@@ -168,7 +198,7 @@ describe('loading the config', () => {
     const rules = loadConfig().agents.standingInstructions;
     assert.deepEqual(rules, ['Stay in the worktree.', defaultRule, suggestionsRule, 'Print the PR URL.', apiCheckRule]);
     assert.deepEqual(onDisk().agents.standingInstructions, rules);
-    assert.equal(onDisk().configVersion, 10);
+    assert.equal(onDisk().configVersion, 11);
     assert.deepEqual(loadConfig().agents.standingInstructions, rules);
   });
 
@@ -187,7 +217,7 @@ describe('loading the config', () => {
     write({ configVersion: 5, agents: { standingInstructions: ['Stay in the worktree.', shots, 'Print the PR URL.'] } });
     const rules = loadConfig().agents.standingInstructions;
     assert.deepEqual(rules, ['Stay in the worktree.', shots, apiCheckRule, 'Print the PR URL.']);
-    assert.equal(onDisk().configVersion, 10);
+    assert.equal(onDisk().configVersion, 11);
     assert.deepEqual(loadConfig().agents.standingInstructions, rules);
   });
 
@@ -198,7 +228,7 @@ describe('loading the config', () => {
     const rules = loadConfig().agents.standingInstructions;
     assert.deepEqual(rules, ['Stay in the worktree.', questionRule, edited]);
     assert.match(questionRule, /\(A\)/);
-    assert.equal(onDisk().configVersion, 10);
+    assert.equal(onDisk().configVersion, 11);
     assert.deepEqual(loadConfig().agents.standingInstructions, rules);
   });
 
@@ -218,7 +248,7 @@ describe('loading the config', () => {
     assert.equal(factory.projectId, null);
     assert.deepEqual(factory.headers, { 'X-Other': 'kept' });
     assert.equal(factory.filter.limit, 60);
-    assert.equal(onDisk().configVersion, 10);
+    assert.equal(onDisk().configVersion, 11);
   });
 
   it('keeps an 8090 organization connection that is already set up', () => {
@@ -327,13 +357,13 @@ describe('each signed-in user', () => {
 
 describe('repo automation (issue #418)', () => {
   it('is off for every repo in a config from before it existed, and the file is left alone', () => {
-    write({ configVersion: 10, repos: { roots: ['~/src'] } });
+    write({ configVersion: 11, repos: { roots: ['~/src'] } });
     const cfg = loadConfig();
     assert.deepEqual(cfg.repos.automation, {});
     assert.deepEqual(repoAutomation(cfg, '/code/app'), DEFAULT_REPO_AUTOMATION);
     assert.equal(DEFAULT_REPO_AUTOMATION.qa, false);
     assert.equal(DEFAULT_REPO_AUTOMATION.autoDev, false);
-    assert.deepEqual(onDisk(), { configVersion: 10, repos: { roots: ['~/src'] } });
+    assert.deepEqual(onDisk(), { configVersion: 11, repos: { roots: ['~/src'] } });
   });
 
   it('saves one repo at a time, keeps the rest of repos, and survives a reload', () => {
@@ -391,7 +421,7 @@ describe('review before the PR, per repo (issue #36)', () => {
     assert.equal(repoAutomation(cfg, '/code/app').qa, true);
     // Kept for a release, so an older office reads the same.
     assert.equal(onDisk().agents.autoReview, false);
-    assert.equal(onDisk().configVersion, 10);
+    assert.equal(onDisk().configVersion, 11);
   });
 
   it('turns it off for them when review before the PR was off', () => {
@@ -416,7 +446,7 @@ describe('review before the PR, per repo (issue #36)', () => {
   });
 
   it('reviews before the PR only in a repo with the switch on and reviewers on, and never without a repo', () => {
-    write({ configVersion: 10, repos: { automation: { '/code/off': { review: false } } } });
+    write({ configVersion: 11, repos: { automation: { '/code/off': { review: false } } } });
     const cfg = loadConfig();
     assert.equal(reviewsBeforePr(cfg, '/code/on'), true);
     assert.equal(reviewsBeforePr(cfg, '/code/off'), false);

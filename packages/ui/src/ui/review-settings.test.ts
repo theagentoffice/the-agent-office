@@ -41,7 +41,7 @@ describe('the reviewer model picker', () => {
   it('shows only for one agent, on the saved model while listed, else the preset', () => {
     assert.equal(reviewerModelPicker('different', '', runners()), null);
     assert.equal(reviewerModelPicker('same', '', runners()), null);
-    assert.equal(reviewerModelPicker('claude', '', runners())!.value, 'opus');
+    assert.equal(reviewerModelPicker('claude', '', runners())!.value, 'claude-opus-5-5');
     assert.equal(reviewerModelPicker('acp', 'haiku', runners())!.value, 'haiku');
     const codex = runners({ codex: { ...ok, modelMenu: codexMenu } });
     assert.equal(reviewerModelPicker('codex', '', codex)!.value, 'gpt-6.1-sol');
@@ -50,7 +50,7 @@ describe('the reviewer model picker', () => {
   });
 
   it('saves the model it shows on switching agent, so a hire matches the screen', () => {
-    assert.equal(switchedReviewerModel('claude', runners()), 'opus');
+    assert.equal(switchedReviewerModel('claude', runners()), 'claude-opus-5-5');
     assert.equal(switchedReviewerModel('codex', runners({ codex: { ...ok, modelMenu: codexMenu } })), 'gpt-6.1-sol');
     // No Grok on Copilot: the first model shown, not nothing.
     const noGrok = { models: [{ value: 'gpt-5', label: 'GPT-5' }, { value: 'claude-sonnet-5.5', label: 'Claude Sonnet 5.5' }], efforts: [] };

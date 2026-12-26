@@ -3,6 +3,7 @@ import {
   AUTO_COMPACT_DEFAULT,
   AUTO_COMPACT_MAX,
   AUTO_COMPACT_MIN,
+  OPUS_5_5,
   RUNNER_CHOICES,
   compactPercent,
   hireableRunners,
@@ -66,7 +67,7 @@ export function saveAutoCompact(cfg: Config, next: AutoCompact): RunnerSettings 
 
 /** What a new hire on an agent starts on until the user picks otherwise in Settings. */
 const BUILT_IN: Partial<Record<RunnerChoice, RunnerSetup>> = {
-  claude: { model: 'opus', effort: 'medium' },
+  claude: { model: OPUS_5_5, effort: 'medium' },
   acp: { model: 'opus', effort: 'medium' },
 };
 

@@ -200,7 +200,7 @@ describe('the next step for a worker with no worktree yet', () => {
     for (const discuss of [false, true]) {
       const step = nextStep(DEFAULT_CONFIG, { ...ctx, discuss, modelMenu: CLAUDE_MODEL_MENU });
       assert.match(step, /Add `MODEL: <model> <effort>` to your plan/);
-      assert.match(step, /Models: fable, opus, sonnet, haiku\. Efforts: low, medium, high, xhigh, max, none for haiku\./);
+      assert.match(step, /Models: fable, claude-opus-5-5, opus, sonnet, haiku\. Efforts: low, medium, high, xhigh, max, none for haiku\./);
     }
     assert.doesNotMatch(nextStep(DEFAULT_CONFIG, ctx), /MODEL:/);
     assert.doesNotMatch(nextStep(DEFAULT_CONFIG, { ...ctx, modelMenu: { models: [], efforts: [] } }), /MODEL:/);

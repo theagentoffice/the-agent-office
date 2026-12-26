@@ -1755,7 +1755,7 @@ describe('switching a worker to another agent', () => {
     const switching = o.manager.switchRunner(o.id, 'claude');
     await new Promise((r) => setImmediate(r));
     assert.equal(o.view().status, 'starting');
-    assert.equal(updates.at(-1)?.chosenModel, 'opus', 'publish the destination model while the handoff is still running');
+    assert.equal(updates.at(-1)?.chosenModel, 'claude-opus-5-5', 'publish the destination model while the handoff is still running');
     assert.equal(updates.at(-1)?.effort, 'medium');
     assert.equal(updates.at(-1)?.status, 'starting');
     const sending = o.manager.sendMessage(o.id, 'keep going');
@@ -3157,7 +3157,7 @@ describe('offering Mark done', () => {
 describe("a worker's own setup", () => {
   it('takes the hire defaults from config and checks what it is given', () => {
     const { manager } = office();
-    assert.deepEqual(manager['setupFor']({}), { permission: 'standard', model: 'opus', effort: 'medium' });
+    assert.deepEqual(manager['setupFor']({}), { permission: 'standard', model: 'claude-opus-5-5', effort: 'medium' });
     manager['cfg'].agents.runnerDefaults = { claude: { model: 'opus', effort: null } };
     manager['cfg'].agents.permission = 'ask';
     assert.deepEqual(manager['setupFor']({}), { permission: 'ask', model: 'opus', effort: 'medium' });
@@ -3197,7 +3197,7 @@ describe("a worker's own setup", () => {
     assert.deepEqual(manager['setupFor']({}, undefined, 'codex'), { permission: 'standard', model: 'gpt-6-luna', effort: 'medium' });
     assert.deepEqual(manager['setupFor']({}, { permission: 'auto', model: null, effort: 'low' }, 'codex'), { permission: 'auto', model: 'gpt-6-luna', effort: 'low' });
     assert.deepEqual(manager['setupFor']({}, undefined, 'acp'), { permission: 'standard', model: 'opus', effort: 'medium' });
-    assert.deepEqual(manager['setupFor']({}, undefined, 'claude'), { permission: 'standard', model: 'opus', effort: 'medium' });
+    assert.deepEqual(manager['setupFor']({}, undefined, 'claude'), { permission: 'standard', model: 'claude-opus-5-5', effort: 'medium' });
     assert.throws(() => manager['setupFor']({ effort: 'turbo' }, undefined, 'codex'), /not an effort level/);
     manager['menus'].set('codex', { models: [], efforts: [{ value: 'turbo', label: 'Turbo' }] });
     assert.equal(manager['setupFor']({ effort: 'turbo' }, undefined, 'codex').effort, 'turbo');
@@ -6642,7 +6642,7 @@ describe('hiring a reviewer', () => {
     p.manager.setReviewer('claude', '');
     onRunner(p, 'claude', claudeSession, 'sonnet');
     const own = await p.manager.hireReviewer(p.workers[0]!.id);
-    assert.equal(p.manager['live'].get(own!.id)!.record.chosenModel, 'opus');
+    assert.equal(p.manager['live'].get(own!.id)!.record.chosenModel, 'claude-opus-5-5');
   });
 
   it('clears a stopped review once a new reviewer comes (ASK-284)', async () => {
@@ -6720,7 +6720,7 @@ describe('hiring a reviewer', () => {
     onRunner(o, 'codex', null);
     const reviewer = await o.manager.hireReviewer(o.workers[0]!.id);
     assert.equal(o.manager['live'].get(reviewer!.id)!.record.runnerMode, 'claude');
-    assert.equal(o.manager['live'].get(reviewer!.id)!.record.chosenModel, 'opus');
+    assert.equal(o.manager['live'].get(reviewer!.id)!.record.chosenModel, 'claude-opus-5-5');
     assert.equal(o.manager['live'].get(reviewer!.id)!.record.effort, 'medium');
 
     const p = finished(['Bo']);
@@ -6789,7 +6789,7 @@ describe('hiring a reviewer', () => {
     onRunner(o, 'claude', claudeSession);
     const reviewer = await o.manager.hireReviewer(o.workers[0]!.id);
     assert.equal(o.manager['live'].get(reviewer!.id)!.record.runnerMode, 'claude');
-    assert.equal(o.manager['live'].get(reviewer!.id)!.record.chosenModel, 'opus');
+    assert.equal(o.manager['live'].get(reviewer!.id)!.record.chosenModel, 'claude-opus-5-5');
 
     const pick = (mode: RunnerMode) => o.manager['pickReviewerModel'](o.manager['live'].get(o.workers[0]!.id)!, mode);
     onRunner(o, 'claude', claudeSession, 'fable');
@@ -6857,7 +6857,7 @@ describe('hiring a reviewer', () => {
     await tick();
     const moved = o.manager['live'].get(reviewer!.id)!.record;
     assert.equal(moved.runnerMode, 'claude');
-    assert.equal(moved.chosenModel, 'opus');
+    assert.equal(moved.chosenModel, 'claude-opus-5-5');
     assert.equal(moved.effort, 'medium');
     assert.deepEqual(o.builtFor, ['codex', 'claude']);
     assert.match(toasts.at(-1)!, /reviews on Claude Code with Opus 5\.5 instead/);
@@ -6903,14 +6903,14 @@ describe('hiring a reviewer', () => {
 
 describe('the office’s model menu for Claude Code', () => {
   const session: ModelMenu = {
-    models: [{ value: 'opus', label: 'Opus 5.5' }, { value: 'sonnet', label: 'Sonnet 5.5' }],
+    models: [{ value: 'opus', label: 'Opus 5.6' }, { value: 'sonnet', label: 'Sonnet 5.5' }],
     efforts: [],
   };
 
   it('keeps the office’s own models, with their versions, and no Default', () => {
     const menu = namedModels(CLAUDE_MODEL_MENU, session);
     assert.deepEqual(menu.models.map((m) => m.value), CLAUDE_MODEL_MENU.models.map((m) => m.value));
-    assert.deepEqual(menu.models.map((m) => m.label), ['Fable', 'Opus 5.5', 'Sonnet 5.5', 'Haiku']);
+    assert.deepEqual(menu.models.map((m) => m.label), ['Fable', 'Opus 5.5', 'Opus 5.6', 'Sonnet 5.5', 'Haiku']);
     assert.equal(menu.models[0], CLAUDE_MODEL_MENU.models[0]);
     assert.equal(menu.efforts, CLAUDE_MODEL_MENU.efforts);
   });

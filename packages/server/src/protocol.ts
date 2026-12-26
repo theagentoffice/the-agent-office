@@ -131,12 +131,12 @@ export type ReviewerRunner = 'different' | 'same' | RunnerChoice;
 export const REVIEWER_RUNNERS: readonly ReviewerRunner[] = ['different', 'same', ...RUNNER_CHOICES];
 
 /**
- * The model a reviewer on an agent starts on: Opus on Claude Code and Cursor
- * (Cursor's first Opus once it has said its models), Sol on Codex and Grok on
- * Copilot. Null when the agent's models have none.
+ * The model a reviewer on an agent starts on: Opus 5.5 on Claude Code, Opus
+ * on Cursor (its first Opus once it has said its models), Sol on Codex and
+ * Grok on Copilot. Null when the agent's models have none.
  */
 export function reviewerPreset(runner: RunnerMode, menu: ModelMenu | null): string | null {
-  if ((runner === 'acp' || runner === 'print') && menu) return nearestModel('opus', menu);
+  if (runner === 'acp' || runner === 'print') return menu ? nearestModel('opus', menu) : 'opus';
   if (runner === 'codex') {
     if (!menu) return 'gpt-6.1-sol';
     return menu.models.find((m) => m.value === 'gpt-6.1-sol')?.value
@@ -146,7 +146,7 @@ export function reviewerPreset(runner: RunnerMode, menu: ModelMenu | null): stri
   if (runner === 'copilot') {
     return menu?.models.find((m) => m.value && `${m.value} ${m.label}`.toLowerCase().includes('grok'))?.value ?? null;
   }
-  return 'opus';
+  return OPUS_5_5;
 }
 
 /** The terminal command that signs in each coding agent. */
@@ -221,10 +221,22 @@ export const PERMISSION_LEVELS: ReadonlyArray<{ value: PermissionLevel; label: s
 /** All three levels, one paragraph each, for the info tooltip beside a Permission dropdown. */
 export const PERMISSION_HELP = PERMISSION_LEVELS.map((p) => `${p.label}: ${p.hint}`).join('\n\n');
 
-/** Claude Code model aliases, which always point at the newest of each family. Null is Claude Code's default. */
+/**
+ * Opus 5.5 by its full id. `opus` became Opus 5.6, which Anthropic keeps
+ * prompts for unless the organization has zero data retention with it, so
+ * every Opus pick from before stays here and 5.6 is a choice (ASK-386).
+ */
+export const OPUS_5_5 = 'claude-opus-5-5';
+
+/**
+ * Claude Code model aliases, which always point at the newest of each family,
+ * and Opus 5.5, listed before `opus` so a family match lands on it. Null is
+ * Claude Code's default.
+ */
 export const MODEL_CHOICES: ReadonlyArray<{ value: string | null; label: string; hint: string }> = [
   { value: 'fable', label: 'Fable', hint: 'Hardest and longest-running tasks' },
-  { value: 'opus', label: 'Opus', hint: 'Everyday complex tasks' },
+  { value: OPUS_5_5, label: 'Opus 5.5', hint: 'Everyday complex tasks' },
+  { value: 'opus', label: 'Opus (newest)', hint: 'Newest Opus. Anthropic keeps prompts for 30 days unless your organization has zero data retention for it' },
   { value: 'sonnet', label: 'Sonnet', hint: 'Routine tasks, faster' },
   { value: 'haiku', label: 'Haiku', hint: 'Quick, simple tasks. No effort setting' },
 ];
@@ -3541,12 +3553,12 @@ export function nearestModel(wanted: string | null, menu: ModelMenu): string | n
 }
 
 /**
- * A saved model as `menu` lists it. One of the office's own names (`opus`)
- * that the menu does not list, such as on Cursor, is its nearest of the same
- * family; anything else stays as it is.
+ * A saved model as `menu` lists it. One of the office's own names (`opus`,
+ * `claude-opus-5-5`) that the menu does not list, such as on Cursor, is its
+ * nearest of the same family; anything else stays as it is.
  */
 export function listedModel(model: string | null, menu: ModelMenu): string | null {
-  if (!model || !(MODEL_FAMILIES as readonly string[]).includes(model) || menu.models.some((m) => m.value === model)) return model;
+  if (!model || !MODEL_CHOICES.some((c) => c.value === model) || menu.models.some((m) => m.value === model)) return model;
   return nearestModel(model, menu) ?? model;
 }
 

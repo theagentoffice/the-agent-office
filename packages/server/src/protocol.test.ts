@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { RUNNER_CHOICES, SIGN_IN, TICKET_SORT_FIELDS, TICKET_SORTS, newestFirst, sortTickets, sortWorkers, type Agent, type TicketSort, type WorkersSort } from './protocol.js';
+import { CLAUDE_MODEL_MENU, OPUS_5_5, RUNNER_CHOICES, SIGN_IN, TICKET_SORT_FIELDS, TICKET_SORTS, listedModel, newestFirst, reviewerPreset, sortTickets, sortWorkers, type Agent, type ModelMenu, type TicketSort, type WorkersSort } from './protocol.js';
 import { signInHint } from './agents/runner.js';
 
 describe('newest ticket first', () => {
@@ -94,5 +94,29 @@ describe('the Workers order', () => {
 describe('the sign-in command to copy', () => {
   it('is the command the not-signed-in message tells the user to run, for every agent', () => {
     for (const id of RUNNER_CHOICES) assert.ok(signInHint(id).includes(`\`${SIGN_IN[id]}\``), id);
+  });
+});
+
+describe('Opus 5.5 beside Opus 5.6 (ASK-386)', () => {
+  const cursor: ModelMenu = {
+    models: [{ value: 'claude-opus-5-6[effort=medium]', label: 'Claude Opus 5.6' }, { value: 'gpt-6.2', label: 'GPT-6.2' }],
+    efforts: [],
+  };
+
+  it('offers both on Claude Code, and keeps each as saved', () => {
+    assert.deepEqual(CLAUDE_MODEL_MENU.models.map((m) => m.value), ['fable', OPUS_5_5, 'opus', 'sonnet', 'haiku']);
+    assert.equal(listedModel(OPUS_5_5, CLAUDE_MODEL_MENU), OPUS_5_5);
+    assert.equal(listedModel('opus', CLAUDE_MODEL_MENU), 'opus');
+  });
+
+  it("reads a saved Opus 5.5 on Cursor as Cursor's own Opus, and leaves Cursor's names alone", () => {
+    assert.equal(listedModel(OPUS_5_5, cursor), 'claude-opus-5-6[effort=medium]');
+    assert.equal(listedModel('gpt-6.2', cursor), 'gpt-6.2');
+  });
+
+  it('starts a Claude Code reviewer on Opus 5.5, and a Cursor one on Opus, before and after Cursor lists its models', () => {
+    assert.equal(reviewerPreset('claude', null), OPUS_5_5);
+    assert.equal(reviewerPreset('acp', null), 'opus');
+    assert.equal(reviewerPreset('print', cursor), 'claude-opus-5-6[effort=medium]');
   });
 });

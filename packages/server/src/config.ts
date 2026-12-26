@@ -1,7 +1,7 @@
 import { homedir } from 'node:os';
 import { dirname, join, resolve, isAbsolute } from 'node:path';
 import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
-import { DEFAULT_PORT, EDITORS, RUNNER_CHOICES, WORKERS_SORTS } from './protocol.js';
+import { DEFAULT_PORT, EDITORS, OPUS_5_5, RUNNER_CHOICES, WORKERS_SORTS } from './protocol.js';
 import { reposUnder } from './git/scan.js';
 import type { AutoCompact, Editor, MessageStyle, PermissionLevel, Persona, ReviewerRunner, RunnerChoice, RunnerMode, RunnerSetup, SlackScope, SourceId, TrackerId, WorkersSort } from './protocol.js';
 
@@ -575,7 +575,7 @@ export const DEFAULT_CONFIG: Config = {
       id: 'planner',
       name: 'Planner',
       permission: 'ask',
-      model: 'opus',
+      model: OPUS_5_5,
       effort: 'high',
       look: { hair: 'crop', hat: 'none', face: 'none', outfit: 'labcoat', shirtColor: null, hairColor: null },
       instructions:
@@ -656,7 +656,7 @@ export function configPath(): string {
  * Raised, with a step in `migrateConfig`, whenever a default changes that
  * existing config.json files already have written into them.
  */
-const CONFIG_VERSION = 10;
+const CONFIG_VERSION = 11;
 
 /**
  * Reads the signed-in user's config.json over the defaults. A missing file is fine
@@ -777,6 +777,17 @@ function migrateConfig(file: unknown): boolean {
       automation[path] = { ...(isPlainObject(saved) ? saved : {}), review: on };
     }
     file.repos = { ...repos, automation };
+  }
+  // `opus` became Opus 5.6, which keeps prompts unless the organization has zero data retention with it (ASK-386).
+  // Every Claude Opus pick so far stays on Opus 5.5; Cursor's are its own names and stay.
+  if (from < 11 && isPlainObject(agents)) {
+    const opus55 = (setup: unknown) => {
+      if (isPlainObject(setup) && setup.model === 'opus') setup.model = OPUS_5_5;
+    };
+    if (agents.model === 'opus') agents.model = OPUS_5_5;
+    if (isPlainObject(agents.runnerDefaults)) opus55(agents.runnerDefaults.claude);
+    if (isPlainObject(agents.review) && agents.review.reviewerRunner === 'claude' && agents.review.reviewerModel === 'opus') agents.review.reviewerModel = OPUS_5_5;
+    if (Array.isArray(file.personas)) file.personas.forEach(opus55);
   }
 
   file.configVersion = CONFIG_VERSION;
