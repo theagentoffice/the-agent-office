@@ -69,14 +69,16 @@ export interface AcpAgent {
   /**
    * Holds the turn open until every agent it started has finished, so a
    * silence after starting them is the turn waiting on them. Checked for
-   * claude-agent-acp 0.86 only; a runner not known to do so never says it.
+   * claude-agent-acp 0.86 and 0.120; a runner not known to do so never says it.
+   * 0.120 holds it only for agents the turn waits on: one sent to the
+   * background outlives the turn, which the office then counts as lost.
    */
   holdsTurnForHelpers?: boolean;
   /**
    * Hands a steer back (`promptRequired`) when its turn has just ended, as
    * asked, instead of starting a turn of its own that the office could not
    * follow to its end. Only such a runner is steered. Checked for
-   * claude-agent-acp 0.86; codex-acp 2.16 starts a turn regardless.
+   * claude-agent-acp 0.86 and 0.120; codex-acp 2.16 starts a turn regardless.
    */
   handsBackSteers?: boolean;
 }

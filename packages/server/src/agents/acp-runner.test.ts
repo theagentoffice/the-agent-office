@@ -1813,11 +1813,12 @@ describe('a reply that ends with the CLI reporting a failed request', () => {
  * runner. They prove the parsing and the states only, not what a real CLI
  * sends: the real CLI checks are in the PR.
  *
- * - claude-agent-acp 0.86 (pinned): recorded shape, `subagent_spawned` then
- *   one `subagent_state_update`, taken from its dist/native-subagents.js.
- * - claude-agent-acp 0.101 (proposed upgrade): synthetic, `subagent_update`
- *   as typed in @agentclientprotocol/sdk 1.7's SubagentUpdate. Not captured
- *   from a real 0.101.
+ * - claude-agent-acp 0.86 (before ASK-386): recorded shape, `subagent_spawned`
+ *   then one `subagent_state_update`, taken from its dist/native-subagents.js.
+ * - claude-agent-acp 0.120 (installed): `subagent_update`, the "rfd" form
+ *   that it sends a client declaring `subagents: {}`, read from its
+ *   dist/native-subagents.js (rfdAnnouncement, rfdEndState). Not captured
+ *   from a live session.
  */
 describe('helper reports, in either shape', () => {
   const runnerFor = (agent: (opts: RunnerOptions) => AcpAgent = claudeAgent) => {
@@ -1846,7 +1847,7 @@ describe('helper reports, in either shape', () => {
     assert.deepEqual(runner.backgroundAgents, []);
   });
 
-  it('follows 0.101: announced by its first update, done when idle', () => {
+  it('follows 0.120: announced by its first update, done when idle', () => {
     const { runner, seen, send } = runnerFor();
     send('root', { sessionUpdate: 'subagent_update', sessionId: 'a1', title: 'Explore', description: 'Find the config', state: { state: 'running' } });
     assert.deepEqual(runner.backgroundAgents.map((a) => [a.name, a.task, a.state]), [['Explore', 'Find the config', 'running']]);
@@ -1855,7 +1856,7 @@ describe('helper reports, in either shape', () => {
     assert.deepEqual(seen, ['start a1', 'waiting on Explore:running', 'end a1 not ok', 'running none']);
   });
 
-  it("says an unknown 0.101 state in words, and doesn't count it as running", () => {
+  it("says an unknown 0.120 state in words, and doesn't count it as running", () => {
     const { runner, send } = runnerFor();
     send('root', { sessionUpdate: 'subagent_update', sessionId: 'a1', title: 'Explore', state: { state: 'unknown' } });
     assert.deepEqual(runner.backgroundAgents.map((a) => a.state), ['unknown']);
