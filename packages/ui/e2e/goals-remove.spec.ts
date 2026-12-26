@@ -127,6 +127,23 @@ test.describe('Removing a mission', () => {
     await expect(card.getByRole('button', { name: 'Open in Missions' })).toHaveCount(0);
   });
 
+  // gt3240 (ASK-384): a mission open in one window and removed from another "goes back to the list and the removed mission is gone".
+  test('a mission removed from another window, while open, goes back to the list', async ({ page }) => {
+    test.setTimeout(120_000);
+    const id = await cancelledMission('Gone elsewhere');
+    await open(page, 'classic');
+    await page.locator('#workersPanel .side-tabs').getByRole('tab', { name: 'Missions' }).click();
+    await goals(page).locator('.goal-row', { hasText: 'Gone elsewhere' }).click();
+    await expect(goals(page).getByRole('button', { name: 'Remove' })).toBeVisible();
+
+    const removed = await call('/api/goals/message', { type: 'goal.remove', goalId: id });
+    expect(removed.goal.removed).toBe(true);
+
+    await expect(goals(page).getByRole('button', { name: 'Back to all missions' })).toHaveCount(0);
+    await expect(goals(page).locator('.goal-row', { hasText: 'Gone elsewhere' })).toHaveCount(0);
+    await expect(goals(page).getByRole('button', { name: 'New mission' })).toBeVisible();
+  });
+
   // Commit cdf1f56 (ASK-383): "Remove is refused on any other state."
   test('the office refuses to remove a mission that is still running', async () => {
     const text = await pamTool('propose_plan', { title: 'Still going', tasks: [{ title: 'Step', repo: 'sitekit', brief: 'Do it', size: 'S' }] });
