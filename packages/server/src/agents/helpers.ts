@@ -7,7 +7,7 @@ import { truncate } from './events.js';
  *
  * Two shapes of report reach the office. claude-agent-acp 0.86 sends
  * `subagent_spawned` and then one `subagent_state_update` with the outcome.
- * The ACP subagents draft, which claude-agent-acp 0.101 and codex-acp 2.5
+ * The ACP subagents draft, which claude-agent-acp 0.120 and codex-acp 2.5
  * follow, sends `subagent_update` throughout: the child's id is `sessionId`,
  * its name `title`, and `state` a snapshot such as `{ state: 'idle',
  * stopReason: 'end_turn' }`. Both are turned into the same few events here.
@@ -145,7 +145,8 @@ function legacyState(raw: unknown): HelperState | null {
 /**
  * The draft's snapshot. Leaving `state` out keeps the last one; `null` clears
  * it to unconfirmed. Idle is the child done with what it was asked, and its
- * stop reason says how.
+ * stop reason says how. claude-agent-acp 0.120 reports a failed child as
+ * `{ state: 'idle', stopReason: 'error' }`.
  */
 function snapshotState(raw: unknown): HelperState | null {
   if (raw === undefined) return null;
@@ -156,7 +157,7 @@ function snapshotState(raw: unknown): HelperState | null {
     case 'requires_action':
       return 'running';
     case 'idle':
-      return snap['stopReason'] === 'cancelled' ? 'cancelled' : snap['stopReason'] === 'refusal' ? 'failed' : 'completed';
+      return snap['stopReason'] === 'cancelled' ? 'cancelled' : snap['stopReason'] === 'refusal' || snap['stopReason'] === 'error' ? 'failed' : 'completed';
     default:
       return 'unknown';
   }

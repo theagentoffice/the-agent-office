@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   helperRunning,
+  MODEL_CHOICES,
   NO_EFFORT_MODELS,
+  OPUS_5_5,
   type BackgroundAgent,
   type ModelMenu,
   type PermissionRequest,
@@ -69,14 +71,16 @@ export interface AcpAgent {
   /**
    * Holds the turn open until every agent it started has finished, so a
    * silence after starting them is the turn waiting on them. Checked for
-   * claude-agent-acp 0.86 only; a runner not known to do so never says it.
+   * claude-agent-acp 0.86 and 0.120; a runner not known to do so never says it.
+   * 0.120 holds it only for agents the turn waits on: one sent to the
+   * background outlives the turn, which the office then counts as lost.
    */
   holdsTurnForHelpers?: boolean;
   /**
    * Hands a steer back (`promptRequired`) when its turn has just ended, as
    * asked, instead of starting a turn of its own that the office could not
    * follow to its end. Only such a runner is steered. Checked for
-   * claude-agent-acp 0.86; codex-acp 2.16 starts a turn regardless.
+   * claude-agent-acp 0.86 and 0.120; codex-acp 2.16 starts a turn regardless.
    */
   handsBackSteers?: boolean;
 }
@@ -226,7 +230,8 @@ export function claudeModeId(opts: RunnerOptions): string {
   return opts.readOnlyRepo || opts.permission === 'ask' ? 'default' : 'acceptEdits';
 }
 
-export const CLAUDE_ACP = fileURLToPath(import.meta.resolve('@agentclientprotocol/claude-agent-acp/dist/index.js'));
+// Since 0.120 the package exports only its library, so its bin is found next to package.json.
+export const CLAUDE_ACP = fileURLToPath(new URL('dist/index.js', import.meta.resolve('@agentclientprotocol/claude-agent-acp/package.json')));
 export const COPILOT_CLI =fileURLToPath(import.meta.resolve('@github/copilot/npm-loader.js'));
 export const CODEX_ACP = fileURLToPath(import.meta.resolve('@agentclientprotocol/codex-acp/dist/index.js'));
 
@@ -334,6 +339,8 @@ export class AcpRunner extends BaseRunner {
     super(opts);
     this.mode = agent.mode;
     if (agent.ownModel) this._model = null;
+    // Until the session names it: Opus 5.5 by the office's name for it, not its full id.
+    if (agent.mode === 'claude' && opts.model === OPUS_5_5) this._model = MODEL_CHOICES.find((c) => c.value === OPUS_5_5)!.label;
   }
 
   private get chosenModel(): string | null {

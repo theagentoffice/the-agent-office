@@ -774,6 +774,15 @@ const MIGRATIONS: string[] = [
   // 60 — A finished or cancelled goal the user removed from the Missions tab
   // (ASK-383). Kept, so Pam's plan cards still draw it.
   `ALTER TABLE goals ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;`,
+
+  // 61 — `opus` became Opus 5.6, which business accounts keep data for unless
+  // eligible for zero data retention (ASK-386). Claude workers on Opus, and
+  // their plans' picks, stay on Opus 5.5. Cursor's names are its own.
+  `
+  UPDATE agents SET model = 'claude-opus-5-5' WHERE runner_mode = 'claude' AND model = 'opus';
+  UPDATE agents SET work_setup = json_set(work_setup, '$.model', 'claude-opus-5-5')
+    WHERE runner_mode = 'claude' AND json_valid(work_setup) AND json_extract(work_setup, '$.model') = 'opus';
+  `,
 ];
 
 export function migrate(db: Database): void {

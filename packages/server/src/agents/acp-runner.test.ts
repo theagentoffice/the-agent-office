@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
-import { AcpRunner, claudeAgent, claudeAgentType, codexConfig, thinkingSummaries, codexAgent, copilotAgent, cursorAgent, COPILOT_CLI, modelLabel, slashCommands, type AcpAgent } from './acp-runner.js';
+import { AcpRunner, CLAUDE_ACP, claudeAgent, claudeAgentType,codexConfig, thinkingSummaries, codexAgent, copilotAgent, cursorAgent, COPILOT_CLI, modelLabel, slashCommands, type AcpAgent } from './acp-runner.js';
 import { NO_WORKTREE_YET, type RunnerEvent } from './events.js';
 import { classifyRunnerError, explainRunnerError, splitRunnerError, type RunnerOptions } from './runner.js';
 import type { QuestionRequest } from '../protocol.js';
@@ -516,6 +516,24 @@ describe('a context the CLI does not report', () => {
     update({ sessionUpdate: 'usage_update', used: 5000, size: 400_000 });
     runner['emit']({ kind: 'turn_end', text: 'end_turn' });
     assert.deepEqual(contexts(), [{ kind: 'context', used: 5000, size: 400_000 }]);
+  });
+});
+
+describe('a Claude worker on Opus 5.5 (ASK-386)', () => {
+  it('reads as Opus 5.5 before its session names the model, and as its id only on Cursor', () => {
+    const opts = { worktreePath: '/tmp/agent-office-test', model: 'claude-opus-5-5' };
+    assert.equal(new AcpRunner(opts, claudeAgent(opts)).model, 'Opus 5.5');
+    assert.equal(new AcpRunner({ ...opts, model: 'opus' }, claudeAgent({ ...opts, model: 'opus' })).model, 'opus');
+    assert.equal(new AcpRunner(opts, cursorAgent(opts)).model, 'claude-opus-5-5');
+  });
+});
+
+describe('CLAUDE_ACP', () => {
+  it('is the installed claude-agent-acp bin, which workers, the sign-in check and sign-in run', () => {
+    const pkg = JSON.parse(readFileSync(join(CLAUDE_ACP, '..', '..', 'package.json'), 'utf8')) as { name: string; bin: Record<string, string> };
+    assert.equal(pkg.name, '@agentclientprotocol/claude-agent-acp');
+    assert.equal(CLAUDE_ACP, join(CLAUDE_ACP, '..', '..', pkg.bin['claude-agent-acp']!));
+    assert.equal(claudeAgent({ worktreePath: '/tmp/agent-office-test' }).args?.[0], CLAUDE_ACP);
   });
 });
 
@@ -1804,11 +1822,12 @@ describe('a reply that ends with the CLI reporting a failed request', () => {
  * runner. They prove the parsing and the states only, not what a real CLI
  * sends: the real CLI checks are in the PR.
  *
- * - claude-agent-acp 0.86 (pinned): recorded shape, `subagent_spawned` then
- *   one `subagent_state_update`, taken from its dist/native-subagents.js.
- * - claude-agent-acp 0.101 (proposed upgrade): synthetic, `subagent_update`
- *   as typed in @agentclientprotocol/sdk 1.7's SubagentUpdate. Not captured
- *   from a real 0.101.
+ * - claude-agent-acp 0.86 (before ASK-386): recorded shape, `subagent_spawned`
+ *   then one `subagent_state_update`, taken from its dist/native-subagents.js.
+ * - claude-agent-acp 0.120 (installed): `subagent_update`, the "rfd" form
+ *   that it sends a client declaring `subagents: {}`, read from its
+ *   dist/native-subagents.js (rfdAnnouncement, rfdEndState). Not captured
+ *   from a live session.
  */
 describe('helper reports, in either shape', () => {
   const runnerFor = (agent: (opts: RunnerOptions) => AcpAgent = claudeAgent) => {
@@ -1837,7 +1856,7 @@ describe('helper reports, in either shape', () => {
     assert.deepEqual(runner.backgroundAgents, []);
   });
 
-  it('follows 0.101: announced by its first update, done when idle', () => {
+  it('follows 0.120: announced by its first update, done when idle', () => {
     const { runner, seen, send } = runnerFor();
     send('root', { sessionUpdate: 'subagent_update', sessionId: 'a1', title: 'Explore', description: 'Find the config', state: { state: 'running' } });
     assert.deepEqual(runner.backgroundAgents.map((a) => [a.name, a.task, a.state]), [['Explore', 'Find the config', 'running']]);
@@ -1846,7 +1865,7 @@ describe('helper reports, in either shape', () => {
     assert.deepEqual(seen, ['start a1', 'waiting on Explore:running', 'end a1 not ok', 'running none']);
   });
 
-  it("says an unknown 0.101 state in words, and doesn't count it as running", () => {
+  it("says an unknown 0.120 state in words, and doesn't count it as running", () => {
     const { runner, send } = runnerFor();
     send('root', { sessionUpdate: 'subagent_update', sessionId: 'a1', title: 'Explore', state: { state: 'unknown' } });
     assert.deepEqual(runner.backgroundAgents.map((a) => a.state), ['unknown']);

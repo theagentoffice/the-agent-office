@@ -109,15 +109,15 @@ describe('turning an agent on and off', () => {
 });
 
 describe("each agent's model and effort for new hires", () => {
-  it('starts Claude Code and Cursor on Opus at medium effort, and the others on their own default', () => {
+  it('starts Claude Code on Opus 5.5 and Cursor on Opus at medium effort, and the others on their own default', () => {
     const cfg = config();
-    assert.deepEqual(runnerDefault(cfg, 'claude'), { model: 'opus', effort: 'medium' });
+    assert.deepEqual(runnerDefault(cfg, 'claude'), { model: 'claude-opus-5-5', effort: 'medium' });
     assert.deepEqual(runnerDefault(cfg, 'acp'), { model: 'opus', effort: 'medium' });
     assert.deepEqual(runnerDefault(cfg, 'print'), { model: 'opus', effort: 'medium' });
     for (const id of ['copilot', 'codex'] as const) {
       assert.deepEqual(runnerDefault(cfg, id), { model: null, effort: null });
     }
-    assert.deepEqual(runnerSettings(cfg).workerDefaults, { permission: 'standard', model: 'opus', effort: 'medium' });
+    assert.deepEqual(runnerSettings(cfg).workerDefaults, { permission: 'standard', model: 'claude-opus-5-5', effort: 'medium' });
   });
 
   it("keeps one agent's choice apart from the others', and reads a Claude Code Default as its built-in model and effort", () => {
@@ -125,7 +125,7 @@ describe("each agent's model and effort for new hires", () => {
     saveRunnerDefault(cfg, 'codex', { model: 'gpt-5.5', effort: 'high' });
     saveRunnerDefault(cfg, 'claude', { model: null, effort: null });
     assert.deepEqual(runnerDefault(cfg, 'codex'), { model: 'gpt-5.5', effort: 'high' });
-    assert.deepEqual(runnerDefault(cfg, 'claude'), { model: 'opus', effort: 'medium' });
+    assert.deepEqual(runnerDefault(cfg, 'claude'), { model: 'claude-opus-5-5', effort: 'medium' });
     assert.deepEqual(runnerSettings(cfg).workerDefaults, { permission: 'standard', model: 'gpt-5.5', effort: 'high' });
     assert.deepEqual(onDisk().agents.runnerDefaults, { codex: { model: 'gpt-5.5', effort: 'high' }, claude: { model: null, effort: null } });
   });
@@ -136,7 +136,7 @@ describe("each agent's model and effort for new hires", () => {
     cfg.agents.effort = 'low';
     assert.equal(adoptRunnerDefaults(cfg), true);
     assert.deepEqual(runnerDefault(cfg, 'copilot'), { model: 'gpt-5.5', effort: 'low' });
-    assert.deepEqual(runnerDefault(cfg, 'claude'), { model: 'opus', effort: 'medium' });
+    assert.deepEqual(runnerDefault(cfg, 'claude'), { model: 'claude-opus-5-5', effort: 'medium' });
     assert.equal(cfg.agents.model, null);
     assert.deepEqual(onDisk().agents, { model: null, effort: null, runnerDefaults: { copilot: { model: 'gpt-5.5', effort: 'low' } } });
     assert.equal(adoptRunnerDefaults(cfg), false);

@@ -973,7 +973,7 @@ describe("hiring into the repo a worker asked for (issue #364)", () => {
 
       const model = await hire({ task: 'Three', model: 'gpt-9' });
       assert.equal(model.isError, true);
-      assert.match(text(model), /"gpt-9" is not a model\. Pick one of: .*opus \(Opus\)/);
+      assert.match(text(model), /"gpt-9" is not a model\. Pick one of: .*claude-opus-5-5 \(Opus 5\.5\), opus \(Opus \(newest\)\)/);
       assert.match(text(await hire({ task: 'Four', effort: 'huge' })), /"huge" is not an effort level\. Pick one of: .*high \(High\)/);
       assert.match(text(await hire({ task: 'Five', runner: 'nope' })), /runner must be/);
       assert.equal(hired().length, 2);

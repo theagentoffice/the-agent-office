@@ -336,7 +336,9 @@ describe('nearestModel', () => {
 
   it('finds the same model, then the same family, then the runner default', () => {
     assert.equal(nearestModel('sonnet', CLAUDE_MODEL_MENU), 'sonnet');
-    assert.equal(nearestModel('claude-opus-4-5-20251101', CLAUDE_MODEL_MENU), 'opus');
+    // An older Opus lands on Opus 5.5, never on the newest Opus by itself (ASK-386).
+    assert.equal(nearestModel('claude-opus-4-5-20251101', CLAUDE_MODEL_MENU), 'claude-opus-5-5');
+    assert.equal(nearestModel('opus', CLAUDE_MODEL_MENU), 'opus');
     assert.equal(nearestModel('opus', cursor), 'claude-4.5-opus-high');
     assert.equal(nearestModel('gpt-5.4', cursor), 'gpt-5.4');
     assert.equal(nearestModel('haiku', cursor), null);

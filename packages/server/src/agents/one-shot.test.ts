@@ -128,11 +128,11 @@ describe('oneShot', () => {
   it("uses the model in Settings only for the runner in Settings", async () => {
     const withModel = structuredClone(DEFAULT_CONFIG);
     withModel.agents.runnerMode = 'claude';
-    withModel.agents.model = 'opus';
+    withModel.agents.runnerDefaults = { claude: { model: 'sonnet', effort: null } };
     const { make, made } = scripted((r) => r.end());
     await oneShot(withModel, 'claude', 'go', { make, timeoutMs: 2000 });
     await oneShot(withModel, 'copilot', 'go', { make, timeoutMs: 2000 });
-    assert.equal(made[0]!.model, 'opus');
+    assert.equal(made[0]!.model, 'sonnet');
     assert.equal(made[1]!.model, null);
   });
 });

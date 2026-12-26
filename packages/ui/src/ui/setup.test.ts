@@ -5,7 +5,7 @@ import { contextLine, draftOnRunner, filledSetup, formatTokens, placeLines, plan
 
 const claudeSession: ModelMenu = {
   models: [
-    { value: 'opus', label: 'Opus 5.5' },
+    { value: 'opus', label: 'Opus 5.6' },
     { value: 'sonnet', label: 'Sonnet 5.5' },
     { value: 'haiku', label: 'Haiku 4.5' },
   ],
@@ -24,7 +24,7 @@ const labels = (menu: ModelMenu, part: 'models' | 'efforts'): string[] => menu[p
 describe('a worker’s model menu', () => {
   it('names the office’s models the way the session does, with no Default entry', () => {
     const menu = workerMenu(CLAUDE_MODEL_MENU, claudeSession);
-    assert.deepEqual(labels(menu, 'models'), ['Fable', 'Opus 5.5', 'Sonnet 5.5', 'Haiku 4.5']);
+    assert.deepEqual(labels(menu, 'models'), ['Fable', 'Opus 5.5', 'Opus 5.6', 'Sonnet 5.5', 'Haiku 4.5']);
     assert.deepEqual(labels(menu, 'efforts'), labels(CLAUDE_MODEL_MENU, 'efforts'));
     assert.ok(!menu.models.some((m) => m.value === null) && !menu.efforts.some((e) => e.value === null));
     assert.deepEqual(menu.startedOn, { effort: 'medium' });

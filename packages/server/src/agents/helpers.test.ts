@@ -102,7 +102,7 @@ describe('reading a helper report', () => {
     assert.deepEqual(helperEvent({ sessionUpdate: 'subagent_state_update', subagentSessionId: 'a1', state: 'disconnected' }), { kind: 'state', id: 'a1', state: 'unknown' });
   });
 
-  it('reads the draft subagent_update of claude-agent-acp 0.101 (synthetic)', () => {
+  it('reads the draft subagent_update of claude-agent-acp 0.120', () => {
     const update = (rest: Record<string, unknown>) => helperEvent({ sessionUpdate: 'subagent_update', sessionId: 'a1', ...rest });
     assert.deepEqual(update({ title: 'Explore', description: 'Find it', state: { state: 'running' } }), { kind: 'state', id: 'a1', state: 'running', name: 'Explore', task: 'Find it' });
     assert.deepEqual(update({ state: { state: 'requires_action' } }), { kind: 'state', id: 'a1', state: 'running' });
@@ -110,6 +110,8 @@ describe('reading a helper report', () => {
     assert.deepEqual(update({ state: { state: 'idle' } }), { kind: 'state', id: 'a1', state: 'completed' });
     assert.deepEqual(update({ state: { state: 'idle', stopReason: 'cancelled' } }), { kind: 'state', id: 'a1', state: 'cancelled' });
     assert.deepEqual(update({ state: { state: 'idle', stopReason: 'refusal' } }), { kind: 'state', id: 'a1', state: 'failed' });
+    // How 0.120's rfdEndState reports a failed child.
+    assert.deepEqual(update({ state: { state: 'idle', stopReason: 'error', error: { code: -32603, message: 'boom' } } }), { kind: 'state', id: 'a1', state: 'failed' });
     assert.deepEqual(update({ state: { state: 'unknown' } }), { kind: 'state', id: 'a1', state: 'unknown' });
     assert.deepEqual(update({ state: { state: 'something_newer' } }), { kind: 'state', id: 'a1', state: 'unknown' });
     // Cleared is unconfirmed; left out keeps the last state.
