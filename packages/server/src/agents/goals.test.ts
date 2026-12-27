@@ -25,6 +25,8 @@ function office(opts: { maxRunning?: number } = {}) {
   const resumed: string[] = [];
   const rechecked: string[] = [];
   const released: string[] = [];
+  const reviewRetried: string[] = [];
+  const passed: string[] = [];
   const queued: Array<{ goalId: number; seat: () => Agent; hire: QueuedHire }> = [];
   const unqueued: number[] = [];
   const events: Goal[] = [];
@@ -64,6 +66,16 @@ function office(opts: { maxRunning?: number } = {}) {
     tellPam: (text) => told.push(text),
     resume: async (id) => void resumed.push(id),
     recheckPr: (id) => void rechecked.push(id),
+    // A fresh reviewer takes the work, as the office's review path does.
+    retryReview: async (id) => {
+      reviewRetried.push(id);
+      set(id, 'in_review');
+    },
+    // A passed review: a task with no PR of its own is done, and the last in its repo goes back to work to open one.
+    passReview: async (id) => {
+      passed.push(id);
+      if (!runner.taskDone(workers.get(id)!)) set(id, 'working');
+    },
   };
   const runner = new GoalRunner(repos, bus, fake, () => ({ maxTasks: 6, maxRunning: opts.maxRunning ?? 2 }), 0);
   /** A worker's status changes, with its PR when given, as the office reports it. */
@@ -102,7 +114,7 @@ function office(opts: { maxRunning?: number } = {}) {
     };
     return (fail?: string) => finish(fail);
   };
-  return { repos, bus, runner, workers, hired, told, resumed, rechecked, released, queued, unqueued, events, set, propose, states, fake, free, holdHire, full: (on: boolean) => (full = on), refuse: (why: string | null) => (refuse = why) };
+  return { repos, bus, runner, workers, hired, told, resumed, rechecked, released, reviewRetried, passed, queued, unqueued, events, set, propose, states, fake, free, holdHire, full: (on: boolean) => (full = on), refuse: (why: string | null) => (refuse = why) };
 }
 
 describe('readPlan: what propose_plan refuses (issue #72)', () => {
@@ -436,7 +448,94 @@ describe('GoalRunner', () => {
     await tick();
     assert.deepEqual(o.states(goal.id), ['#1 skipped', '#2 skipped', '#3 working']);
     await assert.rejects(o.runner.taskAction(goal.id, 9, 'skip'), (e: GoalError) => e.notFound);
-    await assert.rejects(o.runner.taskAction(goal.id, 3, 'redo'), /retry or skip/);
+    await assert.rejects(o.runner.taskAction(goal.id, 3, 'redo'), /^GoalError: action must be retry, skip or review_passed\.$/);
+  });
+
+  it('holds a task whose review stalled or stopped at Needs you, not Working while its worker rests; Retry reviews it afresh, and Count it as reviewed finishes it (issue #92)', async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Review', tasks: [task('A'), task('B')] }, 6));
+    o.runner.approve(goal.id);
+    await tick();
+    const id = `a-${goal.id}-1`;
+    o.set(id, 'in_review');
+    assert.deepEqual(o.states(goal.id), ['#1 working', '#2 waiting']);
+    await assert.rejects(o.runner.taskAction(goal.id, 1, 'review_passed'), /^GoalError: Task #1's review hasn't stalled or stopped, so there is nothing to count as reviewed\.$/);
+
+    o.runner.reviewStuck(o.workers.get(id)!, "Worker 1's review stalled.");
+    o.set(id, 'needs_you', { bubble: 'Review stalled' });
+    o.set(id, 'idle');
+    const stuck = o.repos.getGoal(goal.id)!.tasks[0]!;
+    assert.deepEqual([stuck.state, stuck.reviewStuck, stuck.reason], ['needs_you', true, "Worker 1's review stalled. Retry for a new review, or Count it as reviewed to go on without one."]);
+    await tick();
+    assert.equal(o.told.filter((t) => t.includes('review stalled')).length, 1, 'Pam hears once');
+
+    await o.runner.taskAction(goal.id, 1, 'retry');
+    assert.deepEqual(o.reviewRetried, [id]);
+    assert.deepEqual(o.states(goal.id), ['#1 working', '#2 waiting']);
+    assert.equal(o.repos.getGoal(goal.id)!.tasks[0]!.reviewStuck, undefined);
+
+    o.runner.reviewStuck(o.workers.get(id)!, "Worker 1's review was ended before it passed.");
+    o.set(id, 'idle');
+    await o.runner.taskAction(goal.id, 1, 'review_passed');
+    await tick();
+    assert.deepEqual(o.passed, [id]);
+    assert.deepEqual(o.states(goal.id), ['#1 done', '#2 working']);
+  });
+
+  it('marks no review stuck for a worker with a PR, and lets the worker working again move its task on (issue #92)', async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Review', tasks: [task('A')] }, 6));
+    o.runner.approve(goal.id);
+    await tick();
+    const id = `a-${goal.id}-1`;
+    o.set(id, 'review', { prUrl: 'https://github.com/acme/web/pull/1' });
+    o.runner.reviewStuck(o.workers.get(id)!, "Worker 1's review stalled.");
+    assert.deepEqual(o.states(goal.id), ['#1 pr_open']);
+
+    o.set(id, 'idle', { prUrl: null });
+    o.runner.reviewStuck(o.workers.get(id)!, "Worker 1's review stalled.");
+    o.set(id, 'working');
+    assert.deepEqual(o.states(goal.id), ['#1 working']);
+    assert.equal(o.repos.getGoal(goal.id)!.tasks[0]!.reviewStuck, undefined);
+  });
+
+  it('lets Pam retry a task once, then has her ask the user, who still can (issue #92)', async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Review', tasks: [task('A')] }, 6));
+    o.runner.approve(goal.id);
+    await tick();
+    const id = `a-${goal.id}-1`;
+    o.runner.reviewStuck(o.workers.get(id)!, "Worker 1's review stalled.");
+    await o.runner.pamRetry(goal.id, 1);
+    assert.deepEqual(o.reviewRetried, [id]);
+
+    o.runner.reviewStuck(o.workers.get(id)!, "Worker 1's review stalled.");
+    await tick();
+    assert.match(o.told.at(-1)!, /review stalled\. Retry for a new review, or Count it as reviewed to go on without one\. It was retried once already\./);
+    await assert.rejects(o.runner.pamRetry(goal.id, 1), /^GoalError: You already retried task #1 once, so ask the user what to do next\./);
+    assert.deepEqual(o.reviewRetried, [id]);
+    // Still once after a restart: the office opens again on the same database.
+    const again = new GoalRunner(o.repos, o.bus, o.fake, () => ({ maxTasks: 6, maxRunning: 2 }), 0);
+    await assert.rejects(again.pamRetry(goal.id, 1), /You already retried task #1 once/);
+    await o.runner.taskAction(goal.id, 1, 'retry');
+    assert.deepEqual(o.reviewRetried, [id, id]);
+  });
+
+  it("refuses Pam's retry for a task whose review isn't stuck, such as a worker's error, and leaves her one retry for its review (issue #92)", async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Review', tasks: [task('A')] }, 6));
+    o.runner.approve(goal.id);
+    await tick();
+    const id = `a-${goal.id}-1`;
+    o.set(id, 'error', { lastError: 'boom' });
+    await assert.rejects(o.runner.pamRetry(goal.id, 1), /^GoalError: Task #1's review hasn't stalled or stopped\. retry_task retries only a stuck review; anything else is the user's to retry on the Missions tab\.$/);
+    await assert.rejects(o.runner.pamRetry(goal.id, 9), (e: GoalError) => e.notFound);
+    assert.deepEqual(o.resumed, []);
+
+    o.set(id, 'working');
+    o.runner.reviewStuck(o.workers.get(id)!, "Worker 1's review stalled.");
+    await o.runner.pamRetry(goal.id, 1);
+    assert.deepEqual(o.reviewRetried, [id]);
   });
 
   it('keeps a task the user skipped while its hire was still under way skipped, whether the hire fails, stops, or had started its worker', async () => {

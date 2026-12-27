@@ -5,6 +5,7 @@ import type { Repositories } from '../db/index.js';
 import { READY_FOR_REVIEW } from '../sources/work-source.js';
 import {
   GOAL_STATE_LABELS,
+  GOAL_TASK_ACTIONS,
   GOAL_TASK_SIZES,
   GOAL_TASK_STATE_LABELS,
   goalClosed,
@@ -187,12 +188,21 @@ export interface GoalOffice {
   resume(agentId: string): Promise<void>;
   /** Judges a worker's PR again, after its merge was refused. */
   recheckPr(agentId: string): void;
+  /** Sends a worker's stuck reviewer home and has its work reviewed afresh, through the review queue (issue #92). Throws why not. */
+  retryReview(agentId: string): Promise<void>;
+  /** Counts a worker's latest commit as reviewed, as a passed review does (issue #92). Throws why not, such as work not yet committed. */
+  passReview(agentId: string): Promise<void>;
 }
+
+/** What a task whose review stalled or stopped offers, after why. */
+const STUCK_NEXT = 'Retry for a new review, or Count it as reviewed to go on without one.';
 
 /** How long the runner gathers what Pam is told, so things that happen together reach her as one message. */
 const NOTE_DELAY_MS = 1500;
 /** The meta key holding what Pam has yet to be told, so a crash in the gathering moment loses none of it. */
 const NOTES_KEY = 'goal_notes';
+/** The meta key holding the tasks whose stuck review Pam has retried, `goal:n`, so her one retry each outlasts a restart (issue #92). */
+const PAM_RETRIED_KEY = 'goal_pam_retried';
 
 /**
  * Runs the goals Pam plans (issue #72). The plan and every task's state live
@@ -334,15 +344,19 @@ export class GoalRunner {
   }
 
   /**
-   * Retry or Skip, from the Goals tab. Retry puts a worker that hit an error
-   * back to work, judges a refused PR again, or hires afresh for a task whose
-   * worker left; Skip counts the task as finished, so what waits on it starts.
+   * Retry, Skip or Count it as reviewed, from the Goals tab. Retry puts a
+   * worker that hit an error back to work, reviews afresh work whose review
+   * stalled or stopped, judges a refused PR again, or hires afresh for a task
+   * whose worker left; Skip counts the task as finished, so what waits on it
+   * starts. Count it as reviewed passes a stuck review's work as a passed
+   * review does: a task with no PR of its own is done, and the last in its
+   * repo opens its PR.
    */
   async taskAction(id: unknown, n: unknown, action: unknown): Promise<Goal> {
     const goal = this.get(id);
     const task = goal.tasks.find((t) => t.n === n);
     if (!task) throw new GoalError(`Mission ${goal.id} has no task ${String(n)}.`, true);
-    if (action !== 'retry' && action !== 'skip') throw new GoalError('action must be retry or skip.');
+    if (!(GOAL_TASK_ACTIONS as readonly unknown[]).includes(action)) throw new GoalError('action must be retry, skip or review_passed.');
     if (goalClosed(goal)) throw new GoalError(`Mission ${goal.id} is ${GOAL_STATE_LABELS[goal.state].toLowerCase()}.`);
     // Nothing of a plan the user hasn't approved moves on, a skip that would finish it included.
     if (goal.state === 'proposed') throw new GoalError(`Mission ${goal.id} is waiting for approval. Approve and start it first.`);
@@ -353,14 +367,40 @@ export class GoalRunner {
       await this.afterFinished(skipped);
       return this.store.getGoal(goal.id)!;
     }
+    if (action === 'review_passed') {
+      const worker = task.agentId ? this.office.worker(task.agentId) : null;
+      if (!task.reviewStuck || !worker) throw new GoalError(`Task #${task.n}'s review hasn't stalled or stopped, so there is nothing to count as reviewed.`);
+      await this.office.passReview(worker.id);
+      return this.store.getGoal(goal.id)!;
+    }
     return this.retry(goal, task);
+  }
+
+  /**
+   * Retry from Pam's retry_task, for a task whose review stalled or stopped
+   * only: once a task, so she can't loop on one that keeps getting stuck;
+   * after that, and for anything else, the user decides (issue #92).
+   */
+  async pamRetry(id: unknown, n: unknown): Promise<Goal> {
+    const goal = this.get(id);
+    const task = goal.tasks.find((t) => t.n === n);
+    if (!task) throw new GoalError(`Mission ${goal.id} has no task ${String(n)}.`, true);
+    if (!task.reviewStuck) throw new GoalError(`Task #${task.n}'s review hasn't stalled or stopped. retry_task retries only a stuck review; anything else is the user's to retry on the Missions tab.`);
+    const key = `${goal.id}:${task.n}`;
+    const retried = savedList(this.store.getMeta(PAM_RETRIED_KEY));
+    if (retried.includes(key)) throw new GoalError(`You already retried task #${task.n} once, so ask the user what to do next. The Missions tab has its buttons.`);
+    const after = await this.taskAction(goal.id, task.n, 'retry');
+    this.store.setMeta(PAM_RETRIED_KEY, JSON.stringify([...retried, key]));
+    return after;
   }
 
   private async retry(goal: Goal, task: GoalTask): Promise<Goal> {
     if (task.state !== 'failed' && task.state !== 'needs_you') throw new GoalError(`Task #${task.n} has not failed, so there is nothing to retry.`);
     const worker = task.agentId ? this.office.worker(task.agentId) : null;
-    // A worker that hit an error, or that a restart stopped and nobody picked back up.
-    if (worker && (worker.status === 'error' || (worker.status === 'idle' && !worker.sessionLive))) {
+    if (worker && task.reviewStuck) {
+      // Its review stalled or stopped before it passed: a fresh reviewer takes it from the top.
+      await this.office.retryReview(worker.id);
+    } else if (worker && (worker.status === 'error' || (worker.status === 'idle' && !worker.sessionLive))) {
       this.setTask(goal.id, task.n, { state: 'working', reason: null });
       await this.office.resume(worker.id);
     } else if (worker && worker.prUrl && worker.status === 'review') {
@@ -563,6 +603,8 @@ export class GoalRunner {
     if (!found) return;
     const { goal, task } = found;
     if (taskFinished(task)) return;
+    // A stuck review holds its task at Needs you while its worker rests; working again, a new review or an error moves it on.
+    if (task.reviewStuck && !agent.prUrl && (agent.status === 'idle' || agent.status === 'needs_you')) return;
     let next: Partial<GoalTask>;
     if (agent.status === 'pr_merged') next = { state: 'merged', reason: null, prUrl: agent.prUrl };
     else if (agent.status === 'error') next = { state: 'failed', reason: `${agent.name} hit an error: ${agent.lastError ?? 'it stopped'}` };
@@ -587,6 +629,22 @@ export class GoalRunner {
     if (task.state === 'needs_you' && task.reason === why) return;
     const saved = this.setTask(goal.id, task.n, { state: 'needs_you', reason: why });
     this.note(saved, `#${task.n} ${task.title}: ${why}`);
+  }
+
+  /**
+   * A worker's review stalled, or stopped or ended before it passed, before
+   * its task has a PR (issue #92): the task waits on the user to Retry the
+   * review or Count it as reviewed, and Pam hears `why` once.
+   */
+  reviewStuck(agent: Pick<Agent, 'id' | 'goalId' | 'prUrl'>, why: string): void {
+    const found = this.taskOf(agent);
+    if (!found || agent.prUrl || taskFinished(found.task) || found.task.prUrl) return;
+    const { goal, task } = found;
+    const reason = `${why} ${STUCK_NEXT}`;
+    if (task.state === 'needs_you' && task.reviewStuck && task.reason === reason) return;
+    const saved = this.setTask(goal.id, task.n, { state: 'needs_you', reason, reviewStuck: true });
+    const again = savedList(this.store.getMeta(PAM_RETRIED_KEY)).includes(`${goal.id}:${task.n}`) ? ' It was retried once already.' : '';
+    if (!goalClosed(saved)) this.note(saved, `#${task.n} ${task.title}: ${reason}${again}`);
   }
 
   /** A worker was let go or marked done before its task's PR merged. */
@@ -632,7 +690,7 @@ export class GoalRunner {
         if (!worker) {
           changed = true;
           const name = this.store.getAgent(task.agentId)?.name ?? 'Its worker';
-          return { ...task, state: 'failed', reason: leftReason(name, goal, task) };
+          return { ...task, state: 'failed', reason: leftReason(name, goal, task), reviewStuck: undefined };
         }
         if (worker.status === 'pr_merged') {
           changed = true;
@@ -701,7 +759,9 @@ export class GoalRunner {
 
   private setTask(id: number, n: number, patch: Partial<GoalTask>): Goal {
     const goal = this.store.getGoal(id)!;
-    return this.save({ ...goal, tasks: goal.tasks.map((t) => (t.n === n ? { ...t, ...patch } : t)) });
+    // A stuck review holds its task at Needs you: any other move clears it.
+    const moved = patch.state !== undefined && patch.reviewStuck === undefined ? { reviewStuck: undefined } : {};
+    return this.save({ ...goal, tasks: goal.tasks.map((t) => (t.n === n ? { ...t, ...moved, ...patch } : t)) });
   }
 
   private save(goal: Goal): Goal {
@@ -725,6 +785,16 @@ function savedNotes(raw: string | null): Array<{ goal: string; line: string }> {
   try {
     const parsed: unknown = JSON.parse(raw ?? '[]');
     return Array.isArray(parsed) ? parsed.filter((n): n is { goal: string; line: string } => typeof n?.goal === 'string' && typeof n?.line === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** A list of strings as saved, such as the tasks Pam has retried; nothing for anything that isn't. */
+function savedList(raw: string | null): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((k): k is string => typeof k === 'string') : [];
   } catch {
     return [];
   }
