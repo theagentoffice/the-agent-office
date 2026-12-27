@@ -514,8 +514,28 @@ describe('GoalRunner', () => {
     assert.match(o.told.at(-1)!, /review stalled\. Retry for a new review, or Count it as reviewed to go on without one\. It was retried once already\./);
     await assert.rejects(o.runner.pamRetry(goal.id, 1), /^GoalError: You already retried task #1 once, so ask the user what to do next\./);
     assert.deepEqual(o.reviewRetried, [id]);
+    // Still once after a restart: the office opens again on the same database.
+    const again = new GoalRunner(o.repos, o.bus, o.fake, () => ({ maxTasks: 6, maxRunning: 2 }), 0);
+    await assert.rejects(again.pamRetry(goal.id, 1), /You already retried task #1 once/);
     await o.runner.taskAction(goal.id, 1, 'retry');
     assert.deepEqual(o.reviewRetried, [id, id]);
+  });
+
+  it("refuses Pam's retry for a task whose review isn't stuck, such as a worker's error, and leaves her one retry for its review (issue #92)", async () => {
+    const o = office();
+    const goal = o.propose(readPlan({ title: 'Review', tasks: [task('A')] }, 6));
+    o.runner.approve(goal.id);
+    await tick();
+    const id = `a-${goal.id}-1`;
+    o.set(id, 'error', { lastError: 'boom' });
+    await assert.rejects(o.runner.pamRetry(goal.id, 1), /^GoalError: Task #1's review hasn't stalled or stopped\. retry_task retries only a stuck review; anything else is the user's to retry on the Missions tab\.$/);
+    await assert.rejects(o.runner.pamRetry(goal.id, 9), (e: GoalError) => e.notFound);
+    assert.deepEqual(o.resumed, []);
+
+    o.set(id, 'working');
+    o.runner.reviewStuck(o.workers.get(id)!, "Worker 1's review stalled.");
+    await o.runner.pamRetry(goal.id, 1);
+    assert.deepEqual(o.reviewRetried, [id]);
   });
 
   it('keeps a task the user skipped while its hire was still under way skipped, whether the hire fails, stops, or had started its worker', async () => {

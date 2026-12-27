@@ -201,6 +201,8 @@ const STUCK_NEXT = 'Retry for a new review, or Count it as reviewed to go on wit
 const NOTE_DELAY_MS = 1500;
 /** The meta key holding what Pam has yet to be told, so a crash in the gathering moment loses none of it. */
 const NOTES_KEY = 'goal_notes';
+/** The meta key holding the tasks whose stuck review Pam has retried, `goal:n`, so her one retry each outlasts a restart (issue #92). */
+const PAM_RETRIED_KEY = 'goal_pam_retried';
 
 /**
  * Runs the goals Pam plans (issue #72). The plan and every task's state live
@@ -221,8 +223,6 @@ export class GoalRunner {
   private open = true;
   /** startReady runs under way, which closing waits for, so their writes land in this account's database. */
   private readonly starts = new Set<Promise<string[]>>();
-  /** Tasks Pam has retried, `goal:n`: once each, so she can't loop on one that keeps stalling (issue #92). */
-  private readonly pamRetried = new Set<string>();
 
   constructor(
     private readonly store: Repositories,
@@ -376,14 +376,22 @@ export class GoalRunner {
     return this.retry(goal, task);
   }
 
-  /** Retry from Pam's retry_task: once a task, so she can't loop on one that keeps stalling; after that the user decides (issue #92). */
+  /**
+   * Retry from Pam's retry_task, for a task whose review stalled or stopped
+   * only: once a task, so she can't loop on one that keeps getting stuck;
+   * after that, and for anything else, the user decides (issue #92).
+   */
   async pamRetry(id: unknown, n: unknown): Promise<Goal> {
     const goal = this.get(id);
-    const key = `${goal.id}:${String(n)}`;
-    if (this.pamRetried.has(key)) throw new GoalError(`You already retried task #${String(n)} once, so ask the user what to do next. The Missions tab has its buttons.`);
-    const retried = await this.taskAction(goal.id, n, 'retry');
-    this.pamRetried.add(key);
-    return retried;
+    const task = goal.tasks.find((t) => t.n === n);
+    if (!task) throw new GoalError(`Mission ${goal.id} has no task ${String(n)}.`, true);
+    if (!task.reviewStuck) throw new GoalError(`Task #${task.n}'s review hasn't stalled or stopped. retry_task retries only a stuck review; anything else is the user's to retry on the Missions tab.`);
+    const key = `${goal.id}:${task.n}`;
+    const retried = savedList(this.store.getMeta(PAM_RETRIED_KEY));
+    if (retried.includes(key)) throw new GoalError(`You already retried task #${task.n} once, so ask the user what to do next. The Missions tab has its buttons.`);
+    const after = await this.taskAction(goal.id, task.n, 'retry');
+    this.store.setMeta(PAM_RETRIED_KEY, JSON.stringify([...retried, key]));
+    return after;
   }
 
   private async retry(goal: Goal, task: GoalTask): Promise<Goal> {
@@ -635,7 +643,7 @@ export class GoalRunner {
     const reason = `${why} ${STUCK_NEXT}`;
     if (task.state === 'needs_you' && task.reviewStuck && task.reason === reason) return;
     const saved = this.setTask(goal.id, task.n, { state: 'needs_you', reason, reviewStuck: true });
-    const again = this.pamRetried.has(`${goal.id}:${task.n}`) ? ' It was retried once already.' : '';
+    const again = savedList(this.store.getMeta(PAM_RETRIED_KEY)).includes(`${goal.id}:${task.n}`) ? ' It was retried once already.' : '';
     if (!goalClosed(saved)) this.note(saved, `#${task.n} ${task.title}: ${reason}${again}`);
   }
 
@@ -777,6 +785,16 @@ function savedNotes(raw: string | null): Array<{ goal: string; line: string }> {
   try {
     const parsed: unknown = JSON.parse(raw ?? '[]');
     return Array.isArray(parsed) ? parsed.filter((n): n is { goal: string; line: string } => typeof n?.goal === 'string' && typeof n?.line === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** A list of strings as saved, such as the tasks Pam has retried; nothing for anything that isn't. */
+function savedList(raw: string | null): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((k): k is string => typeof k === 'string') : [];
   } catch {
     return [];
   }

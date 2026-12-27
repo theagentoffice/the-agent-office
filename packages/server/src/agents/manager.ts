@@ -4411,7 +4411,7 @@ export class AgentManager {
         });
         tools.push({
           name: 'retry_task',
-          description: "Retry one task of a mission, as the user's Retry on the Missions tab does: a new review for one whose review stalled or stopped, its worker back to work after an error, or someone new for one whose worker left. Once a task: if it gets stuck again, ask the user.",
+          description: "Retry a mission task whose review stalled or stopped, as the user's Retry on the Missions tab does: its reviewer goes home and a fresh one reviews the work. Only for a stuck review, and once a task: if its review gets stuck again, or the task needs anything else, ask the user.",
           inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID, task: { type: 'number', description: "The task's number in the plan" } }, required: ['goal_id', 'task'] },
         });
         tools.push({
