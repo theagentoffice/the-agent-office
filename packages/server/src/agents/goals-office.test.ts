@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { after, describe, it } from 'node:test';
+import { after, describe, it, mock } from 'node:test';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { Config } from '../config.js';
 import type { RunnerMode } from '../protocol.js';
@@ -108,7 +108,7 @@ function office(setUp: (cfg: Config) => void = () => undefined) {
 }
 
 /** Pam's goal tools: the ones an office with no goal never sees. */
-const GOAL_TOOLS = ['propose_plan', 'update_plan', 'goal_status', 'start_ready_tasks', 'pause_goal', 'resume_goal', 'cancel_goal'];
+const GOAL_TOOLS = ['propose_plan', 'update_plan', 'goal_status', 'start_ready_tasks', 'retry_task', 'pause_goal', 'resume_goal', 'cancel_goal'];
 
 describe('Pam as office manager (issue #72)', () => {
   it('keeps her brief and tool list as they were for an office that never asks about a goal', async () => {
@@ -499,7 +499,7 @@ describe('Pam as office manager (issue #72)', () => {
       const goal = await propose('Wanted');
       assert.equal((await manager.goalMessage({ type: 'goal.approve', goalId: goal.id })).state, 'running');
       await assert.rejects(manager.goalMessage({ type: 'goal.task.action', goalId: goal.id, action: 'skip' }), /n must be a task number/);
-      await assert.rejects(manager.goalMessage({ type: 'goal.task.action', goalId: goal.id, n: 1, action: 'redo' }), /action must be retry or skip/);
+      await assert.rejects(manager.goalMessage({ type: 'goal.task.action', goalId: goal.id, n: 1, action: 'redo' }), /action must be retry, skip or review_passed/);
       assert.equal((await manager.goalMessage({ type: 'goal.task.action', goalId: goal.id, n: 1, action: 'skip' })).state, 'done');
     } finally {
       await manager.shutdown();
@@ -810,6 +810,155 @@ describe('auto-merge for a goal’s PRs (issue #72)', () => {
       for (const goal of goals) o.manager.goalAction(goal.id, 'approve');
       await until(() => goals.every((g) => o.repos.getGoal(g.id)!.tasks[0]!.state === 'queued'));
       assert.equal(o.manager.queueView().length, 2);
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+});
+
+describe('a goal task whose review stalled or ended (issue #92)', () => {
+  /**
+   * An approved goal with `tasks` in web, review on, and its first worker
+   * reviewed: it committed and said it is ready, so a reviewer was hired.
+   */
+  async function reviewing(tasks = ['Tokens', 'Toggle']) {
+    const o = office();
+    o.repos.setMeta('pam_goals', '1');
+    const hire = o.manager.hire.bind(o.manager);
+    o.manager.hire = (req, hireOpts = {}) => hire(req, { ...hireOpts, worktree: true });
+    await o.pam().callTool('propose_plan', { title: 'Chain', tasks: tasks.map((title) => ({ title, repo: o.web, brief: `Add the ${title.toLowerCase()}`, size: 'S' })) });
+    const [goal] = o.manager.goals.list();
+    o.manager.goalAction(goal!.id, 'approve');
+    await until(() => o.manager.listAgents().some((a) => a.goalId === goal!.id));
+    const worker = o.manager.listAgents().find((a) => a.goalId === goal!.id)!;
+    const runnerOf = (id: string) => o.runners.find((r) => r === o.manager['live'].get(id)!.runner)!;
+    writeFileSync(join(worker.worktreePath, 'tokens.css'), ':root {}\n');
+    execFileSync('git', ['-C', worker.worktreePath, 'add', '.']);
+    execFileSync('git', ['-C', worker.worktreePath, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'tokens']);
+    const sha = execFileSync('git', ['-C', worker.worktreePath, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    runnerOf(worker.id).reply(`The tokens are in.\nREADY_FOR_REVIEW: ${sha}`);
+    const reviewerOf = () => o.manager['live'].get(worker.id)?.record.reviewerId ?? null;
+    await until(() => !!reviewerOf());
+    const task = (n: number) => o.repos.getGoal(goal!.id)!.tasks[n - 1]!;
+    const act = (action: string) => o.manager.goalMessage({ type: 'goal.task.action', goalId: goal!.id, n: 1, action });
+    return { ...o, goal: goal!, worker, sha, runnerOf, reviewerOf, task, act };
+  }
+
+  const NEXT = 'Retry for a new review, or Count it as reviewed to go on without one.';
+
+  it('puts the task at Needs you, not Working, when the user ends the review in chat', async () => {
+    const o = await reviewing();
+    try {
+      assert.equal(o.task(1).state, 'working');
+      await o.manager.dismissReviewer(o.reviewerOf()!, 'dismissed');
+      await settle();
+      assert.equal(o.manager['live'].get(o.worker.id)!.record.status, 'idle');
+      assert.equal(o.task(1).state, 'needs_you');
+      assert.equal(o.task(1).reviewStuck, true);
+      assert.equal(o.task(1).reason, `${o.worker.name}'s review was ended before it passed. ${NEXT}`);
+      assert.equal(o.task(2).state, 'waiting');
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+
+  it('puts the task at Needs you when its review stalls, and Retry sends the reviewer home and starts a new review', async () => {
+    const o = await reviewing();
+    try {
+      const first = o.reviewerOf()!;
+      mock.timers.enable({ apis: ['setTimeout'] });
+      try {
+        o.runnerOf(first).reply('Still reading the diff.');
+        for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+        mock.timers.tick(10 * 60_000);
+      } finally {
+        mock.timers.reset();
+      }
+      assert.equal(o.manager['live'].get(o.worker.id)!.record.bubble, 'Review stalled');
+      assert.equal(o.task(1).state, 'needs_you');
+      assert.equal(o.task(1).reviewStuck, true);
+      assert.match(o.task(1).reason!, /review stalled: .+ have both been idle for 10 minutes\. Retry for a new review/);
+
+      await o.act('retry');
+      assert.ok(!o.manager.listAgents().some((a) => a.id === first), 'the stuck reviewer went home');
+      assert.ok(o.reviewerOf() && o.reviewerOf() !== first, 'a new reviewer took it');
+      assert.equal(o.task(1).state, 'working');
+      assert.equal(o.task(1).reviewStuck, undefined);
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+
+  it('counts a task with no PR of its own as reviewed: its latest commit is approved, it is done, and the next task starts', async () => {
+    const o = await reviewing();
+    try {
+      await assert.rejects(o.act('review_passed'), /^GoalError: Task #1's review hasn't stalled or stopped, so there is nothing to count as reviewed\.$/);
+      const first = o.reviewerOf()!;
+      await o.manager.dismissReviewer(first, 'dismissed');
+      await o.act('review_passed');
+      await until(() => o.task(2).state === 'working');
+      assert.equal(o.task(1).state, 'done');
+      assert.equal(o.repos.getAgent(o.worker.id)!.approvedSha, o.sha);
+      assert.ok(!o.manager.listAgents().some((a) => a.id === o.worker.id), 'its worker was marked done');
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+
+  it('counts the last task in its repo as reviewed by telling its worker to open the PR, and sends a stalled reviewer home', async () => {
+    const o = await reviewing(['Tokens']);
+    try {
+      const first = o.reviewerOf()!;
+      // A stalled review, as the office marks it, with its reviewer idle but still at the desk.
+      o.manager['live'].get(first)!.record.status = 'idle';
+      const live = o.manager['live'].get(o.worker.id)!;
+      o.manager.goals.reviewStuck(live.record, `${o.worker.name}'s review stalled.`);
+      live.stallShown = true;
+      o.manager['setStatus'](live, 'needs_you', 'Review stalled');
+      assert.equal(o.task(1).state, 'needs_you');
+
+      await o.act('review_passed');
+      assert.ok(!o.manager.listAgents().some((a) => a.id === first), 'the stalled reviewer went home');
+      assert.equal(o.reviewerOf(), null);
+      assert.equal(o.repos.getAgent(o.worker.id)!.approvedSha, o.sha);
+      await until(() => o.runnerOf(o.worker.id).prompts.some((p) => p.includes(`The review passed for ${o.sha.slice(0, 7)}.`)));
+      assert.equal(o.task(1).state, 'working');
+      assert.equal(o.task(1).reviewStuck, undefined);
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+
+  it("refuses to count work as reviewed while it has changes that aren't committed", async () => {
+    const o = await reviewing();
+    try {
+      await o.manager.dismissReviewer(o.reviewerOf()!, 'dismissed');
+      writeFileSync(join(o.worker.worktreePath, 'draft.css'), 'body {}\n');
+      await assert.rejects(o.act('review_passed'), new RegExp(`^GoalError: ${o.worker.name} has changes that aren't committed yet\\. Ask them to commit, then try again\\.$`));
+      assert.equal(o.task(1).state, 'needs_you');
+      assert.equal(o.task(1).reviewStuck, true);
+      assert.equal(o.repos.getAgent(o.worker.id)!.approvedSha ?? null, null);
+    } finally {
+      await o.manager.shutdown();
+    }
+  });
+
+  it('lets Pam retry a stuck review once, then has her ask the user', async () => {
+    const o = await reviewing();
+    try {
+      await o.manager.dismissReviewer(o.reviewerOf()!, 'dismissed');
+      const retried = await o.pam().callTool('retry_task', { goal_id: o.goal.id, task: 1 });
+      assert.equal(text(retried), 'Retried task #1 Tokens. It is now working.');
+      assert.ok(o.reviewerOf(), 'a new reviewer took it');
+
+      await o.manager.dismissReviewer(o.reviewerOf()!, 'dismissed');
+      const again = await o.pam().callTool('retry_task', { goal_id: o.goal.id, task: 1 });
+      assert.equal(again.isError, true);
+      assert.equal(text(again), 'You already retried task #1 once, so ask the user what to do next. The Missions tab has its buttons.');
+      assert.equal(o.task(1).state, 'needs_you');
+      // The user still can.
+      await o.act('retry');
+      assert.equal(o.task(1).state, 'working');
     } finally {
       await o.manager.shutdown();
     }

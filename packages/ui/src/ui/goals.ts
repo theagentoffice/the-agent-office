@@ -39,15 +39,25 @@ export function goalLine(goal: Goal): string {
 }
 
 /**
- * What one task offers from the Goals tab: Retry once it failed, or once its PR
- * didn't merge itself; Skip until it is finished, but not the last task in its
- * repo while its PR has earlier work there to carry. Neither before the plan is
- * approved, or once the goal is over. A worker's own question is answered in its chat instead.
+ * What one task offers from the Goals tab: Retry once it failed, once its PR
+ * didn't merge itself, or once its review stalled or stopped, which may also be
+ * counted as reviewed (issue #92); Skip until it is finished, but not the last
+ * task in its repo while its PR has earlier work there to carry. None before
+ * the plan is approved, or once the goal is over. A worker's own question is
+ * answered in its chat instead.
  */
-export function taskActions(goal: Goal, task: GoalTask): { retry: boolean; skip: boolean } {
+export function taskActions(goal: Goal, task: GoalTask): Record<GoalTaskAction, boolean> {
   // Only an approved goal's tasks move on: a skip could finish a plan nobody approved.
-  if (goal.state !== 'running' && goal.state !== 'paused') return { retry: false, skip: false };
-  return { retry: task.state === 'failed' || (task.state === 'needs_you' && !!task.prUrl), skip: taskSkippable(goal, task) };
+  if (goal.state !== 'running' && goal.state !== 'paused') return { retry: false, review_passed: false, skip: false };
+  const stuck = task.state === 'needs_you' && !!task.reviewStuck;
+  return { retry: task.state === 'failed' || (task.state === 'needs_you' && !!task.prUrl) || stuck, review_passed: stuck, skip: taskSkippable(goal, task) };
+}
+
+const TASK_ACTION_LABELS: Record<GoalTaskAction, string> = { retry: 'Retry', review_passed: 'Count it as reviewed', skip: 'Skip' };
+
+/** What a task's button says to a screen reader: the action, then which task. */
+export function taskActionLabel(task: GoalTask, action: GoalTaskAction): string {
+  return action === 'review_passed' ? `Count task ${task.n}, ${task.title}, as reviewed` : `${TASK_ACTION_LABELS[action]} task ${task.n}, ${task.title}`;
 }
 
 /** The steps a goal offers in the state it is in. */
@@ -142,12 +152,12 @@ function taskRow(store: Store, goal: Goal, task: GoalTask, agents: Agent[]): HTM
     actions.appendChild(chat);
   }
   const can = taskActions(goal, task);
-  for (const action of ['retry', 'skip'] as GoalTaskAction[]) {
+  for (const action of ['retry', 'review_passed', 'skip'] as GoalTaskAction[]) {
     if (!can[action]) continue;
-    const button = el('button', 'btn small', action === 'retry' ? 'Retry' : 'Skip');
+    const button = el('button', 'btn small', TASK_ACTION_LABELS[action]);
     button.type = 'button';
     button.dataset.focus = `task-${goal.id}-${task.n}-${action}`;
-    button.setAttribute('aria-label', `${action === 'retry' ? 'Retry' : 'Skip'} task ${task.n}, ${task.title}`);
+    button.setAttribute('aria-label', taskActionLabel(task, action));
     button.addEventListener('click', () => {
       button.disabled = true;
       void step(store, () => api.goalMessage({ type: 'goal.task.action', goalId: goal.id, n: task.n, action })).finally(() => (button.disabled = false));

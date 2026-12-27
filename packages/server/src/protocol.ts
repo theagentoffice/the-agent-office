@@ -1495,6 +1495,11 @@ export interface GoalTask {
   /** The worker on it, once hired. */
   agentId: string | null;
   prUrl: string | null;
+  /**
+   * Its worker's review stalled, or stopped or ended before it passed, with no
+   * PR yet (issue #92): it waits on the user to Retry the review or Count it as reviewed.
+   */
+  reviewStuck?: boolean;
 }
 
 /** A repo a goal makes as the user approves its plan: private on GitHub, with only a README, and on this Mac. */
@@ -1520,8 +1525,13 @@ export interface Goal {
   updatedAt: string;
 }
 
-/** What the user does to one task from the Goals tab: hire again, or move on without it. */
-export type GoalTaskAction = 'retry' | 'skip';
+/**
+ * What the user does to one task from the Goals tab: hire again, or move on
+ * without it; or, for a task whose review stalled or stopped, count its
+ * worker's latest commit as reviewed.
+ */
+export type GoalTaskAction = 'retry' | 'skip' | 'review_passed';
+export const GOAL_TASK_ACTIONS: readonly GoalTaskAction[] = ['retry', 'skip', 'review_passed'];
 
 /** What the user does to a whole goal, from Pam's plan card or the Goals tab. */
 export type GoalStep = 'approve' | 'discard' | 'pause' | 'resume' | 'cancel' | 'remove';
@@ -1530,7 +1540,7 @@ export const GOAL_STEPS: readonly GoalStep[] = ['approve', 'discard', 'pause', '
 /**
  * What the app sends to act on a goal (issue #72), to POST /api/goals/message:
  * goal.approve, goal.discard, goal.pause, goal.resume, goal.cancel or
- * goal.remove for the whole goal, or goal.task.action to Retry or Skip one of its tasks. The office
+ * goal.remove for the whole goal, or goal.task.action to Retry, Skip or Count it as reviewed on one of its tasks. The office
  * answers with the goal as it now is, and goal.updated tells every window.
  */
 export type GoalClientMessage =

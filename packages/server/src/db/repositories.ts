@@ -345,6 +345,7 @@ interface GoalTaskRow {
   reason: string | null;
   agent_id: string | null;
   pr_url: string | null;
+  review_stuck: number;
 }
 
 function toGoalTask(row: GoalTaskRow): GoalTask {
@@ -359,6 +360,7 @@ function toGoalTask(row: GoalTaskRow): GoalTask {
     reason: row.reason,
     agentId: row.agent_id,
     prUrl: row.pr_url,
+    ...(row.review_stuck ? { reviewStuck: true } : {}),
   };
 }
 
@@ -978,10 +980,10 @@ export class Repositories {
 
   private writeGoalTasks(goalId: number, tasks: GoalTask[]): void {
     const insert = this.db.prepare(`
-      INSERT INTO goal_tasks (goal_id, n, title, repo, brief, after, size, state, reason, agent_id, pr_url)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO goal_tasks (goal_id, n, title, repo, brief, after, size, state, reason, agent_id, pr_url, review_stuck)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    for (const t of tasks) insert.run(goalId, t.n, t.title, t.repo, t.brief, JSON.stringify(t.after), t.size, t.state, t.reason, t.agentId, t.prUrl);
+    for (const t of tasks) insert.run(goalId, t.n, t.title, t.repo, t.brief, JSON.stringify(t.after), t.size, t.state, t.reason, t.agentId, t.prUrl, t.reviewStuck ? 1 : 0);
   }
 
   getGoal(id: number): Goal | null {

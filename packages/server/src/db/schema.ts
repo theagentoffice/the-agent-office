@@ -774,6 +774,10 @@ const MIGRATIONS: string[] = [
   // 60 — A finished or cancelled goal the user removed from the Missions tab
   // (ASK-383). Kept, so Pam's plan cards still draw it.
   `ALTER TABLE goals ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;`,
+
+  // 61 — A goal task whose worker's review stalled or stopped before it passed
+  // (issue #92), waiting on the user to retry the review or count it as reviewed.
+  `ALTER TABLE goal_tasks ADD COLUMN review_stuck INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function migrate(db: Database): void {

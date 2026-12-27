@@ -60,6 +60,7 @@ import {
   displayKey,
   errorSignature,
   GOAL_STEPS,
+  GOAL_TASK_STATE_LABELS,
   lastInRepo,
   knownNames,
   HELPER_MODES,
@@ -801,7 +802,7 @@ function planProperties(maxTasks: number): Record<string, object> {
  * spends no tokens on them.
  */
 export function pamGoalsBrief(maxTasks: number): string {
-  return `As office manager, you run missions. Call them missions with the user, as the office does; your tools call them goals. When the user wants something bigger than one worker's task, plan it as a mission with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's part in one repo from list_repos, with a rough size (S, M or L). Tasks in the same repo run one after another in plan order, each building on the branch of the one before, with no PR of their own; the last one in each repo opens the mission's one PR there. Use after for tasks in other repos that must be finished first. When the user wants a new repo, or none of list_repos fits the work, list it in new_repos and name it as its tasks' repo: approving the plan makes it, private on GitHub, and its PR needs the user to merge it, as it has no checks yet. Keep the tasks few. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks before it are finished, and merges each repo's PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where missions stand with goal_status. The office notes blockers, failures and finished missions in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go.`;
+  return `As office manager, you run missions. Call them missions with the user, as the office does; your tools call them goals. When the user wants something bigger than one worker's task, plan it as a mission with propose_plan: a short list of tasks, at most ${maxTasks}, each one worker's part in one repo from list_repos, with a rough size (S, M or L). Tasks in the same repo run one after another in plan order, each building on the branch of the one before, with no PR of their own; the last one in each repo opens the mission's one PR there. Use after for tasks in other repos that must be finished first. When the user wants a new repo, or none of list_repos fits the work, list it in new_repos and name it as its tasks' repo: approving the plan makes it, private on GitHub, and its PR needs the user to merge it, as it has no checks yet. Keep the tasks few. The user approves the plan on its card in your chat, and the office then runs it by itself: it hires a worker for each task as soon as the tasks before it are finished, and merges each repo's PR that passes every guard rail. You never mark a task done or failed: the office sets every state from what happens. Read where missions stand with goal_status. The office notes blockers, failures and finished missions in your chat. To change a plan use update_plan, to hold one pause_goal and resume_goal, to stop one cancel_goal. Once the user has unblocked a task, start_ready_tasks starts what can go. When the office notes that a task's review stalled or stopped, retry it once with retry_task; if it gets stuck again, ask the user, who can Retry it or Count it as reviewed on the Missions tab.`;
 }
 
 /** The meta key set once the user has asked Pam about goals, so her goal tools stay hers. */
@@ -1117,6 +1118,8 @@ export class AgentManager {
       tellPam: (text) => this.tellPamAboutGoals(text),
       resume: (id) => this.resume(id),
       recheckPr: (id) => this.recheckPr(id),
+      retryReview: (id) => this.retryReview(id),
+      passReview: (id) => this.passReview(id),
     }, () => cfg.goals);
   }
 
@@ -1872,7 +1875,10 @@ export class AgentManager {
     for (const worker of this.live.values()) {
       const reviewerId = worker.record.reviewerId;
       // The review queue is in memory: a worker still waiting on it after a restart rests, and Auto-merge asks again.
-      if (!reviewerId && worker.record.status === 'awaiting_review') this.rest(worker, 'Review queue cleared by a restart');
+      if (!reviewerId && worker.record.status === 'awaiting_review') {
+        this.goals.reviewStuck(worker.record, `${worker.record.name}'s place in the review queue was lost when the office closed.`);
+        this.rest(worker, 'Review queue cleared by a restart');
+      }
       if (!reviewerId) continue;
       const reviewer = this.live.get(reviewerId);
       if (reviewer) {
@@ -1883,7 +1889,10 @@ export class AgentManager {
         continue;
       }
       this.unlinkReviewer(worker);
-      if (worker.record.status === 'in_review') this.rest(worker, 'Review ended');
+      if (worker.record.status === 'in_review') {
+        this.goals.reviewStuck(worker.record, `${worker.record.name}'s reviewer left when the office closed, before the review passed.`);
+        this.rest(worker, 'Review ended');
+      }
     }
   }
 
@@ -2945,12 +2954,7 @@ export class AgentManager {
     const workerId = reviewer.record.reviewingId;
     const worker = this.live.get(workerId);
 
-    // Out of the office first, so a second call while disposing finds nothing to do,
-    // and its chat closes now rather than taking messages while the session closes.
-    this.live.delete(reviewerId);
-    this.bus.emit({ type: 'agent.removed', agentId: reviewerId });
-    await reviewer.runner.dispose().catch(() => {});
-    this.repos.updateAgent(reviewerId, { status: 'done', endedAt: new Date().toISOString() });
+    await this.retireReviewer(reviewer);
 
     // Update worker
     if (worker) {
@@ -2964,9 +2968,11 @@ export class AgentManager {
         this.bus.toast(`${worker.record.name}'s work was approved by ${reviewer.record.name}.`, 'done', workerId);
       } else if (outcome === 'needs_user') {
         if (!worker.record.prUrl) this.setReviewStopped(worker, true);
+        this.goals.reviewStuck(worker.record, `${reviewer.record.name} handed ${worker.record.name}'s review to you before it passed.`);
         this.setStatus(worker, 'needs_you', 'Reviewer wants your call');
         this.bus.toast(`${reviewer.record.name} needs your call on ${worker.record.name}'s work.`, 'needs_you', workerId);
       } else {
+        this.goals.reviewStuck(worker.record, `${worker.record.name}'s review was ended before it passed.`);
         this.rest(worker, 'Review dismissed');
       }
       this.bus.emit({ type: 'agent.updated', agent: this.view(worker) });
@@ -2975,6 +2981,55 @@ export class AgentManager {
 
     // Process the review queue
     void this.drainReviewQueue();
+  }
+
+  /** A reviewer out of the office, its session closed, its work under review left as it is. */
+  private async retireReviewer(reviewer: LiveAgent): Promise<void> {
+    const reviewerId = reviewer.record.id;
+    // Out of the office first, so a second call while disposing finds nothing to do,
+    // and its chat closes now rather than taking messages while the session closes.
+    this.live.delete(reviewerId);
+    this.bus.emit({ type: 'agent.removed', agentId: reviewerId });
+    await reviewer.runner.dispose().catch(() => {});
+    this.repos.updateAgent(reviewerId, { status: 'done', endedAt: new Date().toISOString() });
+  }
+
+  /** A worker's reviewer, if it has one, sent home without passing judgement. */
+  private async sendReviewerHome(worker: LiveAgent): Promise<void> {
+    const reviewer = worker.record.reviewerId ? this.live.get(worker.record.reviewerId) : undefined;
+    this.unlinkReviewer(worker);
+    if (reviewer?.record.reviewingId === worker.record.id) await this.retireReviewer(reviewer);
+  }
+
+  /** Retry on a goal task whose review stalled or stopped (issue #92): its reviewer goes home, and a fresh one reviews its work, through the review queue. */
+  async retryReview(workerId: string): Promise<void> {
+    const l = this.need(workerId);
+    await this.sendReviewerHome(l);
+    await this.hireReviewer(workerId);
+  }
+
+  /**
+   * Count it as reviewed, on a goal task whose review stalled or stopped
+   * (issue #92): the worker's latest commit counts as approved, and it goes on
+   * as after a passed review. Refused while it has changes not yet committed,
+   * which no approval of a commit covers.
+   */
+  async passReview(workerId: string): Promise<void> {
+    const l = this.need(workerId);
+    const { record } = l;
+    if (record.worktreePath && (await workInProgress(record.worktreePath)).length) {
+      throw new GoalError(`${record.name} has changes that aren't committed yet. Ask them to commit, then try again.`);
+    }
+    const head = await this.worktreeHead(record);
+    if (!head) throw new GoalError(`${record.name}'s latest commit could not be read, so there is nothing to count as reviewed.`);
+    await this.sendReviewerHome(l);
+    record.approvedSha = head;
+    this.repos.updateAgent(record.id, { approvedSha: head });
+    this.setReviewStopped(l, false);
+    this.setStatus(l, 'idle', '👍 Counted as reviewed');
+    this.bus.toast(`${record.name}'s work was counted as reviewed.`, 'done', record.id);
+    void this.drainReviewQueue();
+    await this.afterReview(l, 'approved');
   }
 
   /**
@@ -2993,6 +3048,7 @@ export class AgentManager {
     if (this.live.get(record.id) !== worker || record.prUrl || record.reviewerId) return;
     if (!head) {
       this.setReviewStopped(worker, true);
+      this.goals.reviewStuck(record, `${record.name}'s review passed, but its latest commit could not be read.`);
       this.setStatus(worker, 'needs_you', 'Could not read its latest commit');
       this.bus.toast(`${record.name}'s review passed, but its latest commit could not be read, so its PR waits for you.`, 'needs_you', record.id);
       return;
@@ -3001,6 +3057,7 @@ export class AgentManager {
       this.bus.toast(`${record.name} committed during its review, so its latest commit is reviewed again.`, 'info', record.id);
       await this.hireReviewer(record.id).catch((err: Error) => {
         this.setReviewStopped(worker, true);
+        this.goals.reviewStuck(record, `${record.name}'s review could not start: ${err.message}`);
         this.setStatus(worker, 'needs_you', 'Could not start its review');
         this.bus.toast(`${record.name}'s work could not be reviewed: ${err.message}`, 'needs_you', record.id);
       });
@@ -3088,7 +3145,10 @@ export class AgentManager {
    */
   private reviewerLeft(worker: LiveAgent, bubble: string): void {
     this.unlinkReviewer(worker);
-    if (worker.record.status === 'in_review' || this.onlyStalled(worker)) this.rest(worker, bubble);
+    if (worker.record.status === 'in_review' || this.onlyStalled(worker)) {
+      this.goals.reviewStuck(worker.record, `${worker.record.name}'s reviewer left before the review passed.`);
+      this.rest(worker, bubble);
+    }
     this.bus.emit({ type: 'agent.updated', agent: this.view(worker) });
     void this.drainReviewQueue();
   }
@@ -4350,6 +4410,11 @@ export class AgentManager {
           inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID }, required: ['goal_id'] },
         });
         tools.push({
+          name: 'retry_task',
+          description: "Retry one task of a mission, as the user's Retry on the Missions tab does: a new review for one whose review stalled or stopped, its worker back to work after an error, or someone new for one whose worker left. Once a task: if it gets stuck again, ask the user.",
+          inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID, task: { type: 'number', description: "The task's number in the plan" } }, required: ['goal_id', 'task'] },
+        });
+        tools.push({
           name: 'pause_goal',
           description: 'Hold a running mission: no task starts and no PR of it merges itself until it is resumed. Its workers keep working.',
           inputSchema: { type: 'object' as const, properties: { goal_id: GOAL_ID }, required: ['goal_id'] },
@@ -5014,6 +5079,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       case 'propose_plan':
       case 'update_plan':
       case 'start_ready_tasks':
+      case 'retry_task':
       case 'pause_goal':
       case 'resume_goal':
       case 'cancel_goal': {
@@ -6141,6 +6207,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     if (!prUrl && l.record.branch && !l.record.prUrl && !l.record.builtInPam && !l.record.helpingId && !l.record.reviewingId && !l.record.reviewerId && !l.cancelling && reviewsBeforePr(this.cfg, l.record.repoPath) && saysReadyForReview(text)) {
       void this.hireReviewer(l.record.id).catch((err: Error) => {
         this.setReviewStopped(l, true);
+        this.goals.reviewStuck(l.record, `${l.record.name}'s review could not start: ${err.message}`);
         this.setStatus(l, 'needs_you', 'Could not start its review');
         this.bus.toast(`${l.record.name}'s work could not be reviewed: ${err.message}`, 'needs_you', l.record.id);
       });
@@ -6706,6 +6773,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
       if (this.live.get(worker.record.id) !== worker || !this.reviewStalled(worker)) return;
       const reviewer = this.live.get(worker.record.reviewerId!)!;
       if (worker.runner.isBusy || reviewer.runner.isBusy) return;
+      this.goals.reviewStuck(worker.record, `${worker.record.name}'s review stalled: ${worker.record.name} and ${reviewer.record.name} have both been idle for ${REVIEW_STALL_MS / 60_000} minutes.`);
       this.setStatus(worker, 'needs_you', 'Review stalled');
       worker.stallShown = true;
       this.bus.toast(`${worker.record.name}'s review has stalled: ${worker.record.name} and ${reviewer.record.name} have both been idle for ${REVIEW_STALL_MS / 60_000} minutes.`, 'needs_you', worker.record.id);
@@ -10050,6 +10118,11 @@ Do NOT save facts specific to this one ticket. The office will show you related 
         const said = await this.goals.startReady(goal.id);
         return said.length ? said.join('\n') : 'No task is ready to start: each one has started, or waits on a PR that has not merged.';
       }
+      case 'retry_task': {
+        const n = typeof args.task === 'string' ? Number(args.task) : args.task;
+        const task = (await this.goals.pamRetry(id, n)).tasks.find((t) => t.n === n)!;
+        return `Retried task #${task.n} ${task.title}. It is now ${GOAL_TASK_STATE_LABELS[task.state].toLowerCase()}.`;
+      }
       case 'pause_goal':
         return `Mission ${this.goals.pause(id).id} is paused: no task starts and no PR of it merges itself until it is resumed.`;
       case 'resume_goal':
@@ -10060,8 +10133,8 @@ Do NOT save facts specific to this one ticket. The office will show you related 
   }
 
   /**
-   * A goal message from the app (issue #72): a step on a whole goal, or Retry
-   * or Skip on one of its tasks. Refuses one that names no goal, no task, or a
+   * A goal message from the app (issue #72): a step on a whole goal, or Retry,
+   * Skip or Count it as reviewed on one of its tasks. Refuses one that names no goal, no task, or a
    * type the office doesn't know.
    */
   async goalMessage(message: unknown): Promise<Goal> {
@@ -10130,7 +10203,7 @@ Do NOT save facts specific to this one ticket. The office will show you related 
     forgetRepoCache();
   }
 
-  /** Retry or Skip on one of a goal's tasks, from the Goals tab. */
+  /** Retry, Skip or Count it as reviewed on one of a goal's tasks, from the Goals tab. */
   async goalTaskAction(id: unknown, n: unknown, action: unknown): Promise<Goal> {
     const goal = await this.goals.taskAction(id, n, action as GoalTaskAction);
     this.addPamNote(`[Office note: the user chose ${String(action)} on task #${String(n)} of mission ${goal.id}, "${goal.title}".]`);
